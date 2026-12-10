@@ -65,7 +65,6 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
             guard let v = scrollView as? ZoomScrollView else { return }
             v.center()
             v.isScrollEnabled = v.zoomScale > 1.01
-            ViewerZoom.zoomed = v.zoomScale > 1.01
             // SwiftUI nur beim Überschreiten der Schwelle informieren (sonst bei jedem Zoomschritt neu zeichnen)
             let s = v.zoomScale
             if (s > 1.01) != (parent.scale > 1.01) { parent.scale = s }
@@ -73,7 +72,6 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
 
         func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             parent.scale = scale
-            ViewerZoom.zoomed = scale > 1.01
         }
 
 

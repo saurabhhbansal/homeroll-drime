@@ -1,0 +1,43 @@
+name: iOS build and tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Generate Xcode project
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          scripts/generate-project.sh
+          xcodebuild -list -project CloudRoll.xcodeproj
+      - name: Build and test with simulator
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          xcrun simctl list devices available
+          simulator="$(xcrun simctl list devices available -j | jq -er '
+            .devices["com.apple.CoreSimulator.SimRuntime.iOS-26-4"]
+            | map(select(.name | startswith("iPhone"))) | first | .udid')"
+          xcodebuild -project CloudRoll.xcodeproj -scheme CloudRoll -configuration Debug \
+            -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
+            -resultBundlePath artifacts/CloudRoll.xcresult CODE_SIGNING_ALLOWED=NO test \
+            | tee artifacts/simulator-test.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: CloudRoll-simulator-results
+          path: artifacts/
+          if-no-files-found: warn

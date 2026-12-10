@@ -137,10 +137,4 @@ final class AssetLedger {
         }
     }
 
-    func release(local: String) throws {
-        let statement = try prepare("DELETE FROM quarantine WHERE subject = ?")
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_bind_text(statement, 1, fingerprint(local), -1, transient) == SQLITE_OK,
-              sqlite3_step(statement) == SQLITE_DONE else { throw RollError.invalidResponse }
-    }
 }

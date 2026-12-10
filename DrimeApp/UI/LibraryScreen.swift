@@ -163,6 +163,7 @@ private struct NativeGallery: UIViewRepresentable {
     func updateUIView(_ view: UICollectionView, context: Context) {
         let layout = view.collectionViewLayout as? GridLayout
         let previous = context.coordinator.parent
+        let previousColumns = layout?.columns
         context.coordinator.parent = self
         layout?.columns = columns
         layout?.ratio = { [weak coordinator = context.coordinator] index in
@@ -170,7 +171,7 @@ private struct NativeGallery: UIViewRepresentable {
                   let asset = items[index].local, asset.pixelHeight > 0 else { return 1 }
             return CGFloat(asset.pixelWidth) / CGFloat(asset.pixelHeight)
         }
-        if previous.columns != columns || previous.selection != selection
+        if previousColumns != columns || previous.selection != selection
             || previous.items.count != items.count || zip(previous.items, items).contains(where: { before, after in
                 before.id != after.id || before.local?.modificationDate != after.local?.modificationDate ||
                 before.record?.digest != after.record?.digest || before.local?.localIdentifier != after.local?.localIdentifier
@@ -204,6 +205,7 @@ private struct NativeGallery: UIViewRepresentable {
                 GalleryTile(item: item, selected: selected)
                     .id(item.local?.localIdentifier ?? item.id)
             }.margins(.all, 0)
+            cell.accessibilityIdentifier = item.id
             cell.accessibilityLabel = item.date.formatted(date: .abbreviated, time: .omitted)
             cell.accessibilityTraits = selected ? [.button, .selected] : [.button]
             return cell
@@ -223,6 +225,11 @@ private struct GalleryTile: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             Rectangle().fill(.quaternary)
+            #if DEBUG
+            if let fixture = item.fixture {
+                Image(uiImage: fixture).resizable().scaledToFill()
+            }
+            #endif
             if let local = item.local { PhotoThumbnail(asset: local, edge: 300, fill: true) }
             else {
                 Image(systemName: "icloud").font(.title2)
@@ -402,6 +409,9 @@ private struct OriginalPage: View {
     let item: GalleryItem
     @State private var image: UIImage?
     @State private var player: AVPlayer?
+    @State private var videoDirectory: URL?
+    @State private var playerRequest: PHImageRequestID?
+    @State private var playerGeneration = UUID()
     @State private var showOriginal = false
     @State private var failed = false
     @State private var scale: CGFloat = 1
@@ -421,7 +431,13 @@ private struct OriginalPage: View {
                 ContentUnavailableView(failed ? "Preview Unavailable" : "Cloud Original", systemImage: "icloud")
                     .foregroundStyle(.white)
             }
-            if item.record != nil, item.mediaType == .image, image == nil {
+            #if DEBUG
+            if let fixture = item.fixture {
+                Image(uiImage: fixture).resizable().scaledToFit().accessibilityIdentifier("syntheticPhoto")
+            }
+            #endif
+            if item.record != nil, (item.mediaType == .image && image == nil)
+                || (item.mediaType == .video && player == nil) {
                 VStack {
                     Spacer()
                     Button(failed ? "Retry Original" : "Load Original") { showOriginal.toggle() }
@@ -433,9 +449,19 @@ private struct OriginalPage: View {
         .task(id: showOriginal) {
             guard showOriginal, let record = item.record else { return }
             do {
-                let loaded = try await store.normalPreview(record)
-                try Task.checkCancellation()
-                image = loaded
+                if item.mediaType == .video {
+                    let media = try await store.normalVideo(record)
+                    if Task.isCancelled {
+                        try? FileManager.default.removeItem(at: media.directory)
+                        return
+                    }
+                    videoDirectory = media.directory
+                    player = AVPlayer(url: media.file)
+                } else {
+                    let loaded = try await store.normalPreview(record)
+                    try Task.checkCancellation()
+                    image = loaded
+                }
                 failed = false
             } catch {
                 if !Task.isCancelled { failed = true; showOriginal = false }
@@ -443,11 +469,25 @@ private struct OriginalPage: View {
         }
         .onAppear {
             guard let asset = item.local, item.mediaType == .video else { return }
-            PHImageManager.default().requestPlayerItem(forVideo: asset, options: nil) { playerItem, _ in
-                let player = playerItem.map(AVPlayer.init(playerItem:))
-                Task { @MainActor in self.player = player }
+            let generation = UUID()
+            playerGeneration = generation
+            playerRequest = PHImageManager.default().requestPlayerItem(forVideo: asset, options: nil) { playerItem, _ in
+                Task { @MainActor in
+                    if playerGeneration == generation, let playerItem, player == nil {
+                        player = AVPlayer(playerItem: playerItem)
+                    }
+                }
             }
         }
-        .onDisappear { player?.pause(); player = nil; image = nil }
+        .onDisappear {
+            playerGeneration = UUID()
+            if let playerRequest { PHImageManager.default().cancelImageRequest(playerRequest) }
+            playerRequest = nil
+            player?.pause()
+            player = nil
+            image = nil
+            if let videoDirectory { try? FileManager.default.removeItem(at: videoDirectory) }
+            videoDirectory = nil
+        }
     }
 }

@@ -12,6 +12,9 @@ struct GalleryItem: Identifiable {
     let local: PHAsset?
     let record: NormalRecord?
     let mapping: LocalMapping?
+    #if DEBUG
+    var fixture: UIImage? = nil
+    #endif
 
     var date: Date { local?.creationDate ?? record?.manifest.info.creation ?? .distantPast }
     var favorite: Bool { local?.isFavorite ?? record?.manifest.info.favorite ?? false }
@@ -289,7 +292,9 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         for record in try await normal.records(work: work, excluding: withheld) {
             result[record.manifest.asset] = record
         }
-        records = result
+        try Task.checkCancellation()
+        let latestQuarantine = try ledger.quarantined()
+        records = result.filter { !latestQuarantine.contains(ledger.fingerprint($0.key.uuidString)) }
         refreshLibrary()
     }
 
@@ -553,6 +558,23 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         if let shareDirectory { try? FileManager.default.removeItem(at: shareDirectory) }
         shareDirectory = nil
         share = nil
+    }
+
+    func normalVideo(_ record: NormalRecord) async throws -> (directory: URL, file: URL) {
+        guard let normal, let video = record.manifest.resources.first(where: {
+            $0.descriptor.type == PHAssetResourceType.video.rawValue
+        }) else { throw RollError.unsupported }
+        let work = try stage()
+        do {
+            let ext = UTType(video.descriptor.uti)?.preferredFilenameExtension ?? "mov"
+            let file = work.appendingPathComponent("Original." + ext)
+            try await normal.cloud.download(video.entry, to: file)
+            guard try FileDigest.read(file) == video.digest else { throw RollError.integrity }
+            return (work, file)
+        } catch {
+            try? FileManager.default.removeItem(at: work)
+            throw error
+        }
     }
 
     func normalPreview(_ record: NormalRecord) async throws -> UIImage {

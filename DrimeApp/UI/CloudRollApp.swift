@@ -30,11 +30,22 @@ struct CloudRollApp: App {
             .task {
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("--synthetic-empty-library") { return }
+                if ProcessInfo.processInfo.arguments.contains("--synthetic-photo-library") {
+                    let color = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 96)).image { context in
+                        UIColor.systemTeal.setFill()
+                        context.fill(CGRect(x: 0, y: 0, width: 128, height: 96))
+                    }
+                    store.items = [GalleryItem(id: "synthetic-photo", local: nil, record: nil, mapping: nil, fixture: color)]
+                    return
+                }
                 #endif
                 store.start()
             }
             .onReceive(timer) { _ in store.checkTimeout(seconds: timeout) }
             .onChange(of: phase) { _, state in
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--synthetic-") }) { return }
+                #endif
                 if state == .background { store.foregroundChanged(false) }
                 if state == .active { store.foregroundChanged(true) }
             }

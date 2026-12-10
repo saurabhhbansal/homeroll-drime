@@ -76,12 +76,15 @@ enum PhotoLibrary {
         guard let image = CGImageSourceCreateWithURL(source as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               CGImageSourceGetCount(image) == 1, CGImageSourceCopyAuxiliaryDataInfoAtIndex(image, 0, kCGImageAuxiliaryDataTypeDepth) == nil,
               CGImageSourceCopyAuxiliaryDataInfoAtIndex(image, 0, kCGImageAuxiliaryDataTypeDisparity) == nil,
+              CGImageSourceCopyAuxiliaryDataInfoAtIndex(image, 0, kCGImageAuxiliaryDataTypeHDRGainMap) == nil,
+              CGImageSourceCopyAuxiliaryDataInfoAtIndex(image, 0, kCGImageAuxiliaryDataTypePortraitEffectsMatte) == nil,
               let original = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
               let bitmap = CGImageSourceCreateThumbnailAtIndex(image, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: edge,
               ] as CFDictionary),
+              bitmap.bitsPerComponent <= 8,
               let writer = CGImageDestinationCreateWithURL(output as CFURL, UTType.heic.identifier as CFString, 1, nil)
         else { throw RollError.unsupported }
         var metadata: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality,
@@ -111,7 +114,7 @@ enum PhotoLibrary {
         let collectionIds = info.albums.map(\.id)
         let albums = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: collectionIds, options: nil)
         var existingIDs = Set<String>()
-        albums.enumerateObjects { album, _, _ in existingIDs.insert(album.localIdentifier) }
+        albums.enumerateObjects { album, _, _ in _ = existingIDs.insert(album.localIdentifier) }
         let missing = recreateAlbums ? Set(info.albums.filter { !existingIDs.contains($0.id) }.map(\.title)) : []
         let resources = try files.map { resource in
             guard let type = PHAssetResourceType(rawValue: resource.descriptor.type) else { throw RollError.unsupported }

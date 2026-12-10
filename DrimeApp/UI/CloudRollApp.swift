@@ -1,0 +1,77 @@
+import SwiftUI
+import Photos
+import UIKit
+
+@main
+struct CloudRollApp: App {
+    @Environment(\.scenePhase) private var phase
+    @State private var store = LibraryStore()
+    @State private var selection = Section.library
+    @AppStorage("vault-timeout") private var timeout = 120.0
+
+    private enum Section { case library, collections, backup }
+    private let timer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+
+    var body: some Scene {
+        WindowGroup {
+            TabView(selection: $selection) {
+                Tab("Library", systemImage: "photo.on.rectangle", value: .library) {
+                    LibraryScreen(store: store)
+                }
+                Tab("Collections", systemImage: "rectangle.stack", value: .collections) {
+                    CollectionsScreen(store: store)
+                }
+                Tab("Backup", systemImage: "externaldrive.badge.icloud", value: .backup) {
+                    BackupScreen(store: store)
+                }
+            }
+            .tint(.teal)
+            .task {
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("--synthetic-empty-library") { return }
+                #endif
+                store.start()
+            }
+            .onReceive(timer) { _ in store.checkTimeout(seconds: timeout) }
+            .onChange(of: phase) { _, state in
+                if state == .background { store.lock(); store.pause() }
+                if state == .active { store.refreshLibrary() }
+            }
+            .overlay {
+                if phase != .active {
+                    Rectangle()
+                        .fill(.background)
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                }
+            }
+            .alert("Remove the full-size original?", isPresented: Binding(
+                get: { store.proxy != nil },
+                set: { if !$0 { store.proxy = nil } }
+            ), presenting: store.proxy) { proxy in
+                Button("Keep Both", role: .cancel) { store.proxy = nil }
+                Button("Request Removal", role: .destructive) { store.removeOriginal(proxy) }
+            } message: { proxy in
+                Text("The optimized copy can save approximately \(proxy.savings.formatted(.byteCount(style: .file))). CloudRoll verifies the archive and replacement again before asking Photos to remove the original. iCloud Photos may sync this removal across devices. Recently Deleted can retain it for up to 30 days.")
+            }
+            .sheet(item: $store.share, onDismiss: { store.dismissShare() }) { files in
+                ActivitySheet(urls: files.files) {
+                    try? FileManager.default.removeItem(at: files.directory)
+                }
+            }
+        }
+    }
+}
+
+private struct ActivitySheet: UIViewControllerRepresentable {
+    let urls: [URL]
+    let completed: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in completed() }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}

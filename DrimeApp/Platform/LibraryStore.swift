@@ -298,7 +298,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
                 self.progress = "Backing up \(index + 1) of \(selected.count)"
                 try await self.backUpOne(local, archive: normal, account: account.id)
             }
-            self.defaults.set(Date(), forKey: "last-backup")
+            self.defaults.set(Date().timeIntervalSince1970, forKey: "last-backup")
             self.status = "Verified backup finished."
         }
     }

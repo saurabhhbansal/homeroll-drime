@@ -110,9 +110,7 @@ enum PhotoLibrary {
         let collectionIds = info.albums.map(\.id)
         let albums = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: collectionIds, options: nil)
         let resources = try files.map { resource in
-            guard let type = PHAssetResourceType(rawValue: resource.descriptor.type),
-                  PHAssetCreationRequest.supportsAssetResourceTypes([NSNumber(value: type.rawValue)]) || files.count > 1
-            else { throw RollError.unsupported }
+            guard let type = PHAssetResourceType(rawValue: resource.descriptor.type) else { throw RollError.unsupported }
             return (type, resource)
         }
         guard !resources.isEmpty,

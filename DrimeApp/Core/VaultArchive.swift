@@ -19,6 +19,8 @@ struct PrivateItem: Codable, Equatable, Identifiable, Sendable {
     let resources: [VaultResource]
     let fullSource: Bool
     let priorNormalArchive: Bool
+    let localSource: String?
+    let sourceDevice: String?
 }
 
 struct VaultArchive: Sendable {
@@ -114,6 +116,15 @@ struct VaultArchive: Sendable {
             throw RollError.integrity
         }
         return item
+    }
+
+    func verify(_ item: PrivateItem, master: SymmetricKey, work: URL) async throws {
+        let entries = try await cloud.children(of: index).filter { $0.name == item.id.uuidString + ".bin" }
+        guard entries.count == 1, let entry = entries.first,
+              try await readItem(entry, master: master, work: work) == item else { throw RollError.integrity }
+        for resource in item.resources {
+            try await readOriginal(resource, master: master, work: work) { _ in }
+        }
     }
 
     func original(_ resource: VaultResource, master: SymmetricKey, work: URL, limit: Int64) async throws -> Data {

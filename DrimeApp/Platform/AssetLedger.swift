@@ -16,6 +16,7 @@ struct LocalMapping: Codable {
     var replacement: String?
     var state: State
     var proxyDigest: FileDigest?
+    var restored: String?
 }
 
 @MainActor
@@ -36,6 +37,7 @@ final class AssetLedger {
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
             try execute("""
                 PRAGMA synchronous=FULL;
+                PRAGMA secure_delete=ON;
                 CREATE TABLE IF NOT EXISTS local_mapping (
                   account INTEGER NOT NULL, id TEXT NOT NULL, value BLOB NOT NULL,
                   PRIMARY KEY (account, id)
@@ -112,7 +114,7 @@ final class AssetLedger {
     func quarantine(local: String, related: [LocalMapping]) throws {
         try execute("BEGIN IMMEDIATE")
         do {
-            let subjects = [local] + related.flatMap { [$0.source, $0.replacement, $0.asset.uuidString].compactMap { $0 } }
+            let subjects = [local] + related.flatMap { [$0.source, $0.replacement, $0.restored, $0.asset.uuidString].compactMap { $0 } }
             let statement = try prepare("INSERT OR IGNORE INTO quarantine VALUES (?)")
             defer { sqlite3_finalize(statement) }
             for subject in subjects {

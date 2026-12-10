@@ -46,9 +46,18 @@ struct VaultArchive: Sendable {
             folder = existing
         }
         guard let id = UUID(uuidString: folder.name) else { throw RollError.integrity }
-        let objects = try await cloud.folder(named: "objects", in: folder)
-        let index = try await cloud.folder(named: "index", in: folder)
-        let recovery = try await cloud.folder(named: "recovery", in: folder)
+        let children = try await cloud.children(of: folder)
+        func subfolder(_ name: String) async throws -> CloudEntry {
+            let matches = children.filter { $0.name == name }
+            if matches.isEmpty, create { return try await cloud.createFolder(name, in: folder) }
+            guard matches.count == 1, let match = matches.first, match.type == "folder" else {
+                throw RollError.conflict
+            }
+            return match
+        }
+        let objects = try await subfolder("objects")
+        let index = try await subfolder("index")
+        let recovery = try await subfolder("recovery")
         return Self(cloud: cloud, folder: folder, objects: objects, index: index, recovery: recovery, id: id)
     }
 
@@ -60,6 +69,14 @@ struct VaultArchive: Sendable {
         try await cloud.verify(entry, sha256: FileDigest.read(file).sha256)
         let restored = try await recover(code: code, work: work)
         guard restored == master else { throw RollError.integrity }
+    }
+
+    func recoveryDigest(work: URL) async throws -> FileDigest {
+        let candidates = try await cloud.children(of: recovery).filter { $0.name == Self.envelopeName }
+        guard candidates.count == 1, let entry = candidates.first else { throw RollError.missing }
+        let file = try await download(entry, work: work)
+        defer { try? FileManager.default.removeItem(at: file) }
+        return try FileDigest.read(file)
     }
 
     func recover(code: String, work: URL) async throws -> SymmetricKey {

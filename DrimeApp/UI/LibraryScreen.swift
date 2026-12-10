@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Photos
 import AVKit
 
@@ -333,8 +334,8 @@ private struct LibraryViewer: View {
                             Button("Info", systemImage: "info.circle") { showInfo = true }
                             if item.local != nil && !item.proxied {
                                 Button("Back Up Original", systemImage: "icloud.and.arrow.up") { store.backUp([item]); dismiss() }
-                                Button("Hide Privately", systemImage: "lock") { showHide = true }.disabled(!store.unlocked)
                             }
+                            Button("Hide Privately", systemImage: "lock") { showHide = true }.disabled(!store.unlocked)
                             if item.record != nil {
                                 Button("Share Original Files", systemImage: "square.and.arrow.up") {
                                     store.originalFiles(for: item, restore: false)
@@ -347,6 +348,12 @@ private struct LibraryViewer: View {
                                 if item.mapping?.state == .verified {
                                     Button("Create Optimized Copy", systemImage: "arrow.down.right.and.arrow.up.left") {
                                         store.prepareProxy(item, edge: edge, quality: quality)
+                                        dismiss()
+                                    }
+                                }
+                                if item.mapping?.state == .creatingProxy {
+                                    Button("Reconcile Optimized Copy", systemImage: "arrow.clockwise") {
+                                        store.reconcileProxy(item)
                                         dismiss()
                                     }
                                 }

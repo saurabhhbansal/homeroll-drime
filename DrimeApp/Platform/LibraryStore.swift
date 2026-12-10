@@ -65,7 +65,11 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var vaultPage = 0
     @ObservationIgnored private var privateOperation = false
+    @ObservationIgnored private var shareDirectory: URL?
     @ObservationIgnored private var initialized = false
+    @ObservationIgnored private var autoJob: Task<Void, Never>?
+    @ObservationIgnored private var foreground = true
+    @ObservationIgnored private var paused = false
 
     private let defaults = UserDefaults.standard
 
@@ -121,7 +125,10 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
-        Task { @MainActor [weak self] in self?.refreshLibrary() }
+        Task { @MainActor [weak self] in
+            self?.refreshLibrary()
+            self?.scheduleAutoBackup()
+        }
     }
 
     func requestPhotos() {
@@ -168,7 +175,47 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
-    func pause() { operation?.cancel() }
+    func pause() {
+        operation?.cancel()
+        autoJob?.cancel()
+        paused = true
+    }
+
+    func foregroundChanged(_ active: Bool) {
+        foreground = active
+        if active {
+            refreshLibrary()
+            scheduleAutoBackup()
+        } else {
+            autoJob?.cancel()
+            lock()
+            operation?.cancel()
+        }
+    }
+
+    func resumeAutoBackup() {
+        paused = false
+        scheduleAutoBackup()
+    }
+
+    func scheduleAutoBackup() {
+        autoJob?.cancel()
+        guard foreground, !paused, connected, defaults.bool(forKey: "auto-backup") else { return }
+        autoJob = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, self.operation == nil, self.foreground, !self.unlocked else { return }
+            let includeVideos = self.defaults.bool(forKey: "auto-videos")
+            let pending = self.items.filter { item in
+                guard let source = item.local, !item.proxied, item.mapping?.replacement == nil,
+                      item.mapping?.restored == nil, includeVideos || source.mediaType == .image else { return false }
+                if let mapping = item.mapping, mapping.state == .verified, item.record != nil {
+                    return source.modificationDate != mapping.info.modification
+                }
+                return item.record == nil
+            }
+            if !pending.isEmpty { self.backUp(pending) }
+        }
+    }
 
     func connect(_ input: String, root name: String) {
         let token = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -198,6 +245,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             self.connected = true
             self.quota = try? await provider.quota()
             try await self.reloadCloud()
+            self.scheduleAutoBackup()
         }
     }
 
@@ -251,7 +299,8 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         do {
             let mappings = try ledger.mappings()
             let quarantined = try ledger.quarantined()
-            let assets = PhotoLibrary.assets().filter {
+            let local = (authorization == .authorized || authorization == .limited) ? PhotoLibrary.assets() : []
+            let assets = local.filter {
                 !quarantined.contains(ledger.fingerprint($0.localIdentifier))
             }
             let byId = Dictionary(uniqueKeysWithValues: assets.map { ($0.localIdentifier, $0) })
@@ -292,14 +341,30 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     func backUp(_ selected: [GalleryItem]) {
         perform("Preparing original backup") {
             guard let normal = self.normal, let account = self.account else { throw RollError.connectionRequired }
+            var succeeded = 0
+            var failed = 0
+            var lastError: String?
             for (index, item) in selected.enumerated() {
                 try Task.checkCancellation()
                 guard let local = item.local, !Self.isProxy(local) else { continue }
                 self.progress = "Backing up \(index + 1) of \(selected.count)"
-                try await self.backUpOne(local, archive: normal, account: account.id)
+                do {
+                    try await self.backUpOne(local, archive: normal, account: account.id)
+                    succeeded += 1
+                } catch {
+                    try Task.checkCancellation()
+                    failed += 1
+                    lastError = RollError.message(error)
+                    if let status = error as? RollError, [.http(401), .http(403), .http(429)].contains(status) {
+                        break
+                    }
+                }
             }
-            self.defaults.set(Date().timeIntervalSince1970, forKey: "last-backup")
-            self.status = "Verified backup finished."
+            if succeeded > 0 {
+                self.defaults.set(Date().timeIntervalSince1970, forKey: "last-backup")
+            }
+            self.status = lastError.map { "\(succeeded) verified, \(failed) failed. \($0)" }
+                ?? "\(succeeded) verified. Backup finished."
         }
     }
 
@@ -331,8 +396,12 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         guard let current = PhotoLibrary.asset(id), PhotoLibrary.info(current) == info else { throw RollError.changed }
         row.state = .uploading
         try ledger.save(row)
+        try Task.checkCancellation()
+        guard try !tryIsQuarantined(id, ledger: ledger) else { throw RollError.locked }
         let record = try await archive.commit(asset: row.asset, revision: row.revision, recorded: row.recorded,
                                               info: row.info, staged: resources, work: work)
+        try Task.checkCancellation()
+        guard try !tryIsQuarantined(id, ledger: ledger) else { throw RollError.locked }
         row.state = .verified
         try ledger.save(row)
         records[row.asset] = record
@@ -394,6 +463,34 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         guard bytes.map(\.digest) == [digest] else { throw RollError.integrity }
     }
 
+    func reconcileProxy(_ item: GalleryItem) {
+        perform("Reconciling optimized copy") {
+            let ledger = try self.needLedger()
+            guard var row = item.mapping, row.state == .creatingProxy,
+                  PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
+                throw RollError.permissions
+            }
+            let expected = "CloudRollProxy-v1-" + row.asset.uuidString + ".heic"
+            let candidates = PhotoLibrary.assets().filter { asset in
+                PHAssetResource.assetResources(for: asset).contains { $0.originalFilename == expected }
+            }
+            guard candidates.count <= 1 else { throw RollError.conflict }
+            if let candidate = candidates.first {
+                let work = try self.stage()
+                defer { try? FileManager.default.removeItem(at: work) }
+                row.replacement = candidate.localIdentifier
+                try await self.validateProxy(row, work: work)
+                row.state = .proxyPending
+            } else {
+                row.state = .verified
+                row.proxyDigest = nil
+            }
+            try ledger.save(row)
+            self.status = row.state == .proxyPending ? "Optimized copy found. Review original removal from the viewer."
+                : "No optimized copy was found. You can create a new copy."
+        }
+    }
+
     func reviewProxy(_ item: GalleryItem) {
         guard let row = item.mapping, row.state == .proxyPending,
               let before = item.record?.manifest.resources.first?.digest.length,
@@ -438,13 +535,14 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
                 var row = item.mapping ?? LocalMapping(account: account.id, asset: record.manifest.asset,
                     revision: record.manifest.revision, recorded: record.manifest.recorded,
                     info: record.manifest.info, source: "", state: .verified)
-                let id = try await PhotoLibrary.importResources(files, info: record.manifest.info)
+                let id = try await PhotoLibrary.importResources(files, info: record.manifest.info, recreateAlbums: true)
                 if row.source.isEmpty { row.source = id }
                 row.restored = id
                 try self.needLedger().save(row)
                 self.status = "Original resources saved to Photos with a new local identifier."
             } else {
                 self.dismissShare()
+                self.shareDirectory = work
                 self.share = ShareFiles(directory: work, files: files.map(\.file))
                 keep = true
             }
@@ -452,7 +550,8 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     func dismissShare() {
-        if let share { try? FileManager.default.removeItem(at: share.directory) }
+        if let shareDirectory { try? FileManager.default.removeItem(at: shareDirectory) }
+        shareDirectory = nil
         share = nil
     }
 
@@ -501,7 +600,9 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             let vault = try await VaultArchive.load(cloud: cloud, parent: parent, create: true)
             try await vault.provision(master: key, code: code, work: work)
             try Task.checkCancellation()
-            try Secrets.save(key.withUnsafeBytes { Data($0) }, name: self.vaultKeyName(vault), biometric: true)
+            let keyName = try self.vaultKeyName(vault)
+            try Secrets.save(key.withUnsafeBytes { Data($0) }, name: keyName, biometric: true)
+            try await self.registerRecovery(vault, work: work)
             self.vaultSetupCode = nil
             try await self.openVault(vault, master: key)
         }
@@ -531,6 +632,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             let name = try self.vaultKeyName(vault)
             try Secrets.remove(name)
             try Secrets.save(key.withUnsafeBytes { Data($0) }, name: name, biometric: true)
+            try await self.registerRecovery(vault, work: work)
             try await self.openVault(vault, master: key)
         }
     }
@@ -543,6 +645,20 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     private func vaultKeyName(_ vault: VaultArchive) throws -> String {
         guard let account else { throw RollError.connectionRequired }
         return "vault-\(account.id)-\(vault.id.uuidString)"
+    }
+
+    private func registerRecovery(_ vault: VaultArchive, work: URL) async throws {
+        let digest = try await vault.recoveryDigest(work: work)
+        try Secrets.save(Data(digest.sha256.utf8), name: vaultKeyName(vault) + "-recovery")
+    }
+
+    private func verifyRecovery(_ vault: VaultArchive) async throws {
+        let work = try stage()
+        defer { try? FileManager.default.removeItem(at: work) }
+        let digest = try await vault.recoveryDigest(work: work)
+        guard try Secrets.read(vaultKeyName(vault) + "-recovery") == Data(digest.sha256.utf8) else {
+            throw RollError.integrity
+        }
     }
 
     private func openVault(_ vault: VaultArchive, master: SymmetricKey) async throws {
@@ -596,17 +712,90 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     func hide(_ item: GalleryItem) {
-        perform("Encrypting originals", isPrivate: true) {
-            guard let vault = self.vault, let master = self.master,
-                  let original = item.local, !item.proxied, !Self.isProxy(original),
-                  item.mapping?.replacement == nil else { throw RollError.unsupported }
-            let ledger = try self.needLedger()
-            let id = original.localIdentifier
-            let related = try ledger.mappings().filter { $0.source == id || $0.restored == id || $0.replacement == id }
-            let hadPriorArchive = item.record != nil || related.contains { $0.state != .discovered }
+        guard unlocked, !privateOperation, item.local != nil || item.record != nil else {
+            privateStatus = RollError.unsupported.localizedDescription
+            return
+        }
+        let requiresCloudSource = item.local == nil || item.proxied || item.mapping?.replacement != nil
+        guard !requiresCloudSource || item.record != nil else {
+            privateStatus = RollError.integrity.localizedDescription
+            return
+        }
+        let task = operation
+        task?.cancel()
+        do {
+            let ledger = try needLedger()
+            let id = item.local?.localIdentifier ?? item.id
+            let related = try ledger.mappings().filter {
+                $0.source == id || $0.restored == id || $0.replacement == id || $0.asset.uuidString == item.id
+            }
+            let hadPriorArchive = item.record != nil || task != nil || related.contains { $0.state != .discovered }
             try ledger.quarantine(local: id, related: related)
-            for row in related { self.records.removeValue(forKey: row.asset) }
-            self.refreshLibrary()
+            for row in related { records.removeValue(forKey: row.asset) }
+            if let record = item.record { records.removeValue(forKey: record.manifest.asset) }
+            refreshLibrary()
+            Task {
+                await task?.value
+                guard self.unlocked else { return }
+                if requiresCloudSource, let record = item.record {
+                    self.archivePrivateCloud(record)
+                } else if let original = item.local {
+                    self.archivePrivate(original, hadPriorArchive: hadPriorArchive)
+                }
+            }
+        } catch {
+            privateStatus = RollError.message(error)
+        }
+    }
+
+    private func archivePrivateCloud(_ record: NormalRecord) {
+        perform("Encrypting archived originals", isPrivate: true) {
+            guard let vault = self.vault, let master = self.master,
+                  let normal = self.normal, let cloud = self.cloud else { throw RollError.locked }
+            let work = try self.stage()
+            defer { try? FileManager.default.removeItem(at: work) }
+            try await normal.verify(record)
+            var encrypted: [VaultResource] = []
+            for resource in record.manifest.resources {
+                try Task.checkCancellation()
+                let id = UUID()
+                let file = work.appendingPathComponent(id.uuidString)
+                let writer = try VaultCrypto.Writer(master: master, id: id, domain: .resource, file: file)
+                try await cloud.stream(resource.entry, length: resource.digest.length, consume: writer.append)
+                let digest = try writer.finish()
+                guard digest == resource.digest else { throw RollError.integrity }
+                encrypted.append(try await vault.uploadCiphertext(file, id: id, descriptor: resource.descriptor,
+                                                                  digest: digest, master: master, work: work))
+                try FileManager.default.removeItem(at: file)
+            }
+            let item = PrivateItem(schema: 1, id: UUID(), info: record.manifest.info, resources: encrypted,
+                                   fullSource: true, priorNormalArchive: true, localSource: nil, sourceDevice: nil)
+            try await vault.commit(item, master: master, work: work)
+            try Task.checkCancellation()
+            self.vaultItems.insert(item, at: 0)
+            self.touchVault()
+            self.privateStatus = "Vault backed up — cleanup pending. Review the prior cloud archive and any local optimized copy."
+        }
+    }
+
+    func pendingPrivateSources() -> [PHAsset] {
+        guard unlocked, let ledger, let withheld = try? ledger.quarantined() else { return [] }
+        let archived = Set(vaultItems.compactMap(\.localSource))
+        return PhotoLibrary.assets().filter {
+            withheld.contains(ledger.fingerprint($0.localIdentifier))
+                && !archived.contains($0.localIdentifier) && !Self.isProxy($0)
+        }
+    }
+
+    func retryPrivate(_ asset: PHAsset) {
+        guard unlocked, pendingPrivateSources().contains(where: { $0.localIdentifier == asset.localIdentifier }) else { return }
+        archivePrivate(asset, hadPriorArchive: true)
+    }
+
+    private func archivePrivate(_ original: PHAsset, hadPriorArchive: Bool) {
+        perform("Encrypting originals", isPrivate: true) {
+            guard let vault = self.vault, let master = self.master else { throw RollError.locked }
+            let id = original.localIdentifier
             let work = try self.stage()
             defer { try? FileManager.default.removeItem(at: work) }
             let info = PhotoLibrary.info(original)
@@ -694,6 +883,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
                   PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw RollError.permissions }
             let context = try await self.authenticate("Approve removal of the verified Photos source")
             defer { context.invalidate() }
+            try await self.verifyRecovery(vault)
             let work = try self.stage()
             defer { try? FileManager.default.removeItem(at: work) }
             try await vault.verify(item, master: master, work: work)
@@ -714,6 +904,39 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
+    func exportPrivate(_ item: PrivateItem) {
+        perform("Preparing private export", isPrivate: true) {
+            guard let vault = self.vault, let master = self.master else { throw RollError.locked }
+            let context = try await self.authenticate("Authorize exporting from Hidden")
+            defer { context.invalidate() }
+            let work = try self.stage()
+            var keep = false
+            defer { if !keep { try? FileManager.default.removeItem(at: work) } }
+            var urls: [URL] = []
+            for resource in item.resources {
+                let folder = try Staging.directory(in: work)
+                let name = URL(fileURLWithPath: resource.descriptor.filename).lastPathComponent
+                guard !name.isEmpty, name != ".", name != "..", name.first != "/" else { throw RollError.integrity }
+                let file = folder.appendingPathComponent(name)
+                try await self.writePrivateExport(resource, vault: vault, master: master, work: work, to: file)
+                urls.append(file)
+            }
+            try Task.checkCancellation()
+            self.dismissShare()
+            self.shareDirectory = work
+            self.share = ShareFiles(directory: work, files: urls)
+            keep = true
+        }
+    }
+
+    private func writePrivateExport(_ resource: VaultResource, vault: VaultArchive, master: SymmetricKey,
+                                    work: URL, to file: URL) async throws {
+        try Staging.write(Data(), to: file)
+        let output = try FileHandle(forWritingTo: file)
+        defer { try? output.close() }
+        try await vault.readOriginal(resource, master: master, work: work) { try output.write(contentsOf: $0) }
+    }
+
     func unhideCopy(_ item: PrivateItem) {
         perform("Writing a normal archive", isPrivate: true) {
             guard let vault = self.vault, let master = self.master, let normal = self.normal,
@@ -725,13 +948,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             var files: [StagedResource] = []
             for resource in item.resources {
                 let file = work.appendingPathComponent(UUID().uuidString)
-                try Staging.write(Data(), to: file)
-                let output = try FileHandle(forWritingTo: file)
-                defer { try? output.close() }
-                try await vault.readOriginal(resource, master: master, work: work) {
-                    try output.write(contentsOf: $0)
-                }
-                try output.close()
+                try await self.writePrivateExport(resource, vault: vault, master: master, work: work, to: file)
                 files.append(StagedResource(descriptor: resource.descriptor, file: file, digest: resource.digest))
             }
             let record = try await normal.commit(asset: UUID(), revision: UUID(), recorded: Date(), info: info,

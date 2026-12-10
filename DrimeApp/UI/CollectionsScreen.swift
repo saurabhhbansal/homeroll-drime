@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Photos
 import PhotosUI
 
@@ -51,6 +52,8 @@ struct BackupScreen: View {
     @State private var token = ""
     @State private var root = ""
     @State private var showDisconnect = false
+    @AppStorage("auto-backup") private var autoBackup = false
+    @AppStorage("auto-videos") private var autoVideos = false
     @AppStorage("cellular") private var cellular = false
     @AppStorage("icloud-originals") private var icloud = false
     @AppStorage("proxy-edge") private var edge = 1440
@@ -96,6 +99,13 @@ struct BackupScreen: View {
                     }
                     Button("Back Up Accessible Originals") { store.backUp(store.items.filter { $0.local != nil && !$0.proxied }) }
                         .disabled(!store.connected || store.progress != nil || store.items.isEmpty)
+                    Toggle("Back Up Automatically While Active", isOn: $autoBackup)
+                        .onChange(of: autoBackup) { _, enabled in
+                            if enabled { store.resumeAutoBackup() }
+                            else { store.pause() }
+                        }
+                    Toggle("Include Videos in Automatic Backup", isOn: $autoVideos)
+                    if autoBackup { Button("Resume Automatic Backup") { store.resumeAutoBackup() } }
                     Toggle("Allow Cellular for Drime", isOn: $cellular)
                         .disabled(store.connected)
                     Toggle("Allow iCloud Original Retrieval", isOn: $icloud)
@@ -163,6 +173,20 @@ struct HiddenScreen: View {
                         }
                         Text("Use the system picker to select from Apple Hidden when available. CloudRoll archives the selected representation and asks you to keep the source when full original fidelity is unverified.")
                             .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    let pending = store.pendingPrivateSources()
+                    if !pending.isEmpty {
+                        Section("Pending Archive") {
+                            ForEach(pending, id: \.localIdentifier) { asset in
+                                Button {
+                                    store.retryPrivate(asset)
+                                } label: {
+                                    Label(asset.creationDate?.formatted() ?? "Retry Private Archive", systemImage: "arrow.clockwise")
+                                }
+                            }
+                            Text("Retry interrupted archives while their original sources are accessible in Photos.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                     }
                     Section("Archived Items") {
                         if store.vaultItems.isEmpty { Text("No archived items").foregroundStyle(.secondary) }
@@ -232,6 +256,7 @@ struct HiddenScreen: View {
         .onChange(of: store.unlocked) { _, open in
             if !open { chosen = nil; selection = nil; recovery = ""; confirmation = "" }
         }
+        .onChange(of: store.vaultSetupCode) { _, code in if code == nil { confirmation = "" } }
         .onChange(of: selection) { _, next in
             if let next, store.unlocked {
                 store.importPicker(next)
@@ -248,6 +273,7 @@ private struct HiddenDetail: View {
     @State private var failure: String?
     @State private var approveDeletion = false
     @State private var approveUnhide = false
+    @State private var approveExport = false
     @State private var zoom: CGFloat = 1
     @Environment(\.dismiss) private var dismiss
 
@@ -283,6 +309,7 @@ private struct HiddenDetail: View {
                     if item.fullSource {
                         Button("Create a Normal Archive Copy") { approveUnhide = true }
                     }
+                    Button("Export Archived Files") { approveExport = true }
                     Text("Screenshots and screen recordings can capture displayed images.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding()
@@ -313,6 +340,15 @@ private struct HiddenDetail: View {
                 }
             } message: {
                 Text("CloudRoll authenticates the archive and checks the current source bytes first. iCloud Photos may sync the removal. Recently Deleted may retain the source for up to 30 days.")
+            }
+            .alert("Export outside Hidden?", isPresented: $approveExport) {
+                Button("Cancel", role: .cancel) {}
+                Button("Authenticate and Export") {
+                    dismiss()
+                    store.exportPrivate(item)
+                }
+            } message: {
+                Text("Exported files leave vault protection. Apps and recipients that receive them may store or copy them.")
             }
             .alert("Leave vault protection?", isPresented: $approveUnhide) {
                 Button("Cancel", role: .cancel) {}

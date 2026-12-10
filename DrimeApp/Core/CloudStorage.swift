@@ -100,6 +100,14 @@ extension CloudStorageProvider {
 protocol HTTPTransport: Sendable {
     func data(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
     func download(_ request: URLRequest, to file: URL) async throws -> HTTPURLResponse
+    func stream(_ request: URLRequest, length: Int64, consume: (Data) throws -> Void) async throws -> HTTPURLResponse
+}
+
+extension HTTPTransport {
+    func stream(_ request: URLRequest, length: Int64,
+                consume: (Data) throws -> Void) async throws -> HTTPURLResponse {
+        throw RollError.unsupported
+    }
 }
 
 final class RedirectPolicy: NSObject, URLSessionTaskDelegate {
@@ -144,6 +152,31 @@ final class SessionTransport: HTTPTransport, Sendable {
         guard let http = response as? HTTPURLResponse else { throw RollError.invalidResponse }
         return (bytes, http)
     }
+
+    #if os(iOS)
+    func stream(_ request: URLRequest, length: Int64,
+                consume: (Data) throws -> Void) async throws -> HTTPURLResponse {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw RollError.invalidResponse }
+        guard http.statusCode == 200 else { return http }
+        var remaining = length
+        var chunk = Data()
+        chunk.reserveCapacity(256 * 1024)
+        for try await byte in bytes {
+            guard remaining > 0 else { throw RollError.integrity }
+            remaining -= 1
+            chunk.append(byte)
+            if chunk.count == 256 * 1024 {
+                try Task.checkCancellation()
+                try consume(chunk)
+                chunk.removeAll(keepingCapacity: true)
+            }
+        }
+        guard remaining == 0 else { throw RollError.integrity }
+        if !chunk.isEmpty { try consume(chunk) }
+        return http
+    }
+    #endif
 
     func download(_ request: URLRequest, to file: URL) async throws -> HTTPURLResponse {
         let (temp, response) = try await session.download(for: request)
@@ -271,12 +304,21 @@ struct DrimeProvider: CloudStorageProvider {
         return reply.fileEntry
     }
 
-    func download(_ entry: CloudEntry, to destination: URL) async throws {
+    private func downloadRequest(_ entry: CloudEntry) throws -> URLRequest {
         guard !entry.hash.isEmpty, entry.hash.utf8.allSatisfy({
             (45...46).contains($0) || (48...57).contains($0) || (65...90).contains($0)
                 || $0 == 95 || (97...122).contains($0) || $0 == 61
         }), entry.hash != ".", entry.hash != ".." else { throw RollError.invalidResponse }
-        let req = request("file-entries/download/\(entry.hash)")
+        return request("file-entries/download/\(entry.hash)")
+    }
+
+    func stream(_ entry: CloudEntry, length: Int64, consume: (Data) throws -> Void) async throws {
+        let response = try await transport.stream(downloadRequest(entry), length: length, consume: consume)
+        guard response.statusCode == 200 else { throw RollError.http(response.statusCode) }
+    }
+
+    func download(_ entry: CloudEntry, to destination: URL) async throws {
+        let req = try downloadRequest(entry)
         let status = try await issuing(true) {
             let reply = try await transport.download(req, to: destination)
             return (reply.statusCode, reply)

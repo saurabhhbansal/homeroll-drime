@@ -106,9 +106,13 @@ enum PhotoLibrary {
               rendered.width == bitmap.width, rendered.height == bitmap.height else { throw RollError.integrity }
     }
 
-    static func importResources(_ files: [StagedResource], info: AssetInfo) async throws -> String {
+    static func importResources(_ files: [StagedResource], info: AssetInfo,
+                                recreateAlbums: Bool = false) async throws -> String {
         let collectionIds = info.albums.map(\.id)
         let albums = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: collectionIds, options: nil)
+        var existingIDs = Set<String>()
+        albums.enumerateObjects { album, _, _ in existingIDs.insert(album.localIdentifier) }
+        let missing = recreateAlbums ? Set(info.albums.filter { !existingIDs.contains($0.id) }.map(\.title)) : []
         let resources = try files.map { resource in
             guard let type = PHAssetResourceType(rawValue: resource.descriptor.type) else { throw RollError.unsupported }
             return (type, resource)
@@ -136,6 +140,18 @@ enum PhotoLibrary {
             albums.enumerateObjects { album, _, _ in
                 guard album.canPerform(.addContent) else { return }
                 PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSArray)
+            }
+            for title in missing {
+                let options = PHFetchOptions()
+                options.predicate = NSPredicate(format: "title == %@", title)
+                let candidates = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular,
+                                                                           options: options)
+                if candidates.count == 1, let album = candidates.firstObject, album.canPerform(.addContent) {
+                    PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSArray)
+                } else if candidates.count == 0 {
+                    PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: title)
+                        .addAssets([placeholder] as NSArray)
+                }
             }
         }
         guard let id = output.get(), asset(id) != nil else { throw RollError.integrity }

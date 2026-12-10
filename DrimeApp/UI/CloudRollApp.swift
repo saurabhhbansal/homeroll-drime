@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import Photos
 import UIKit
 
@@ -34,8 +35,8 @@ struct CloudRollApp: App {
             }
             .onReceive(timer) { _ in store.checkTimeout(seconds: timeout) }
             .onChange(of: phase) { _, state in
-                if state == .background { store.lock(); store.pause() }
-                if state == .active { store.refreshLibrary() }
+                if state == .background { store.foregroundChanged(false) }
+                if state == .active { store.foregroundChanged(true) }
             }
             .overlay {
                 if phase != .active {

@@ -111,8 +111,10 @@ final class FaceEmbedder: @unchecked Sendable {
             let b = o.boundingBox
             guard b.width >= 0.02 else { continue }
             // frontal faces cluster best; strong profiles are kept (counted) but not used for identity
-            let yaw = abs(o.yaw?.floatValue ?? 0), roll = abs(o.roll?.floatValue ?? 0)
-            let frontal = max(0, 1 - yaw / 1.2) * max(0, 1 - max(0, roll - 0.5) / 1.0)
+            // Vision reports yaw in 45° steps: 0 and ±45° are fine for identity, ±90° (profile) is not;
+            // roll is undone by the alignment
+            let yaw = abs(o.yaw?.floatValue ?? 0)
+            let frontal: Float = yaw > 1.2 ? 0.3 : (yaw > 0.5 ? 0.85 : 1)
             var f = DetectedFace(x: Float(b.minX), y: Float(1 - b.maxY), w: Float(b.width), h: Float(b.height),
                                  quality: (o.confidence * frontal * 1000).rounded() / 1000, embedding: nil)
             if let embedder, f.quality >= 0.45, let p = points(o, width: W, height: H), let crop = aligned(ciImage, points: p) {

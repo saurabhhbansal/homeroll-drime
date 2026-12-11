@@ -73,7 +73,8 @@ func peopleChecks(model: String?, faces dir: String?) throws {
         guard let img = loadImage("\(dir)/\(f)") else { continue }
         let (_, found) = try VisionAnalyzer.analyze(img, embedder: embedder)
         let best = found.filter { $0.embedding != nil }.max { $0.w < $1.w }
-        print("faces in \(f): \(found.count), with identity: \(found.filter { $0.embedding != nil }.count)")
+        print("faces in \(f): \(found.count), with identity: \(found.filter { $0.embedding != nil }.count)",
+              found.map { "q=\($0.quality) w=\($0.w)" })
         if let e = best?.embedding { vectors[f] = e }
     }
     // same picture shifted and scaled: still the same person

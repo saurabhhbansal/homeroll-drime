@@ -9,6 +9,8 @@ struct ViewerView: View {
     @State private var chrome = true
     @State private var showInfo = false
     @State private var editing: Asset?
+    /// Edits keep the item's ID (saved into Photos) – a new revision rebuilds its page with the new pixels
+    @State private var revisions: [String: Int] = [:]
     @State private var sheet: ActionSheet?
     @State private var video = VideoState()
     @State private var analysis = PhotoAnalysis()
@@ -65,6 +67,7 @@ struct ViewerView: View {
                         // wie in Fotos: nur das aktuelle Foto folgt dem Finger und wird kleiner (GitHub #63)
                         .scaleEffect(a.id == selection ? CGFloat(1) - dragProgress * 0.3 : CGFloat(1))
                         .offset(a.id == selection ? drag : .zero)
+                        .id("\(a.id)#\(revisions[a.id] ?? 0)")
                         .tag(a.id)
                 }
             }
@@ -379,6 +382,8 @@ struct ViewerView: View {
     /// Nach dem Bearbeiten: gleiche ID (Server-Zuschnitt) oder neue bearbeitete Fassung.
     private func replace(_ old: Asset, with new: Asset) {
         guard let i = assets.firstIndex(where: { $0.id == old.id }) else { return }
+        OriginalImages.shared.forget(new.id)
+        revisions[new.id, default: 0] += 1
         assets[i] = new
         selection = new.id
         Task { await timeline.reload() }
@@ -424,6 +429,10 @@ private struct Page: View {
 @MainActor
 final class OriginalImages {
     static let shared = OriginalImages()
+    /// After an edit (same ID, new pixels): forget the cached original so the viewer shows the new version
+    func forget(_ id: String) {
+        cache.removeAll { $0.0 == id }; depthData.removeAll { $0.0 == id }; running[id]?.cancel(); running[id] = nil
+    }
     private var cache: [(String, UIImage)] = []
     /// schon geladenes Original (ohne Laden) – für den Rückflug in die Kachel
     func cached(_ id: String) -> UIImage? { cache.last { $0.0 == id }?.1 }

@@ -570,17 +570,32 @@ enum ClipSearch {
         await Task.detached(priority: .userInitiated) { _ = encoder.embed(text: "a photo") }.value
     }
 
-    /// Photo ID → relevance (0.5 … 1, comparable with the label score) for the photos that match the sentence.
+    /// Shortest query (letters and digits) the sentence model is asked about: while one or two letters are typed
+    /// it would only return noise (and cost a model run per keystroke).
+    static let minimumLetters = 3
+
+    static func wanted(_ text: String) -> Bool {
+        text.filter { $0.isLetter || $0.isNumber }.count >= minimumLetters && !SearchText.words(text).isEmpty
+    }
+
+    /// Photo ID → relevance for the photos that match the sentence, comparable with the label score:
+    /// 0.5 just above the threshold, rising with the similarity towards (never reaching) 1 – no two different
+    /// similarities end up equal, so photos found only by the sentence come most similar first.
     static func matches(_ text: String) async -> [String: Float] {
-        guard let encoder = CLIPEncoder.shared, SearchText.words(text).count > 0 else { return [:] }
+        guard let encoder = CLIPEncoder.shared, wanted(text) else { return [:] }
         return await Task.detached(priority: .userInitiated) { () -> [String: Float] in
             guard let q = encoder.embed(text: "a photo of " + text) else { return [:] }
             let scores = VisionStore.shared.clipScores(q)
             guard let best = scores.map(\.score).max(), best >= CLIPEncoder.minimum else { return [:] }
             let cut = max(CLIPEncoder.minimum, best - CLIPEncoder.window)
             var out: [String: Float] = [:]
-            for (id, s) in scores where s >= cut { out[id] = min(1, 0.5 + (s - CLIPEncoder.minimum) / 0.3) }
+            for (id, s) in scores where s >= cut { out[id] = relevance(s) }
             return out
         }.value
+    }
+
+    static func relevance(_ similarity: Float) -> Float {
+        let d = max(0, similarity - CLIPEncoder.minimum)
+        return 0.5 + 0.5 * d / (d + 0.1)
     }
 }

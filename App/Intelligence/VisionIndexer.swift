@@ -1,0 +1,306 @@
+import Foundation
+import Photos
+import UIKit
+import BackgroundTasks
+import CryptoKit
+
+/// Analyzes the library on the iPhone, like Photos does: the whole backlog overnight on the charger
+/// (BGProcessingTask), and only the newest photos while the app is open on battery.
+@MainActor @Observable
+final class VisionIndexer {
+    static let shared = VisionIndexer()
+    static let taskID = "org.homeroll.drime.analyze"
+
+    /// Analyzed / analyzable items in the current library (for Settings).
+    private(set) var analyzed = 0
+    private(set) var total = 0
+    private(set) var running = false
+    /// Bumped while a run makes progress so open search results can refresh.
+    private(set) var revision = 0
+
+    var enabled = UserDefaults.standard.object(forKey: "analysis.enabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(enabled, forKey: "analysis.enabled"); enabled ? kick() : stop() }
+    }
+
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var failed = Set<String>()
+    @ObservationIgnored private var sinceExport = 0
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+
+    private init() {}
+
+    // MARK: Scheduling
+
+    nonisolated static func registerBackgroundTask() {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: taskID, using: .main) { t in
+            nonisolated(unsafe) let task = t
+            MainActor.assumeIsolated { VisionIndexer.shared.handle(task) }
+        }
+    }
+
+    /// Long run on the charger, when iOS picks the time (usually at night).
+    private func handle(_ t: BGTask) {
+        t.expirationHandler = { Task { @MainActor in VisionIndexer.shared.stop() } }
+        Task {
+            await PhotoIndex.shared.settled()
+            await run(background: true)
+            t.setTaskCompleted(success: true)
+            schedule()
+        }
+    }
+
+    func schedule() {
+        guard enabled else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID); return }
+        let r = BGProcessingTaskRequest(identifier: Self.taskID)
+        r.requiresExternalPower = true
+        r.requiresNetworkConnectivity = false
+        r.earliestBeginDate = Date(timeIntervalSinceNow: 10 * 60)
+        try? BGTaskScheduler.shared.submit(r)
+    }
+
+    /// App became active, the library changed, or the charger was plugged in.
+    func kick() {
+        if observers.isEmpty {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            let nc = NotificationCenter.default
+            for n in [UIDevice.batteryStateDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange,
+                      ProcessInfo.thermalStateDidChangeNotification] {
+                observers.append(nc.addObserver(forName: n, object: nil, queue: .main) { _ in
+                    Task { @MainActor in VisionIndexer.shared.kick() }
+                })
+            }
+            Task { await VisionSync.importIfDue() }
+        }
+        refreshCounts()
+        guard enabled, task == nil, UIApplication.shared.applicationState == .active, PhotoIndex.shared.ready else { return }
+        task = Task { await run(background: false); task = nil }
+    }
+
+    func stop() { task?.cancel(); task = nil }
+
+    private var charging: Bool {
+        let s = UIDevice.current.batteryState
+        return s == .charging || s == .full
+    }
+
+    /// Never in Low Power Mode or when the iPhone is hot.
+    private var conditionsOK: Bool {
+        !ProcessInfo.processInfo.isLowPowerModeEnabled && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+
+    // MARK: Run
+
+    private func run(background: Bool) async {
+        guard enabled, !running, conditionsOK else { return }
+        running = true
+        defer { running = false; refreshCounts() }
+        let everything = background || charging
+        var todo = candidates()
+        if !everything {
+            // On battery with the app open: only what was taken lately (it is what people search for first).
+            let recent = Date().addingTimeInterval(-30 * 86_400)
+            todo = Array(todo.filter { $0.taken >= recent }.prefix(200))
+        }
+        var done = 0
+        for it in todo {
+            if Task.isCancelled || !conditionsOK { break }
+            if !background, UIApplication.shared.applicationState != .active { break }
+            let id = it.asset.id
+            guard let (image, orientation) = await Self.picture(it) else { failed.insert(id); continue }
+            let priority: TaskPriority = everything ? .utility : .background
+            let result = await Task.detached(priority: priority) { try? VisionAnalyzer.analyze(image, orientation: orientation) }.value
+            guard let result else { failed.insert(id); continue }
+            VisionStore.shared.put(id, sha: Self.sha(it), result)
+            done += 1; sinceExport += 1
+            if done % 25 == 0 { refreshCounts(); revision += 1 }
+        }
+        if done > 0 { revision += 1 }
+        if sinceExport >= 100 || (done > 0 && todo.count == done) {
+            if await VisionSync.export() { sinceExport = 0 }
+        }
+        Log.note("analysis: \(done) new, \(VisionStore.shared.count) total")
+    }
+
+    /// Not analyzed yet, newest first. Hidden items are left alone.
+    private func candidates() -> [CatalogItem] {
+        let hidden = Set(PhotoIndex.shared.hiddenIDs)
+        return PhotoIndex.shared.items.values
+            .filter { !hidden.contains($0.asset.id) && !failed.contains($0.asset.id) && !VisionStore.shared.isDone($0.asset.id) }
+            .sorted { $0.taken > $1.taken }
+    }
+
+    func refreshCounts() {
+        let hidden = Set(PhotoIndex.shared.hiddenIDs)
+        let ids = PhotoIndex.shared.items.keys.filter { !hidden.contains($0) }
+        total = ids.count
+        analyzed = ids.filter { VisionStore.shared.isDone($0) }.count
+    }
+
+    /// Content hash of the item's original (the key of the copy in Drime).
+    static func sha(_ it: CatalogItem) -> String? {
+        switch it.source {
+        case .local(let lid), .freed(let lid): return Ledger.shared.record(local: lid)?.sha256
+        case .cloud(let e): return Ledger.shared.cloud[e]?.fileHash
+        }
+    }
+
+    // MARK: Pictures
+
+    /// The picture to analyze: from Photos (never downloading from iCloud), or the preview kept on the iPhone,
+    /// or Drime's thumbnail for items that only live in Drime.
+    nonisolated static func picture(_ it: CatalogItem) async -> (CGImage, CGImagePropertyOrientation)? {
+        switch it.source {
+        case .local(let lid):
+            guard let a = PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
+            else { return nil }
+            for mode in [PHImageRequestOptionsDeliveryMode.highQualityFormat, .fastFormat] {
+                if let img = await request(a, mode: mode), let cg = img.cgImage { return (cg, orientation(img.imageOrientation)) }
+            }
+            return nil
+        case .freed, .cloud:
+            if let d = OfflineStore.shared.data(.preview, it.asset.id), let cg = decode(d) { return (cg, .up) }
+            if let img = await MediaSource.shared.image(it.asset.id, .thumbnail), let cg = img.cgImage {
+                return (cg, orientation(img.imageOrientation))
+            }
+            return nil
+        }
+    }
+
+    private nonisolated static func request(_ a: PHAsset, mode: PHImageRequestOptionsDeliveryMode) async -> UIImage? {
+        let o = PHImageRequestOptions()
+        o.deliveryMode = mode
+        o.resizeMode = .fast
+        o.isNetworkAccessAllowed = false
+        o.isSynchronous = false
+        let size = CGSize(width: VisionAnalyzer.edge, height: VisionAnalyzer.edge)
+        return await withCheckedContinuation { c in
+            let once = Once()
+            PHImageManager.default().requestImage(for: a, targetSize: size, contentMode: .aspectFit, options: o) { img, info in
+                // fastFormat may call twice; take the first final answer
+                let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
+                if degraded && mode == .highQualityFormat { return }
+                if once.take() { c.resume(returning: img) }
+            }
+        }
+    }
+
+    private nonisolated static func decode(_ d: Data) -> CGImage? {
+        guard let src = CGImageSourceCreateWithData(d as CFData, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                            kCGImageSourceCreateThumbnailWithTransform: true,
+                                                            kCGImageSourceThumbnailMaxPixelSize: VisionAnalyzer.edge] as CFDictionary)
+    }
+
+    nonisolated static func orientation(_ o: UIImage.Orientation) -> CGImagePropertyOrientation {
+        switch o {
+        case .up: .up; case .down: .down; case .left: .left; case .right: .right
+        case .upMirrored: .upMirrored; case .downMirrored: .downMirrored
+        case .leftMirrored: .leftMirrored; case .rightMirrored: .rightMirrored
+        @unknown default: .up
+        }
+    }
+}
+
+/// Resumes a continuation once, whatever PhotoKit calls back.
+final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func take() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
+}
+
+/// The analysis is also kept in Drime ("HomeRoll Drime/analysis-v1.lzfse"), keyed by the files' SHA-256, so a new
+/// iPhone (or a reinstall) searches the whole library at once instead of analyzing it again for nights.
+@MainActor
+enum VisionSync {
+    static let folderName = "HomeRoll Drime"
+    static let fileName = "analysis-v1.lzfse"
+
+    private struct File: Codable { var version: Int; var items: [String: PhotoAnalysis] }
+
+    /// Pull the copy from Drime about once a day and adopt what this iPhone has not analyzed itself.
+    static func importIfDue() async {
+        guard DrimeAPI.shared.token != nil else { return }
+        let last = UserDefaults.standard.object(forKey: "analysis.imported") as? Date ?? .distantPast
+        guard Date().timeIntervalSince(last) > 86_400 else { return }
+        do {
+            let folder = try await DrimeAPI.shared.folder(named: folderName, in: nil)
+            guard let entry = try await copies(in: folder).first else {
+                UserDefaults.standard.set(Date(), forKey: "analysis.imported"); return
+            }
+            let packed = try await DrimeAPI.shared.data(entry.hash)
+            let file = try await Task.detached(priority: .utility) { () -> File in
+                let raw = try (packed as NSData).decompressed(using: .lzfse) as Data
+                return try JSONDecoder().decode(File.self, from: raw)
+            }.value
+            await PhotoIndex.shared.settled()
+            var bySHA: [String: [String]] = [:]
+            for it in PhotoIndex.shared.items.values { if let s = VisionIndexer.sha(it) { bySHA[s, default: []].append(it.asset.id) } }
+            var adopt: [(id: String, sha: String, analysis: PhotoAnalysis)] = []
+            for (sha, a) in file.items where a.version >= VisionAnalyzer.version {
+                for id in bySHA[sha] ?? [] { adopt.append((id, sha, a)) }
+            }
+            let n = await Task.detached(priority: .utility) { VisionStore.shared.merge(adopt) }.value
+            UserDefaults.standard.set(Date(), forKey: "analysis.imported")
+            Log.note("analysis import: \(n) adopted of \(file.items.count)")
+            if n > 0 { VisionIndexer.shared.refreshCounts() }
+        } catch {
+            Log.note("analysis import failed: \(error.localizedDescription)")
+        }
+    }
+
+    /// The copies in the folder, newest first (Drime may have renamed one on a name clash).
+    private static func copies(in folder: DrimeEntry) async throws -> [DrimeEntry] {
+        let stem = (fileName as NSString).deletingPathExtension
+        return try await DrimeAPI.shared.children(of: folder).filter { $0.name.hasPrefix(stem) }.sorted { $0.id > $1.id }
+    }
+
+    /// Upload this iPhone's analysis merged with what is already in Drime (other devices' work is kept).
+    @discardableResult
+    static func export() async -> Bool {
+        guard DrimeAPI.shared.token != nil else { return false }
+        // Hashes learned after the analysis (backed up since) are filled in first.
+        for it in PhotoIndex.shared.items.values where VisionStore.shared.analysis(it.asset.id) != nil {
+            if let s = VisionIndexer.sha(it) { VisionStore.shared.setSHA(it.asset.id, s) }
+        }
+        let mine = VisionStore.shared.exportable()
+        guard !mine.isEmpty else { return false }
+        do {
+            let api = DrimeAPI.shared
+            let folder = try await api.folder(named: folderName, in: nil)
+            let old = try await copies(in: folder)
+            var items: [String: PhotoAnalysis] = [:]
+            if let o = old.first, let packed = try? await api.data(o.hash),
+               let raw = try? (packed as NSData).decompressed(using: .lzfse) as Data,
+               let f = try? JSONDecoder().decode(File.self, from: raw) { items = f.items }
+            for (k, v) in mine { items[k] = v }
+            let snapshot = items
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("analysis-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: file) }
+            let (sha, size) = try await Task.detached(priority: .utility) { () -> (String, Int64) in
+                let raw = try JSONEncoder().encode(File(version: 1, items: snapshot))
+                let packed = try (raw as NSData).compressed(using: .lzfse) as Data
+                try packed.write(to: file)
+                return (SHA256.hash(data: packed).map { String(format: "%02x", $0) }.joined(), Int64(packed.count))
+            }.value
+            let up = DrimeAPI.Upload(file: file, name: fileName, size: size, mime: "application/octet-stream", parentID: folder.id,
+                                     sha256: sha, lastModified: Int64(Date().timeIntervalSince1970 * 1000))
+            let entry: DrimeEntry
+            if size >= DrimeAPI.multipartCutoff {
+                entry = try await api.multipartUpload(up) { _ in }
+            } else {
+                let body = FileManager.default.temporaryDirectory.appendingPathComponent("analysis-body-\(UUID().uuidString)")
+                defer { try? FileManager.default.removeItem(at: body) }
+                let req = try api.directUploadRequest(up, body: body)
+                let (d, resp) = try await URLSession.shared.upload(for: req, fromFile: body)
+                entry = try DrimeAPI.uploadResult(d, resp)
+            }
+            let stale = old.map(\.id).filter { $0 != entry.id }
+            if !stale.isEmpty { try? await api.trash(stale) }
+            Log.note("analysis export: \(items.count) items, \(size) bytes")
+            return true
+        } catch {
+            Log.note("analysis export failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+}

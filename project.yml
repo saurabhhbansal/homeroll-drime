@@ -45,7 +45,7 @@ targets:
         # iPad: alle vier Richtungen (Voraussetzung für Split View/Stage Manager, GitHub #47)
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIBackgroundModes: [fetch, processing]
-        BGTaskSchedulerPermittedIdentifiers: [org.homeroll.drime.backup, org.homeroll.drime.refresh]
+        BGTaskSchedulerPermittedIdentifiers: [org.homeroll.drime.backup, org.homeroll.drime.refresh, org.homeroll.drime.analyze]
         NSPhotoLibraryUsageDescription: "Damit deine Fotos angezeigt und in deinem Drime gesichert werden."
         NSPhotoLibraryAddUsageDescription: "Damit bearbeitete Fotos und Fotos aus Drime auf dem iPhone gespeichert werden können."
         NSFaceIDUsageDescription: "Damit „Ausgeblendet“ und „Zuletzt gelöscht“ nur du öffnen kannst."

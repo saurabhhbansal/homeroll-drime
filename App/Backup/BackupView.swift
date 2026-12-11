@@ -44,6 +44,7 @@ struct BackupView: View {
                 }
                 FreeUpSection()
                 OfflineSection()
+                AnalysisSection()
                 Section {
                     ShareLink(item: PerfLog.url, preview: SharePreview("Leistungsprotokoll")) {
                         Label(String(localized: "Leistungsprotokoll teilen"), systemImage: "waveform.path.ecg")
@@ -141,6 +142,29 @@ private struct OfflineSection: View {
     }
 }
 
+
+/// On-device search: how far the analysis is (it runs on the charger, like Photos).
+private struct AnalysisSection: View {
+    @State private var indexer = VisionIndexer.shared
+
+    var body: some View {
+        @Bindable var indexer = indexer
+        Section {
+            Toggle(String(localized: "Analyse Photos on iPhone"), isOn: $indexer.enabled)
+            if indexer.enabled {
+                LabeledContent(String(localized: "Analysed")) {
+                    HStack(spacing: 6) {
+                        if indexer.running { ProgressView().controlSize(.mini) }
+                        Text(String(localized: "\(indexer.analyzed.formatted()) of \(indexer.total.formatted())")).monospacedDigit()
+                    }
+                }
+            }
+        } header: { Text(String(localized: "On-Device Search")) } footer: {
+            Text(String(localized: "Search finds what is in your photos – things, places, text, receipts, documents, pets – using the iPhone’s Neural Engine. Nothing leaves the iPhone except a copy of the results in your Drime, so your other devices skip the work. The full library is analysed while the iPhone is charging; on battery only recent photos are."))
+        }
+        .task { while !Task.isCancelled { indexer.refreshCounts(); try? await Task.sleep(for: .seconds(3)) } }
+    }
+}
 
 /// The Drime connection: account, the folder this iPhone backs up to, re-check, disconnect.
 private struct DrimeSection: View {

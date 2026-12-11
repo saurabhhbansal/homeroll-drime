@@ -59,6 +59,7 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         case .portrait: "Porträt"; case .timelapse: "Zeitraffer"; case .slomo: "Slo-Mo"; case .cinematic: "Kino"
         case .raw: "RAW"; case .prores: "ProRes"; case .qrCodes: "QR-Codes"; case .imports: "Importe"
         case .recentlyEdited: "Bearbeitet"   // setzt der Editor der App
+        case .pets: "Haustiere"              // Bildanalyse auf dem iPhone
         default: nil
         }
     }
@@ -88,9 +89,9 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
         case .screenshots: ["screenshot", "screenshots", "bildschirmfoto"]
         case .screenRecordings: ["bildschirmaufnahme", "bildschirmvideo", "screen recording"]
         case .selfies: ["selfie"]; case .videos: ["video", "film", "filme"]; case .panoramas: ["panorama"]
-        case .receipts: ["beleg", "quittung", "kassenbon", "kassenzettel", "rechnung"]
-        case .documents: ["dokument", "brief", "scan"]; case .qrCodes: ["qr", "qr-code", "qrcode"]
-        case .pets: ["haustier", "haustiere", "hund", "hunde", "katze", "katzen"]
+        case .receipts: ["beleg", "quittung", "kassenbon", "kassenzettel", "rechnung", "receipt", "invoice"]
+        case .documents: ["dokument", "brief", "scan", "document"]; case .qrCodes: ["qr", "qr-code", "qrcode"]
+        case .pets: ["haustier", "haustiere", "pet", "pets"]
         case .favorites: ["favorit", "lieblingsfotos"]; case .livePhotos: ["live photo", "live photos", "livephoto", "livephotos"]
         case .animated: ["gif", "gifs"]; case .portrait: ["portrait", "porträts", "porträtmodus"]
         default: []
@@ -140,15 +141,6 @@ enum CategoryLoader {
         case .duplicates, .map, .largeVideos: return []
         case .lockedFolder:   // braucht die entsperrte Sitzung (LockedFolderScreen)
             return await s(["visibility": ["eq": "locked"], "trashedAt": ["eq": NSNull()]], 50_000)
-        case .pets:
-            // Immich erkennt keine Tiere als Personen → KI-Bildsuche + Relevanz-Prüfung (wie Apples „Haustiere“)
-            var seen = Set<String>(), out: [Asset] = []
-            for q in ["Hund", "Katze", "Haustier"] {
-                let found = ((try? await api.smartSearch(q, size: 300)) ?? []).map(\.asset)
-                let keep = await api.relevant(q, ids: found.map(\.id))
-                for a in found where (keep?.contains(a.id) ?? false) && seen.insert(a.id).inserted { out.append(a) }
-            }
-            return out.sorted { $0.date < $1.date }
         default:
             guard let tag = c.tag, let id = await tagID(tag) else { return [] }
             var out = await s(["tagIds": ["any": [id]]])

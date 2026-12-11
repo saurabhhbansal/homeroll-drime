@@ -354,7 +354,9 @@ final class BackupEngine {
             return false
         }
         // Next to the original, wherever that is (it may have been found in an older layout).
-        let folder = try await DrimeLayout.shared.folder(beside: r.entryID) ?? DrimeLayout.shared.folder(for: a.localIdentifier)
+        var folder = try await DrimeLayout.shared.folder(beside: r.entryID)
+        if folder == nil { folder = try await DrimeLayout.shared.folder(for: a.localIdentifier) }
+        guard let folder else { return false }
         let main = res.first { $0.type == (a.mediaType == .video ? .video : .photo) }
         let sent = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: r.assetID,
                                   name: Self.editedName(main?.originalFilename ?? r.name, full.originalFilename))

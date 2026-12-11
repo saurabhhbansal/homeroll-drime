@@ -55,6 +55,9 @@ check("receipt category", r.categories.contains("Belege"), "\(r.categories)")
 check("search 'receipt'", VisionAnalyzer.score(r, words: SearchText.words("receipt")) > 0)
 check("search 'fresh mart' via text", VisionAnalyzer.score(r, words: SearchText.words("Fresh Mart")) > 0)
 check("search 'dog' misses", VisionAnalyzer.score(r, words: SearchText.words("dog")) == 0)
+let raw = VNClassifyImageRequest()
+try? VNImageRequestHandler(cgImage: receipt, options: [:]).perform([raw])
+print("raw classification:", (raw.results ?? []).prefix(5).map { "\($0.identifier)=\($0.confidence)" })
 print("receipt labels:", r.labels.sorted { $0.value > $1.value }.prefix(8).map { "\($0.key)=\($0.value)" })
 
 // 3. Document

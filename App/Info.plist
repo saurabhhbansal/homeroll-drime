@@ -6,6 +6,7 @@
 	<array>
 		<string>org.homeroll.drime.backup</string>
 		<string>org.homeroll.drime.refresh</string>
+		<string>org.homeroll.drime.analyze</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>

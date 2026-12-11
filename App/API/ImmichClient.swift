@@ -153,7 +153,8 @@ final class ImmichClient: @unchecked Sendable {
         return r.assets.items
     }
 
-    func relevant(_ query: String, ids: [String]) async -> Set<String>? { nil }
+    /// Smart search here only returns real matches (on-device analysis), so all of them are relevant.
+    func relevant(_ query: String, ids: [String]) async -> Set<String>? { Set(ids) }
     func sensitive(_ ids: [String], queries: [String]) async -> Set<String>? { nil }
 
     struct FaceSuggestion: Decodable, Identifiable, Hashable {

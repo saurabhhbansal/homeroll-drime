@@ -55,6 +55,7 @@ struct RootView: View {
             // Widgets füllen, wenn die Zeitleiste steht (leise im Hintergrund)
             Task { try? await Task.sleep(for: .seconds(12)); await WidgetFeeder.update(timeline: timeline) }
             OfflineSync.shared.kick()
+            VisionIndexer.shared.kick()
             #if DEBUG
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil { BackupEngine.shared.start() }
             if let d = ProcessInfo.processInfo.environment["FOTOS_BACKUP_DEMO"] { BackupEngine.shared.demo(d) }
@@ -64,6 +65,7 @@ struct RootView: View {
         .onChange(of: index.version) {
             guard !app.userID.isEmpty else { return }
             Task { await timeline.reload(); LocalPending.shared.refresh() }
+            VisionIndexer.shared.kick()
         }
         .onChange(of: app.tab) { app.endSelection(); app.tabsExpanded = false }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
@@ -73,10 +75,12 @@ struct RootView: View {
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
+                VisionIndexer.shared.kick()
             }
             // wie Fotos: geschützte Alben sperren sich wieder, sobald die App in den Hintergrund geht
             guard p == .background else { return }
             BackupEngine.shared.schedule()
+            VisionIndexer.shared.schedule()
             OfflineSync.shared.stop()
             Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
             app.privateUnlocked = false

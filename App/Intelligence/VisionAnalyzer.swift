@@ -77,8 +77,8 @@ enum VisionAnalyzer {
         if has(["receipt"], 0.3) || (money >= 3 && receiptHits >= 2) { out.append("Belege") }
 
         if has(["handwriting"], 0.3) { out.append("Handschrift") }
-        if has(["illustrations", "cartoon", "drawing", "comics", "painting", "sketch"], 0.5) { out.append("Illustrationen") }
-        if has(["document", "paper", "text", "screenshot_text"], 0.5) || words >= 40 {
+        if has(["illustrations", "painting"], 0.5) { out.append("Illustrationen") }
+        if has(["document"], 0.5) || words >= 40 {
             if !out.contains("Belege") { out.append("Dokumente") }
         }
         return out
@@ -141,25 +141,31 @@ enum SearchText {
     /// Words people type that are not in a label's name (English and German).
     static let synonyms: [String: Set<String>] = [
         "puppy": ["dog"], "doggy": ["dog"], "hund": ["dog"], "welpe": ["dog"],
-        "kitty": ["cat"], "kitten": ["cat"], "katze": ["cat"],
+        "kitty": ["cat", "kitten"], "kitten": ["cat", "kitten"], "katze": ["cat", "kitten"],
         "pet": ["dog", "cat"], "haustier": ["dog", "cat"],
-        "auto": ["car", "automobile", "vehicle"], "wagen": ["car"],
-        "strand": ["beach", "shore"], "meer": ["sea", "ocean"], "ocean": ["sea"], "sea": ["ocean"],
-        "berg": ["mountain"], "berge": ["mountain"], "mountains": ["mountain"], "hill": ["mountain"],
-        "sonnenuntergang": ["sunset_sunrise"], "sunset": ["sunset_sunrise"], "sunrise": ["sunset_sunrise"], "dusk": ["sunset_sunrise"],
+        "auto": ["car", "automobile", "vehicle"], "wagen": ["car", "automobile"], "sportscar": ["sportscar"],
+        "strand": ["beach", "shore"], "sea": ["ocean", "water_body", "shore"], "meer": ["ocean", "water_body"],
+        "berg": ["mountain"], "hill": ["hill", "mountain"], "hugel": ["hill"],
+        "sonnenuntergang": ["sunset_sunrise"], "sonnenaufgang": ["sunset_sunrise"], "sunset": ["sunset_sunrise"],
+        "sunrise": ["sunset_sunrise"], "dusk": ["sunset_sunrise"], "dawn": ["sunset_sunrise"],
         "essen": ["food"], "meal": ["food"], "dinner": ["food"], "lunch": ["food"], "breakfast": ["food"],
-        "schnee": ["snow"], "winter": ["snow"], "baum": ["tree"], "trees": ["tree"], "blume": ["flower"], "flowers": ["flower"],
-        "himmel": ["sky"], "wolken": ["cloudy", "cloud"], "clouds": ["cloudy", "cloud"],
-        "kind": ["child", "baby"], "kinder": ["child"], "kid": ["child"], "kids": ["child"], "baby": ["baby", "child"],
+        "schnee": ["snow"], "winter": ["snow"], "baum": ["tree"], "blume": ["flower"],
+        "himmel": ["sky"], "wolken": ["cloudy"], "cloud": ["cloudy"],
+        "kind": ["child", "baby"], "kinder": ["child"], "kid": ["child"], "toddler": ["child", "baby"],
         "geburtstag": ["birthday_cake", "cake"], "birthday": ["birthday_cake", "cake"], "kuchen": ["cake"],
-        "hochzeit": ["wedding"], "party": ["celebration", "party"], "konzert": ["concert"], "fest": ["celebration"],
-        "selfie": ["selfie"], "gebaude": ["building", "structure"], "haus": ["house", "building"], "stadt": ["cityscape", "city"],
-        "city": ["cityscape"], "wasser": ["water"], "see": ["lake"], "fluss": ["river"], "wald": ["forest"], "woods": ["forest"],
-        "pferd": ["horse"], "vogel": ["bird"], "birds": ["bird"], "fisch": ["fish"], "boot": ["boat"], "schiff": ["ship", "boat"],
-        "flugzeug": ["airplane", "aircraft"], "plane": ["airplane", "aircraft"], "zug": ["train"], "fahrrad": ["bicycle"],
-        "bike": ["bicycle", "motorcycle"], "motorrad": ["motorcycle"], "garten": ["garden"], "kirche": ["church"],
-        "temple": ["temple", "shrine"], "tempel": ["temple"], "drink": ["beverage", "drink"], "getrank": ["beverage"],
-        "coffee": ["coffee"], "kaffee": ["coffee"], "bier": ["beer"], "wein": ["wine"], "pizza": ["pizza"],
+        "hochzeit": ["wedding", "bride", "wedding_dress"], "marriage": ["wedding", "bride"],
+        "party": ["celebration", "nightclub"], "fest": ["celebration"], "festival": ["celebration", "fireworks"],
+        "diwali": ["fireworks", "sparkler", "celebration"], "konzert": ["concert"],
+        "gebaude": ["building", "structure"], "house": ["house_single", "building"], "haus": ["house_single", "building"],
+        "stadt": ["cityscape", "street"], "city": ["cityscape", "street"], "skyline": ["cityscape"],
+        "wasser": ["water"], "see": ["lake"], "fluss": ["river"], "wald": ["forest"], "woods": ["forest"],
+        "pferd": ["horse"], "vogel": ["bird"], "fisch": ["fish"], "boot": ["boat"], "ship": ["cruise_ship", "warship", "watercraft", "boat"],
+        "schiff": ["cruise_ship", "watercraft", "boat"], "flugzeug": ["airplane", "aircraft"], "plane": ["airplane", "aircraft"],
+        "flight": ["airplane", "aircraft"], "zug": ["train"], "fahrrad": ["bicycle"], "bike": ["bicycle", "motorcycle"],
+        "motorrad": ["motorcycle"], "garten": ["garden"], "drink": ["drink", "juice", "tea_drink"], "getrank": ["drink"],
+        "tea": ["tea_drink", "teapot", "bubble_tea"], "kaffee": ["coffee"], "bier": ["beer"], "wein": ["wine", "sparkling_wine"],
+        "burger": ["hamburger"], "eis": ["ice_cream", "ice"], "cash": ["money"], "geld": ["money"],
+        "tower": ["tower", "clock_tower", "belltower"], "turm": ["tower"], "strasse": ["street", "road"],
     ]
 
     /// Search words for the category tags.

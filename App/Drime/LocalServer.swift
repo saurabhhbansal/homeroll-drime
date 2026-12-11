@@ -117,7 +117,14 @@ final class LocalServer {
             let offset = Int(f["cursor"] as? String ?? "") ?? 0
             let asc = ((f["orderBy"] as? [String: Any])?["direction"] as? String) == "asc"
             var hits = search(filter, text: text)
-            hits.sort { asc ? $0.taken < $1.taken : $0.taken > $1.taken }
+            if p == ["search", "smart"], !text.isEmpty {
+                // best matches first, like a similarity search
+                let words = SearchText.words(text), scores = Dictionary(uniqueKeysWithValues: hits.map {
+                    ($0.asset.id, VisionStore.shared.analysis($0.asset.id).map { VisionAnalyzer.score($0, words: words) } ?? 0) })
+                hits.sort { let a = scores[$0.asset.id] ?? 0, b = scores[$1.asset.id] ?? 0; return a != b ? a > b : $0.taken > $1.taken }
+            } else {
+                hits.sort { asc ? $0.taken < $1.taken : $0.taken > $1.taken }
+            }
             let page = hits.dropFirst(offset).prefix(size)
             var a: [String: Any] = ["items": page.map { dto($0) }, "total": hits.count, "count": page.count]
             if offset + page.count < hits.count { a["nextCursor"] = String(offset + page.count) }
@@ -328,6 +335,7 @@ final class LocalServer {
     private func tags() -> [[String: Any]] {
         var names = Set(index.tagged.keys)
         names.insert(PhotoIndex.tagPrefix + "Bearbeitet")
+        for c in VisionStore.shared.categories { names.insert(PhotoIndex.tagPrefix + c) }
         return names.sorted().map { ["id": $0, "value": $0] }
     }
 
@@ -336,13 +344,14 @@ final class LocalServer {
     private func search(_ filter: [String: Any], text: String) -> [CatalogItem] {
         func eq(_ k: String) -> Any? { (filter[k] as? [String: Any])?["eq"] }
         // Things Drime and Photos do not know (people, places by name, camera) find nothing rather than everything.
-        for k in ["personIds", "city", "country", "state", "make", "model", "lensModel", "ocr"] where filter[k] != nil { return [] }
+        for k in ["personIds", "city", "country", "state", "make", "model", "lensModel"] where filter[k] != nil { return [] }
         if filter["trashedAt"] as? [String: Any] != nil, (filter["trashedAt"] as? [String: Any])?["ne"] != nil { return [] }
         let visibility = eq("visibility") as? String ?? "timeline"
         if visibility == "locked" { return [] }
         var ids: [String] = visibility == "archive" ? index.hiddenIDs : index.months.values.flatMap { $0 }
         if let tag = ((filter["tagIds"] as? [String: Any])?["any"] as? [String])?.first {
-            let set = Set(index.tagged[tag] ?? []).union(edited(tag))
+            var set = Set(index.tagged[tag] ?? []).union(edited(tag))
+            if tag.hasPrefix(PhotoIndex.tagPrefix) { set.formUnion(VisionStore.shared.members(String(tag.dropFirst(PhotoIndex.tagPrefix.count)))) }
             ids = ids.filter { set.contains($0) }
         }
         if let albums = (filter["albumIds"] as? [String: Any]).flatMap({ ($0["any"] ?? $0["all"]) as? [String] }) {
@@ -371,13 +380,21 @@ final class LocalServer {
             let needle = like.replacingOccurrences(of: "%", with: "")
             items = items.filter { (($0.filename ?? filename($0)) ?? "").localizedCaseInsensitiveContains(needle) }
         }
+        // Live Text: the words appear in the picture
+        if let ocr = (filter["ocr"] as? [String: Any])?["matches"] as? String {
+            let needle = SearchText.fold(ocr).trimmingCharacters(in: .whitespaces)
+            guard !needle.isEmpty else { return [] }
+            items = items.filter { VisionStore.shared.analysis($0.asset.id).map { SearchText.fold($0.text).contains(needle) } ?? false }
+        }
         if !text.isEmpty {
+            let words = SearchText.words(text)
             let albums = Albums.list().filter { $0.title.localizedCaseInsensitiveContains(text) }
             var inAlbums = Set<String>()
             for a in albums { inAlbums.formUnion(Albums.members(a)) }
             let tagHits = Set(index.tagged.filter { $0.key.localizedCaseInsensitiveContains(text) }.values.flatMap { $0 })
             items = items.filter {
                 inAlbums.contains($0.asset.id) || tagHits.contains($0.asset.id)
+                    || VisionStore.shared.analysis($0.asset.id).map { VisionAnalyzer.score($0, words: words) > 0 } == true
                     || Ledger.shared.extra($0.asset.id).caption?.localizedCaseInsensitiveContains(text) == true
                     || (($0.filename ?? filename($0)) ?? "").localizedCaseInsensitiveContains(text)
             }

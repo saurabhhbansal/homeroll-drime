@@ -1,0 +1,93 @@
+// Runs the app's on-device analyzer on generated pictures (no personal data) and lists Vision's label taxonomy.
+import Foundation
+import CoreGraphics
+import CoreText
+import CoreImage
+import Vision
+
+var failures = 0
+func check(_ name: String, _ ok: Bool, _ detail: String = "") {
+    print(ok ? "PASS" : "FAIL", name, detail)
+    if !ok { failures += 1 }
+}
+
+func canvas(_ w: Int, _ h: Int, _ draw: (CGContext) -> Void) -> CGImage {
+    let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1)); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+    draw(ctx)
+    return ctx.makeImage()!
+}
+
+func text(_ lines: [String], size: CGFloat = 34, w: Int = 900, h: Int = 1280) -> CGImage {
+    canvas(w, h) { ctx in
+        let font = CTFontCreateWithName("Helvetica" as CFString, size, nil)
+        var y = CGFloat(h) - 80
+        for l in lines {
+            let s = NSAttributedString(string: l, attributes: [kCTFontAttributeName as NSAttributedString.Key: font,
+                                                               kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(red: 0, green: 0, blue: 0, alpha: 1)])
+            ctx.textPosition = CGPoint(x: 60, y: y)
+            CTLineDraw(CTLineCreateWithAttributedString(s), ctx)
+            y -= size * 1.6
+        }
+    }
+}
+
+// 1. Taxonomy
+let ids = (try? VNClassifyImageRequest().supportedIdentifiers()) ?? []
+print("taxonomy: \(ids.count) labels")
+for w in ["receipt", "document", "handwriting", "illustrations", "cartoon", "drawing", "dog", "cat", "sunset_sunrise", "beach",
+          "food", "screenshot", "text", "paper", "birthday_cake", "cityscape", "sky", "car", "mountain", "wedding", "people",
+          "adult", "child", "baby", "selfie", "temple", "coffee", "sea", "ocean", "snow", "tree", "flower"] {
+    print("  label \(w): \(ids.contains(w) ? "yes" : "no")")
+}
+print("=====BEGIN taxonomy")
+print(ids.sorted().joined(separator: ","))
+print("=====END taxonomy")
+
+// 2. Receipt
+let receipt = text(["FRESH MART", "Invoice No 2231", "Milk 2 x 45.00        90.00", "Bread                 40.00",
+                    "Eggs 12               84.00", "Subtotal             214.00", "GST 5%                10.70",
+                    "Grand Total  Rs. 224.70", "Paid by UPI", "Thank you, visit again"])
+let r = try VisionAnalyzer.analyze(receipt)
+check("receipt text read", SearchText.fold(r.text).contains("grand total"), "lines=\(r.text.split(separator: "\n").count)")
+check("receipt category", r.categories.contains("Belege"), "\(r.categories)")
+check("search 'receipt'", VisionAnalyzer.score(r, words: SearchText.words("receipt")) > 0)
+check("search 'fresh mart' via text", VisionAnalyzer.score(r, words: SearchText.words("Fresh Mart")) > 0)
+check("search 'dog' misses", VisionAnalyzer.score(r, words: SearchText.words("dog")) == 0)
+print("receipt labels:", r.labels.sorted { $0.value > $1.value }.prefix(8).map { "\($0.key)=\($0.value)" })
+
+// 3. Document
+let doc = text((1...18).map { "Line \($0): The quick brown fox jumps over the lazy dog near the river bank." }, size: 26)
+let d = try VisionAnalyzer.analyze(doc)
+check("document category", d.categories.contains("Dokumente"), "\(d.categories)")
+
+// 4. QR code
+let qrFilter = CIFilter(name: "CIQRCodeGenerator")!
+qrFilter.setValue("https://example.com/homeroll".data(using: .utf8), forKey: "inputMessage")
+let qrImage = qrFilter.outputImage!.transformed(by: CGAffineTransform(scaleX: 20, y: 20))
+let qrCG = CIContext().createCGImage(qrImage, from: qrImage.extent)!
+let qrCanvas = canvas(900, 900) { $0.draw(qrCG, in: CGRect(x: 100, y: 100, width: 700, height: 700)) }
+let q = try VisionAnalyzer.analyze(qrCanvas)
+check("qr category", q.categories.contains("QR-Codes"), "\(q.categories)")
+
+// 5. Plain picture: no false categories, timing
+let sky = canvas(1280, 960) { ctx in
+    let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [CGColor(red: 0.2, green: 0.45, blue: 0.95, alpha: 1),
+                                                                            CGColor(red: 0.85, green: 0.92, blue: 1, alpha: 1)] as CFArray, locations: nil)!
+    ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: 960), end: CGPoint(x: 0, y: 0), options: [])
+}
+let t0 = Date()
+let s = try VisionAnalyzer.analyze(sky)
+let ms = Int(Date().timeIntervalSince(t0) * 1000)
+check("plain picture has no categories", s.categories.isEmpty, "\(s.categories)")
+print("plain labels:", s.labels.sorted { $0.value > $1.value }.prefix(6).map { "\($0.key)=\($0.value)" }, "ms=\(ms)")
+
+// 6. Search words
+check("stop words dropped", SearchText.words("my dogs on the beach") == ["dogs", "beach"])
+check("plural label match", SearchText.labelMatches("dog", "dogs"))
+check("synonym match", SearchText.labelMatches("sunset_sunrise", "sunset"))
+check("underscore label part", SearchText.labelMatches("sports_car", "car"))
+
+print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
+exit(failures == 0 ? 0 : 1)

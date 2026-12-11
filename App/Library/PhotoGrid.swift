@@ -82,7 +82,7 @@ final class GridLayout: UICollectionViewLayout {
     }
     /// Seitenverhältnis je Objekt – nur für die 1-Spalten-Stufe (Fotos in voller Breite, unterschiedlich hoch).
     var ratio: (Int) -> CGFloat = { _ in 1 }
-    private var spacing: CGFloat { columns >= GridZoom.dense ? 1 : 2 }
+    private var spacing: CGFloat { columns >= 5 ? 1 : 2 }   // Photos: 1 pt between tiles from 5 columns on
     private var n = 0, width: CGFloat = 0, pitch: CGFloat = 1, scale: CGFloat = 3
     private var xs: [(CGFloat, CGFloat)] = []      // Spalte → (x, Breite)
     private var tops: [CGFloat] = []               // 1 Spalte: Oberkante je Objekt, zuletzt das Ende
@@ -414,6 +414,8 @@ struct PhotoGrid: UIViewRepresentable {
     var showsScrollIndicator = false
     /// Schneller Rollbalken mit Datumsblase (ersetzt die iOS-Leiste): Text für das oberste sichtbare Objekt
     var scrubLabel: ((Int) -> String?)? = nil
+    /// First and last visible object and whether the grid rests at its end (header date range, tab bar state)
+    var onRange: ((Int, Int, Bool) -> Void)? = nil
     /// SwiftUI-Fußzeile unter dem letzten Objekt (wie Apples Mediathek-Fußzeile)
     var footer: AnyView? = nil
     var footerHeight: CGFloat = 92
@@ -806,7 +808,31 @@ struct PhotoGrid: UIViewRepresentable {
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             checkTop()
+            checkRange(sv)
             if let s = scrubber { s.update(scrolling: sv.isDragging || sv.isDecelerating || s.dragging) }
+        }
+
+        private var lastRange: (Int, Int, Bool)?
+        private var atEnd = true
+
+        /// Visible rows below the header and above the tab bar; "at the end" with a little hysteresis so a
+        /// bounce at the bottom does not flip the bar back and forth.
+        func checkRange(_ sv: UIScrollView) {
+            guard let report = parent.onRange, let v = view else { return }
+            let maxY = sv.contentSize.height + sv.contentInset.bottom - sv.bounds.height
+            let dist = maxY - sv.contentOffset.y
+            if atEnd, dist > 16 { atEnd = false } else if !atEnd, dist < 2 { atEnd = true }
+            let top = sv.contentOffset.y + 120, bottom = sv.contentOffset.y + sv.bounds.height - 100
+            var lo = Int.max, hi = Int.min
+            for c in v.visibleCells {
+                guard c.frame.maxY > top, c.frame.minY < bottom, let i = v.indexPath(for: c)?.item else { continue }
+                lo = min(lo, i); hi = max(hi, i)
+            }
+            guard lo <= hi else { return }
+            let r = (lo, hi, atEnd)
+            if let l = lastRange, l.0 == r.0, l.1 == r.1, l.2 == r.2 { return }
+            lastRange = r
+            report(lo, hi, atEnd)
         }
 
         func checkTop() {

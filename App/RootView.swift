@@ -22,20 +22,25 @@ struct RootView: View {
                 }
             }
             .environment(\.zoomNamespace, zoom)
-            if app.tab == .library { BottomBlur() }
+            // Photos has no blur band at the bottom of the library: photos stay sharp under the glass bar
             VStack(spacing: 10) {
                 // Free Up Space, prepared in the background, offered here (Settings → Optimize Automatically)
                 if optimize.showsCard, app.tab == .library, !app.selecting {
                     OptimizeCard().frame(maxWidth: 600).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 Group {
-                    if app.selecting { SelectionBar() } else { BottomBar() }
+                    if app.selecting {
+                        SelectionBar().padding(.horizontal, 22)
+                    } else {
+                        // like Photos: both forms centred on one line 52 pt above the screen's bottom edge
+                        BottomBar().frame(height: 62)
+                    }
                 }
                 // iPad: Leiste nicht über die ganze Breite ziehen (GitHub #47)
                 .frame(maxWidth: 600)
-                .padding(.horizontal, 22)
-                .padding(.bottom, 4)
             }
+            .padding(.bottom, app.selecting ? 38 : 52 - 31)
+            .ignoresSafeArea(.container, edges: .bottom)
             .animation(.snappy, value: optimize.showsCard)
         }
         .sheet(isPresented: $optimize.reviewing) { OptimizeReview() }
@@ -99,8 +104,9 @@ struct RootView: View {
             if app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked || $0.trashedAt != nil }) == true { app.viewer = nil }
         }
         .onChange(of: app.tabsExpanded) { _, open in
-            // wie bei Apple klappt die Leiste nach kurzer Zeit wieder zu
-            guard open else { return }
+            // opened by tapping the circle away from the newest photos (Months/Years): closes again after a while;
+            // in "All" the scroll position decides (scrolling away collapses it)
+            guard open, !(app.scale == .all && app.libraryAtBottom) else { return }
             Task { try? await Task.sleep(for: .seconds(6)); withAnimation(.snappy) { app.tabsExpanded = false } }
         }
         .fullScreenCover(item: $app.viewer) { req in
@@ -245,16 +251,22 @@ struct BottomBar: View {
     /// so landet ein Foto aus der Mediathek mit einem Finger auf einem Album in den Sammlungen.
     @State private var hovering: Tab?
 
+    /// Library away from the newest photos (or in Months/Years): the round Library button and Years/Months/All.
+    /// At the newest end of "All" (and in Collections): the Library | Collections tabs. Like Photos in iOS 26.
+    private var collapsed: Bool {
+        app.tab == .library && !app.tabsExpanded && !(app.scale == .all && app.libraryAtBottom)
+    }
+
     var body: some View {
         GlassEffectContainer(spacing: 14) {
-            HStack(spacing: 12) {
-                if app.tab == .library && !app.tabsExpanded {
-                    Button { withAnimation(.snappy) { app.tabsExpanded = true } } label: {
+            HStack(spacing: 13) {
+                if collapsed {
+                    Button { withAnimation(.snappy(duration: 0.16)) { app.tabsExpanded = true } } label: {
                         Image(systemName: "photo.on.rectangle.angled")
-                            .font(.system(size: 22, weight: .medium))
+                            .font(.system(size: 20, weight: .medium))
                             .symbolRenderingMode(.multicolor)
                             .foregroundStyle(.blue)
-                            .frame(width: 58, height: 58)
+                            .frame(width: 48, height: 48)
                     }
                     .glassEffect(.regular.interactive(), in: .circle)
                     .glassEffectID("tab", in: ns)
@@ -262,6 +274,7 @@ struct BottomBar: View {
 
                     ScaleSwitcher()
                         .glassEffect(.regular.interactive(), in: .capsule)
+                        .transition(.opacity.combined(with: .blurReplace))
                 } else {
                     TabSwitcher()
                         .glassEffect(.regular.interactive(), in: .capsule)
@@ -271,13 +284,16 @@ struct BottomBar: View {
                 }
                 Button { app.showSearch = true } label: {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 22, weight: .medium))
+                        .font(.system(size: collapsed ? 20 : 22, weight: .medium))
                         .foregroundStyle(.primary)
-                        .frame(width: 58, height: 58)
+                        .frame(width: collapsed ? 49 : 62, height: collapsed ? 49 : 62)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
             }
+            // collapsed: 28 pt from the edges; expanded: 21 pt
+            .padding(.horizontal, collapsed ? 28 : 21)
         }
+        .animation(.snappy(duration: 0.23), value: collapsed)
     }
 }
 
@@ -293,17 +309,17 @@ private struct ScaleSwitcher: View {
                     withAnimation(.snappy(duration: 0.25)) { app.scale = s }
                 } label: {
                     Text(L(s.rawValue))
-                        .font(.system(size: 17, weight: app.scale == s ? .semibold : .regular))
+                        .font(.system(size: 17, weight: .regular))   // Photos does not bold the selected one
                         .foregroundStyle(.primary)
                         .lineLimit(1).minimumScaleFactor(0.7)
                         // Text mit Innenabstand IN der Zelle: so passt das fette „Months“ immer in die Markierung
                         // (vorher füllte der Text die ganze Zelle, die Markierung war 4 pt schmaler – GitHub #44)
                         .padding(.horizontal, 10)
                         // minWidth 0: alle drei gleich breit (GitHub #37)
-                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 50)
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 42)
                         .background {
                             if app.scale == s {
-                                Capsule().fill(Color.primary.opacity(0.16))
+                                Capsule().fill(Color.selectionFill)
                                     .matchedGeometryEffect(id: "sel", in: sel)
                                     .padding(.vertical, 4).padding(.horizontal, 2)
                             }
@@ -313,9 +329,15 @@ private struct ScaleSwitcher: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 4)
-        .frame(height: 58)
+        .padding(.horizontal, 3)
+        .frame(height: 48)
     }
+}
+
+extension Color {
+    /// Selected tab / scale: a darker capsule inside the glass in dark mode (as in Photos), a light one in light mode.
+    static let selectionFill = Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor.black.withAlphaComponent(0.32)
+                                                                               : UIColor.black.withAlphaComponent(0.08) })
 }
 
 private struct TabSwitcher: View {
@@ -326,7 +348,7 @@ private struct TabSwitcher: View {
             item(.library, "photo.on.rectangle.angled", String(localized: "Mediathek"))
             item(.collections, "square.stack.fill", String(localized: "Sammlungen"))
         }
-        .padding(4)
+        .padding(.horizontal, 1).padding(.vertical, 3.75)   // 192 × 61.5 pt like Photos
     }
 
     private func item(_ t: Tab, _ icon: String, _ title: String) -> some View {
@@ -337,9 +359,9 @@ private struct TabSwitcher: View {
                 Text(title).font(.system(size: 11, weight: .medium))
             }
             .foregroundStyle(on ? Color.blue : Color.primary)
-            .frame(width: 100, height: 54)
+            .frame(width: 95, height: 54)
             .background {
-                if on { Capsule().fill(Color.primary.opacity(0.14)).matchedGeometryEffect(id: "tabsel", in: sel) }
+                if on { Capsule().fill(Color.selectionFill).matchedGeometryEffect(id: "tabsel", in: sel) }
             }
             .contentShape(Rectangle())
         }

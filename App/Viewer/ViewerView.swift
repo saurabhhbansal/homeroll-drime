@@ -8,6 +8,7 @@ struct ViewerView: View {
     @State private var selection: String = ""
     @State private var chrome = true
     @State private var showInfo = false
+    @State private var confirmTrash = false
     @State private var editing: Asset?
     /// Edits keep the item's ID (saved into Photos) – a new revision rebuilds its page with the new pixels
     @State private var revisions: [String: Int] = [:]
@@ -202,27 +203,27 @@ struct ViewerView: View {
         HStack {
             Button { flyBack() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 46, height: 46).contentShape(.rect)
+                    .foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
             }
             .glassEffect(.regular.interactive(), in: .circle)
             Spacer()
             VStack(spacing: 1) {
-                Text(Fmt.relativeDay(a.date)).font(.system(size: 16, weight: .semibold))
+                Text(Fmt.relativeDay(a.date)).font(.system(size: 17, weight: .semibold))
                 Text(Fmt.time.string(from: a.date) + (a.city.map { " · \($0)" } ?? ""))
-                    .font(.system(size: 12)).opacity(0.8)
+                    .font(.system(size: 13)).opacity(0.8)
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 16).padding(.vertical, 6)
+            .padding(.horizontal, 16).frame(minWidth: 160, minHeight: 44)
             .glassEffect(.regular, in: .capsule)
             Spacer()
             if a.isVideo {
                 Button { video.muted.toggle() } label: {
                     Image(systemName: video.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white).frame(width: 46, height: 46).contentShape(.rect)
+                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel(video.muted ? String(localized: "Ton an") : String(localized: "Ton aus"))
-                AirPlayButton().frame(width: 46, height: 46).glassEffect(.regular.interactive(), in: .circle)
+                AirPlayButton().frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
             }
             if !a.isLocalOnly {
             Menu {
@@ -249,7 +250,7 @@ struct ViewerView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 46, height: 46).contentShape(.rect)
+                    .foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
             }
             .glassEffect(.regular.interactive(), in: .circle)
             }
@@ -328,19 +329,16 @@ struct ViewerView: View {
         GlassEffectContainer {
             HStack(spacing: 12) {
                 // Tippen teilt die Datei wie in Fotos, langes Drücken bietet zusätzlich „Als Link teilen“
-                Menu {
-                    Button(String(localized: "Datei senden"), systemImage: "doc") { Task { await ShareService.share([a.id], app: app) } }
-                    Button(String(localized: "Link teilen (Heimnetz/VPN)"), systemImage: "link") { sheet = .shareLink([a.id]) }
-                    Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { sheet = .shareOptions([a.id]) }
-                } label: {
-                    Image(systemName: "square.and.arrow.up").frame(width: 52, height: 52).contentShape(.rect)
-                } primaryAction: { Task { await ShareService.share([a.id], app: app) } }
+                // share links are an Immich-server feature: here the share sheet only (like Photos)
+                Button { Task { await ShareService.share([a.id], app: app) } } label: {
+                    Image(systemName: "square.and.arrow.up").frame(width: 48, height: 48).contentShape(.rect)
+                }
                 .glassEffect(.regular.interactive(), in: .circle)
                 Spacer()
                 HStack(spacing: 2) {
                     // Tippfläche 44 × 52 (Apple: mindestens 44 pt), sonst traf man nur das 20-pt-Symbol
                     Button { toggleFavorite(a) } label: {
-                        Image(systemName: a.isFavorite ? "heart.fill" : "heart").frame(width: 44, height: 52).contentShape(.rect)
+                        Image(systemName: a.isFavorite ? "heart.fill" : "heart").frame(width: 44, height: 48).contentShape(.rect)
                     }
                     Button { showInfo = true } label: {
                         // wie Apple: Sterne am „i“, wenn sich etwas im Foto nachschlagen lässt
@@ -350,26 +348,36 @@ struct ViewerView: View {
                                     Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).offset(x: 5, y: -4)
                                 }
                             }
-                            .frame(width: 44, height: 52).contentShape(.rect)
+                            .frame(width: 44, height: 48).contentShape(.rect)
                     }
                     .accessibilityLabel(analysis.hasLookUp(a.id) ? String(localized: "Info, Nachschlagen verfügbar") : String(localized: "Info"))
-                    Button { editing = a } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 52).contentShape(.rect) }
+                    Button { editing = a } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 48).contentShape(.rect) }
                         .accessibilityLabel(String(localized: "Bearbeiten"))
                 }
-                .padding(.horizontal, 12).frame(height: 52)
+                .padding(.horizontal, 12).frame(height: 48)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 Spacer()
-                Button(role: .destructive) { trash(a) } label: {
-                    Image(systemName: "trash").frame(width: 52, height: 52).contentShape(.rect)
+                // on the iPhone iOS asks itself before deleting; items only in Drime get the popover from the button
+                Button(role: .destructive) {
+                    if MediaSource.shared.item(a.id)?.isLocal == true { trash(a) } else { confirmTrash = true }
+                } label: {
+                    Image(systemName: "trash").frame(width: 48, height: 48).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
+                .confirmationDialog("", isPresented: $confirmTrash, titleVisibility: .hidden) {
+                    Button(a.isVideo ? String(localized: "Delete Video") : String(localized: "Delete Photo"), role: .destructive) { trash(a) }
+                } message: {
+                    Text(a.isVideo ? String(localized: "This video will be moved to the Drime trash.")
+                                   : String(localized: "This photo will be moved to the Drime trash."))
+                }
             }
             .font(.system(size: 20, weight: .medium))
             .foregroundStyle(.white)
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 6)
+        // Photos: 48 pt controls 28 pt from the sides and from the screen's bottom edge
+        .padding(.horizontal, 28)
+        .padding(.bottom, -6)
     }
 
     private func toggleFavorite(_ a: Asset) {
@@ -389,10 +397,13 @@ struct ViewerView: View {
         Task { await timeline.reload() }
     }
 
+    /// Removed from the screen only once it is really deleted ("Don't Allow" in iOS' prompt keeps it).
     private func trash(_ a: Asset) {
-        Task { try? await ImmichClient.shared.trash([a.id]) }
-        timeline.remove(a.id)
-        removeLocal(a)
+        Task {
+            guard (try? await ImmichClient.shared.trash([a.id])) != nil else { return }
+            timeline.remove(a.id)
+            removeLocal(a)
+        }
     }
 
     /// Nach Löschen/Ausblenden zum nächsten Objekt springen.

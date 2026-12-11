@@ -9,6 +9,14 @@ struct LibraryFooter: View {
     let onOpenBackup: () -> Void
     @State private var stats: (images: Int, videos: Int)?
     private var backup: BackupEngine { .shared }
+
+    /// Shown only when the backup needs a tap (Photos has no footer; the count is in the header).
+    @MainActor static var needsAttention: Bool {
+        let b = BackupEngine.shared
+        if b.paused { return true }
+        if case .failed = b.phase { return true }
+        return false
+    }
     /// Zeitangaben in der Sprache der App, nicht des Systems (sonst „15 hours ago“ in deutscher Oberfläche)
     private let appLocale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
 

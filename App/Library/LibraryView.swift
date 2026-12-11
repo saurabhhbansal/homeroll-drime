@@ -31,7 +31,10 @@ struct LibraryView: View {
                     .accessibilityHidden(app.scale != .years)
                     .onAppear { yearsBuilt = true }
             }
-            LibraryHeader(subtitle: app.scale == .all ? gridSubtitle : app.scale == .months ? monthsSubtitle : "")
+            // Photos shows no header over Months and Years
+            if app.scale == .all {
+                LibraryHeader(subtitle: gridSubtitle).transition(.opacity)
+            }
         }
         .overlay {
             if timeline.buckets.isEmpty {
@@ -75,16 +78,15 @@ struct LibraryHeader: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(localized: "Mediathek"))
                     .font(.system(size: 34, weight: .bold))
+                // swaps without animation, like Photos
                 Text(app.filter != .all ? app.filter.title : status ?? subtitle)
-                    .font(.system(size: 17, weight: .semibold))
-                    .contentTransition(.numericText())
-                    .animation(.default, value: subtitle)
+                    .font(.system(size: 15, weight: .semibold))
             }
             .foregroundStyle(.primary)
             .shadow(color: Color.appBackground.opacity(0.35), radius: 6)
             Spacer()
             GlassEffectContainer {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     if app.selecting {
                         HStack(spacing: 0) {
                             Menu { libraryMenu } label: {
@@ -105,7 +107,7 @@ struct LibraryHeader: View {
                             Image(systemName: "line.3.horizontal.decrease")
                                 .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(app.libraryCustomized ? Color.black : Color.primary)
-                                .frame(width: 46, height: 46)
+                                .frame(width: 44, height: 44)
                                 .background { if app.libraryCustomized { Circle().fill(.blue).padding(3) } }
                         }
                         .glassEffect(.regular.interactive(), in: .circle)
@@ -114,14 +116,14 @@ struct LibraryHeader: View {
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(.primary)
                                 .padding(.horizontal, 18)
-                                .frame(height: 46)
+                                .frame(height: 44)
                         }
                         .glassEffect(.regular.interactive(), in: .capsule)
                     }
                 }
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .padding(.top, 2)
         .padding(.bottom, 30)
         .background(alignment: .top) { TopBlur() }
@@ -238,6 +240,19 @@ struct AllGrid: View {
         }
     }
 
+    static let range: DateIntervalFormatter = {
+        let f = DateIntervalFormatter()
+        f.dateTemplate = "dMMMy"   // "28 Nov – 4 Dec 2026", "1–28 Nov 2026"
+        return f
+    }()
+
+    private func date(_ item: GridItemRef) -> Date {
+        switch item {
+        case .asset(let a, _): return app.sortByAdded ? (a.addedAt ?? a.date) : a.date
+        case .placeholder(let b, _): return timeline.buckets.first(where: { $0.timeBucket == b })?.monthDate ?? .distantPast
+        }
+    }
+
     @State private var grid = GridController()
     /// Rahmen der Kachel, aus der die Einzelansicht aufzoomt (und in die sie beim Schließen zurückzoomt)
     @State private var zoomRect: CGRect?
@@ -252,17 +267,12 @@ struct AllGrid: View {
                   hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                   onTop: { i in
                       guard i < items.count else { return }
-                      let date: Date
-                      switch items[i] {
-                      case .asset(let a, _): date = app.sortByAdded ? (a.addedAt ?? a.date) : a.date
-                      case .placeholder(let b, _): date = timeline.buckets.first(where: { $0.timeBucket == b })?.monthDate ?? .distantPast
-                      }
-                      // wie Apple: 5 Spalten = Tag, Monats-Stufe = „Okt 2026“, Jahres-Stufe = „2026“ (als Kapsel)
+                      let date = date(items[i])
+                      // dense steps: month or year as a capsule; the others show a date range (onRange)
                       switch app.columns {
                       case GridZoom.steps.last!: subtitle = ""; capsule = String(Calendar.wall.component(.year, from: date))
                       case GridZoom.dense: subtitle = ""; capsule = Fmt.monthShortYear.string(from: date)
-                      case 5: subtitle = Fmt.dayMonthYearShort.string(from: date); capsule = ""
-                      default: subtitle = Fmt.monthYear.string(from: date); capsule = ""
+                      default: capsule = ""
                       }
                   },
                   onShow: { item in
@@ -292,7 +302,25 @@ struct AllGrid: View {
                       case .placeholder(let b, _): return timeline.buckets.first { $0.timeBucket == b }.map { Fmt.monthYear.string(from: $0.monthDate) }
                       }
                   },
-                  footer: app.libraryCustomized ? nil : AnyView(LibraryFooter(refresh: timeline.totalCount) { app.showBackup = true }))
+                  onRange: { lo, hi, atEnd in
+                      guard lo < items.count, hi < items.count else { return }
+                      if app.libraryAtBottom != atEnd {
+                          withAnimation(.snappy(duration: atEnd ? 0.16 : 0.23)) {
+                              app.libraryAtBottom = atEnd
+                              if !atEnd { app.tabsExpanded = false }
+                          }
+                      }
+                      guard app.columns < GridZoom.dense else { return }
+                      // like Photos: "4,600 Items" at the newest end, the dates of the visible rows while scrolling
+                      if atEnd, !app.libraryCustomized {
+                          subtitle = String(localized: "\(timeline.totalCount.formatted()) Items")
+                      } else {
+                          subtitle = Self.range.string(from: min(date(items[lo]), date(items[hi])), to: max(date(items[lo]), date(items[hi])))
+                      }
+                  },
+                  // Apple shows no footer; ours only when the backup needs a tap (paused, failed)
+                  footer: app.libraryCustomized || !LibraryFooter.needsAttention ? nil
+                      : AnyView(LibraryFooter(refresh: timeline.totalCount) { app.showBackup = true }))
             .ignoresSafeArea()
             .overlay {
                 // Quelle des Zoom-Übergangs: unsichtbar über der Kachel (UIKit-Kacheln können selbst keine sein)

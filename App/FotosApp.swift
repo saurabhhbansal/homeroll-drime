@@ -187,6 +187,8 @@ final class AppModel {
     }
     /// Untere Leiste in der Mediathek aufgeklappt (Mediathek/Sammlungen wie bei Apple)
     var tabsExpanded = false
+    /// The "All" grid rests at its newest end: Apple shows the full tab bar and "N Items" only there.
+    var libraryAtBottom = true
 
     /// Kachel, in die die Einzelansicht beim Schließen zurückzoomt.
     var zoomID = ""

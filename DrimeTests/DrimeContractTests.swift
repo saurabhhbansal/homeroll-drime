@@ -46,7 +46,7 @@ final class DrimeContractTests: XCTestCase, @unchecked Sendable {
         let folder = CloudEntry(id: 7, name: "Originals", type: "folder", hash: "folder-hash", parentId: nil)
         let sequence = ScriptedTransport([
             .init("POST", "/api/v1/s3/multipart/create", body: """
-            {"uploadId":"test-upload","key":"prefix/random.mov","acl":"private"}
+            {"uploadId":"test-upload","key":"prefix/random.mov","acl":null}
             """) { _ in },
             .init("POST", "/api/v1/s3/multipart/batch-sign-part-urls", body: """
             {"urls":[{"partNumber":1,"url":"https://storage.invalid/part?signature=opaque"}]}
@@ -77,6 +77,31 @@ final class DrimeContractTests: XCTestCase, @unchecked Sendable {
         try Data(count: 5 * 1024 * 1024).write(to: file)
         let entry = try await provider.upload(file, name: "resource-0.mov", in: folder)
         XCTAssertEqual(entry.id, 9)
+        let requests = await sequence.remaining()
+        XCTAssertEqual(requests, 0)
+    }
+
+    func testMultipartAbortsWhenDrimeExplicitlyReturnsPublicACL() async throws {
+        let folder = CloudEntry(id: 7, name: "Originals", type: "folder", hash: "folder-hash", parentId: nil)
+        let sequence = ScriptedTransport([
+            .init("POST", "/api/v1/s3/multipart/create", body: """
+            {"uploadId":"test-upload","key":"prefix/random.bin","acl":"public-read"}
+            """) { _ in },
+            .init("POST", "/api/v1/s3/multipart/abort", body: """
+            {"status":"success"}
+            """) { _ in }
+        ])
+        let provider = DrimeProvider(token: "test-token", transport: sequence)
+        let work = try Staging.directory(in: FileManager.default.temporaryDirectory)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let file = work.appendingPathComponent("media")
+        try Data(count: 5 * 1024 * 1024).write(to: file)
+        do {
+            _ = try await provider.upload(file, name: "private.bin", in: folder)
+            XCTFail("An explicitly public upload must not proceed")
+        } catch {
+            XCTAssertEqual(error as? RollError, .invalidResponse)
+        }
         let requests = await sequence.remaining()
         XCTAssertEqual(requests, 0)
     }

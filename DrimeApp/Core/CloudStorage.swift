@@ -220,7 +220,7 @@ struct DrimeProvider: CloudStorageProvider {
     }
     private struct Status: Decodable { let status: String }
     private struct IntegrityReply: Decodable { let verified: Bool; let serverHash: String? }
-    private struct Multipart: Decodable { let key: String; let uploadId: String; let acl: String }
+    private struct Multipart: Decodable { let key: String; let uploadId: String; let acl: String? }
     private struct SignedPart: Decodable { let url: URL; let partNumber: Int }
     private struct SignedParts: Decodable { let urls: [SignedPart] }
 
@@ -371,7 +371,10 @@ struct DrimeProvider: CloudStorageProvider {
         ])
         let reference = ["key": upload.key, "uploadId": upload.uploadId]
         do {
-            guard upload.acl == "private" else { throw RollError.invalidResponse }
+            // The live API can return null when the storage backend uses its bucket ACL.
+            // Explicit public ACLs are rejected and the object still needs end-to-end verification.
+            guard !upload.key.isEmpty, !upload.uploadId.isEmpty,
+                  upload.acl == nil || upload.acl == "private" else { throw RollError.invalidResponse }
             let input = try FileHandle(forReadingFrom: file)
             defer { try? input.close() }
             let partSize = max(8 * 1024 * 1024, (size + 9999) / 10000)

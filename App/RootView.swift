@@ -69,6 +69,7 @@ struct RootView: View {
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
+            if p == .active { PhotoIndex.shared.start() }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }

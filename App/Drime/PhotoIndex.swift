@@ -69,7 +69,9 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     func start() {
         register()
         if !ready && job == nil { rebuild() }
+        else if builtAccess != authorized { rebuild() }   // access granted/changed (e.g. in Settings) since the last build
     }
+    @ObservationIgnored private var builtAccess = false
 
     private func register() {
         if authorized && !observing { PHPhotoLibrary.shared().register(self); observing = true }
@@ -103,6 +105,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let favorites = ledger.extras.compactMapValues(\.favorite)
         let revision = ledger.revision
         let canRead = authorized
+        builtAccess = canRead
         let previous = job
         job = Task {
             await previous?.value

@@ -37,7 +37,8 @@ jobs:
           done
           xcrun simctl addmedia "$UDID" media/*.jpg
           xcrun simctl install "$UDID" build-sim/Build/Products/Debug-iphonesimulator/HomeRoll.app
-          xcrun simctl privacy "$UDID" grant photos "$APP_ID"
+          xcrun simctl privacy "$UDID" grant all "$APP_ID" || true
+          xcrun simctl privacy "$UDID" grant photos "$APP_ID" || true
           xcrun simctl launch "$UDID" "$APP_ID"; sleep 10
           xcrun simctl io "$UDID" screenshot shots/1-first-launch.png
           xcrun simctl terminate "$UDID" "$APP_ID"

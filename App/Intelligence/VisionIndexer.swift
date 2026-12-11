@@ -74,7 +74,12 @@ final class VisionIndexer {
         }
         refreshCounts()
         guard enabled, task == nil, UIApplication.shared.applicationState == .active, PhotoIndex.shared.ready else { return }
-        task = Task { await VisionSync.importIfDue(); await run(background: false); task = nil }
+        task = Task {
+            await VisionSync.importIfDue()
+            if !clusteredOnce, FaceStore.shared.faceCount > 0 { await cluster() }
+            await run(background: false)
+            task = nil
+        }
     }
 
     func stop() { task?.cancel(); task = nil }
@@ -107,21 +112,21 @@ final class VisionIndexer {
             if Task.isCancelled || !conditionsOK { break }
             if !background, UIApplication.shared.applicationState != .active { break }
             let id = it.asset.id
-            guard let (image, orientation) = await Self.picture(it) else { failed.insert(id); continue }
+            guard let picture = await Self.picture(it) else { failed.insert(id); continue }
+            let (image, orientation) = picture
             let priority: TaskPriority = everything ? .utility : .background
             let result = await Task.detached(priority: priority) { try? VisionAnalyzer.analyze(image, orientation: orientation) }.value
-            guard let (analysis, faces) = result else { failed.insert(id); continue }
+            guard let result else { failed.insert(id); continue }
+            let (analysis, faces) = result
             VisionStore.shared.put(id, sha: Self.sha(it), analysis)
             FaceStore.shared.put(asset: id, faces)
             if faces.contains(where: \.usable) { newFaces += 1 }
             done += 1; sinceExport += 1
             if done % 25 == 0 { refreshCounts(); revision += 1 }
+            if done % 500 == 0 { await cluster(); if await VisionSync.export() { sinceExport = 0 } }
         }
-        if newFaces > 0 || (done > 0 && !clusteredOnce) {
-            clusteredOnce = true
-            let r = await Task.detached(priority: .utility) { PeopleClusterer.run() }.value
-            Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged")
-        }
+        // after an expired night run the rest waits for the next start (iOS wants the task to end quickly)
+        if !(background && Task.isCancelled), newFaces > 0 || (done > 0 && !clusteredOnce) { await cluster() }
         if done > 0 { revision += 1 }
         if sinceExport >= 100 || (done > 0 && todo.count == done) {
             if await VisionSync.export() { sinceExport = 0 }
@@ -135,6 +140,13 @@ final class VisionIndexer {
         return PhotoIndex.shared.items.values
             .filter { !hidden.contains($0.asset.id) && !failed.contains($0.asset.id) && Self.due($0.asset.id) }
             .sorted { $0.taken > $1.taken }
+    }
+
+    /// Group new faces into people (off the main thread).
+    private func cluster() async {
+        clusteredOnce = true
+        let r = await Task.detached(priority: .utility) { PeopleClusterer.run() }.value
+        Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged")
     }
 
     /// Not analyzed with the current analyzer, or analyzed before the face model was there.

@@ -80,7 +80,11 @@ final class ImmichClient: @unchecked Sendable {
     func albums() async throws -> [AlbumDTO] { try await request("albums") }
     func folderPaths() async throws -> [String] { try await request("view/folder/unique-paths") }
     func folderAssets(_ path: String) async throws -> [AssetDTO] { try await request("view/folder", query: ["path": path]) }
-    func people() async throws -> [PersonDTO] { [] }
+    /// People found by the on-device face analysis (People album).
+    func people() async throws -> [PersonDTO] {
+        let p: PeopleDTO = try await request("people", query: ["withHidden": "false"])
+        return p.people.filter { !($0.isHidden ?? false) }
+    }
     func mapMarkers() async throws -> [MapMarkerDTO] { try await request("map/markers") }
 
     // MARK: Sharing links (not available with Drime here – the file share sheet is)
@@ -100,9 +104,16 @@ final class ImmichClient: @unchecked Sendable {
     func deleteActivity(_ id: String) async throws {}
 
     func albums(containing id: String) async throws -> [AlbumDTO] { try await request("albums", query: ["assetId": id]) }
-    func allPeople(withHidden: Bool) async throws -> [PersonDTO] { [] }
-    func updatePerson(_ id: String, _ fields: [String: Any]) async throws { throw APIError.badURL }
-    func mergePeople(into id: String, _ others: [String]) async throws { throw APIError.badURL }
+    func allPeople(withHidden: Bool) async throws -> [PersonDTO] {
+        let p: PeopleDTO = try await request("people", query: ["withHidden": withHidden ? "true" : "false"])
+        return p.people
+    }
+    func updatePerson(_ id: String, _ fields: [String: Any]) async throws {
+        try await raw("people/\(id)", method: "PUT", body: json(fields))
+    }
+    func mergePeople(into id: String, _ others: [String]) async throws {
+        try await raw("people/\(id)/merge", method: "POST", body: json(["ids": others]))
+    }
     func cities() async throws -> [AssetDTO] { [] }
     func me() async throws -> UserDTO { try await request("users/me") }
 
@@ -139,7 +150,11 @@ final class ImmichClient: @unchecked Sendable {
         } while cursor != nil && !Task.isCancelled
     }
 
-    func personCount(_ id: String) async -> Int? { 0 }
+    func personCount(_ id: String) async -> Int? {
+        struct S: Decodable { let assets: Int }
+        let s: S? = try? await request("people/\(id)/statistics")
+        return s?.assets
+    }
 
     static func visible(_ f: [String: Any]) -> [String: Any] {
         guard f["visibility"] == nil, f["trashedAt"] == nil else { return f }
@@ -165,9 +180,24 @@ final class ImmichClient: @unchecked Sendable {
         let size: [Int]
         var id: String { faceId }
     }
-    func similarFaces(_ personId: String) async -> [FaceSuggestion]? { nil }
-    func notThisPerson(asset: String, person: String) async throws { throw APIError.badURL }
-    func assignFace(_ faceId: String, to personId: String) async throws { throw APIError.badURL }
+    /// "Is this …?": faces not given to anyone that look like this person, most alike first.
+    func similarFaces(_ personId: String) async -> [FaceSuggestion]? {
+        await Task.detached(priority: .userInitiated) {
+            PeopleSuggestions.similar(to: personId).map {
+                FaceSuggestion(faceId: $0.face.id, assetId: $0.face.asset, distance: Double(1 - $0.similarity),
+                               box: [Int($0.face.face.x * 10_000), Int($0.face.face.y * 10_000),
+                                     Int(($0.face.face.x + $0.face.face.w) * 10_000), Int(($0.face.face.y + $0.face.face.h) * 10_000)],
+                               size: [10_000, 10_000])
+            }
+        }.value
+    }
+    func notThisPerson(asset: String, person: String) async throws {
+        FaceStore.shared.reject(asset: asset, person: person)
+        await VisionSync.exportSoon()
+    }
+    func assignFace(_ faceId: String, to personId: String) async throws {
+        try await raw("faces/\(personId)", method: "PUT", body: json(["id": faceId]))
+    }
     func cleanup(image: Data, mask: Data) async -> Data? { nil }
 
     func tags() async throws -> [TagDTO] { try await request("tags") }
@@ -287,7 +317,7 @@ final class ImmichClient: @unchecked Sendable {
     func originalURL(_ id: String, edited: Bool = true) -> URL? {
         try? url("media/\(id)", query: ["size": "original", "edited": edited ? "true" : "false"])
     }
-    func personThumbURL(_ id: String) -> URL? { nil }
+    func personThumbURL(_ id: String) -> URL? { try? url("people/\(id)/thumbnail") }
     /// Streamable Drime address of a video that is not on this iPhone (local videos play from Photos).
     func videoURL(_ id: String) -> URL? {
         if id.hasPrefix("live-") { return try? url("media/\(id)", query: ["size": "live"]) }
@@ -310,7 +340,13 @@ final class ImmichClient: @unchecked Sendable {
     func probe(_ url: URL) async -> String { url.host == "app.drime.cloud" ? "Drime" : "iPhone" }
 
     func data(_ url: URL) async throws -> Data {
-        guard url.scheme == "homeroll", url.path.hasPrefix("/media/") else { throw APIError.badURL }
+        guard url.scheme == "homeroll" else { throw APIError.badURL }
+        guard url.path.hasPrefix("/media/") else {
+            // other local addresses (person pictures, faces of a photo) are answered like requests
+            let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+                               uniquingKeysWith: { a, _ in a })
+            return try await raw(String(url.path.dropFirst()), query: q.filter { $0.key != "v" })
+        }
         let id = String(url.path.dropFirst(7))
         let q = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         let size = q["size"] ?? "thumbnail"

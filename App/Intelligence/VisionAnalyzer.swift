@@ -2,10 +2,11 @@ import Foundation
 import CoreGraphics
 import ImageIO
 import Vision
+import CoreImage
 
 /// What the iPhone learned about one photo, all on device (Apple's Vision framework, Neural Engine).
 /// Small on purpose: it is kept for every photo, searched in memory and synced to Drime by content hash.
-struct PhotoAnalysis: Codable, Sendable, Equatable {
+struct ContentAnalysis: Codable, Sendable, Equatable {
     /// Scene and object labels from Vision's built-in taxonomy (identifier → confidence, only confident ones).
     var labels: [String: Float] = [:]
     /// Text in the picture (Live Text), lines joined with newlines.
@@ -25,7 +26,10 @@ enum VisionAnalyzer {
     static let edge: CGFloat = 1280
 
     /// Runs every request on the same decoded image in one pass (Vision shares the scaled buffers between them).
-    static func analyze(_ image: CGImage, orientation: CGImagePropertyOrientation = .up) throws -> PhotoAnalysis {
+    /// Faces come back separately (People keeps them in their own store).
+    static func analyze(_ source: CGImage, orientation: CGImagePropertyOrientation = .up,
+                        embedder: FaceEmbedder? = FaceEmbedder.shared) throws -> (ContentAnalysis, [DetectedFace]) {
+        let image = upright(source, orientation)
         let classify = VNClassifyImageRequest()
         let text = VNRecognizeTextRequest()
         text.recognitionLevel = .accurate
@@ -35,20 +39,28 @@ enum VisionAnalyzer {
         let codes = VNDetectBarcodesRequest()
         codes.symbologies = [.qr, .aztec, .dataMatrix, .microQR]
         let animals = VNRecognizeAnimalsRequest()
-        let faces = VNDetectFaceRectanglesRequest()
+        let faces = VNDetectFaceLandmarksRequest()
 
-        let handler = VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:])
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
         try handler.perform([classify, text, codes, animals, faces])
 
-        var a = PhotoAnalysis()
+        var a = ContentAnalysis()
         for o in classify.results ?? [] where keep(o) { a.labels[o.identifier] = (o.confidence * 1000).rounded() / 1000 }
         let lines = (text.results ?? []).compactMap { $0.topCandidates(1).first }.filter { $0.confidence >= 0.3 }.map(\.string)
         a.text = lines.joined(separator: "\n")
-        a.faces = (faces.results ?? []).filter { $0.confidence >= 0.6 && $0.boundingBox.width >= 0.04 }.count
+        let found = FaceEmbedder.faces(faces.results ?? [], in: image, embedder: embedder)
+        a.faces = found.filter { $0.w >= 0.04 }.count
         let pets = (animals.results ?? []).filter { $0.confidence >= 0.6 }.flatMap { $0.labels.prefix(1).map(\.identifier) }
         let qr = !(codes.results ?? []).isEmpty
         a.categories = categories(labels: a.labels, lines: lines, qr: qr, pets: !pets.isEmpty)
-        return a
+        return (a, found)
+    }
+
+    /// The picture as it is seen (EXIF orientation applied), so face boxes and crops need no further turning.
+    static func upright(_ cg: CGImage, _ o: CGImagePropertyOrientation) -> CGImage {
+        guard o != .up else { return cg }
+        let ci = CIImage(cgImage: cg).oriented(o)
+        return FaceEmbedder.ci.createCGImage(ci, from: ci.extent) ?? cg
     }
 
     /// Confident labels only: either Vision's own curve says the label is right 9 times in 10 at this confidence
@@ -88,7 +100,7 @@ enum VisionAnalyzer {
     // MARK: Matching a search
 
     /// How well a photo matches the words typed (0 = not at all). Labels count by confidence, text and categories fully.
-    static func score(_ a: PhotoAnalysis, words: [String]) -> Float {
+    static func score(_ a: ContentAnalysis, words: [String]) -> Float {
         guard !words.isEmpty else { return 0 }
         var total: Float = 0
         let text = SearchText.fold(a.text)

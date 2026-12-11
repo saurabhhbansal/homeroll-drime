@@ -1,0 +1,262 @@
+import Foundation
+import SQLite3
+
+/// One face in one photo, and who it belongs to.
+struct FaceRecord: Codable, Sendable, Equatable {
+    var id: String               // "<assetID>#<n>"
+    var asset: String
+    var face: DetectedFace
+    var person: String?
+    /// Put there (or confirmed) by the person using the app: clustering never moves it.
+    var manual = false
+    /// People this face is not (from "Not this person").
+    var rejected: [String] = []
+}
+
+/// A person, as the People album shows them.
+struct PersonRecord: Codable, Sendable, Equatable {
+    var id: String
+    var name = ""
+    var hidden = false
+    var favorite = false
+    var birthDate: String?
+    /// Face shown as the person's picture (chosen with "Make Key Photo"), else the best one.
+    var coverAsset: String?
+    var created = Date()
+}
+
+/// Faces and people (SQLite next to the analysis, all in memory). Thread-safe.
+final class FaceStore: @unchecked Sendable {
+    static let shared = FaceStore()
+    /// Shown in People from this many photos on (named people always).
+    static let minPhotos = 3
+
+    private let lock = NSLock()
+    private var db: OpaquePointer?
+    private var faces: [String: FaceRecord] = [:]
+    private var byAsset: [String: [String]] = [:]
+    private var people: [String: PersonRecord] = [:]
+    private var byPerson: [String: Set<String>]?      // person → asset IDs
+    private(set) var revision = 0
+
+    private init() {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Drime", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let path = dir.appendingPathComponent("faces.sqlite").path
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
+            db = nil; return
+        }
+        #if os(iOS)
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: path)
+        #endif
+        sqlite3_exec(db, """
+            PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=NORMAL;
+            CREATE TABLE IF NOT EXISTS face (id TEXT PRIMARY KEY, asset TEXT NOT NULL, value BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS person (id TEXT PRIMARY KEY, value BLOB NOT NULL);
+            """, nil, nil, nil)
+        let dec = JSONDecoder()
+        for (_, v) in rows("SELECT id, value FROM face") {
+            if let f = try? dec.decode(FaceRecord.self, from: v) { faces[f.id] = f; byAsset[f.asset, default: []].append(f.id) }
+        }
+        for (_, v) in rows("SELECT id, value FROM person") {
+            if let p = try? dec.decode(PersonRecord.self, from: v) { people[p.id] = p }
+        }
+    }
+
+    // MARK: Faces
+
+    func faces(of asset: String) -> [FaceRecord] { lock.withLock { (byAsset[asset] ?? []).compactMap { faces[$0] } } }
+    func face(_ id: String) -> FaceRecord? { lock.withLock { faces[id] } }
+    func allFaces() -> [FaceRecord] { lock.withLock { Array(faces.values) } }
+    var faceCount: Int { lock.withLock { faces.count } }
+
+    /// Faces found in a photo by the analysis (replaces earlier ones; assignments made by hand are kept by position).
+    func put(asset: String, _ found: [DetectedFace]) {
+        let old = faces(of: asset)
+        var new: [FaceRecord] = []
+        for (i, f) in found.enumerated() {
+            var r = FaceRecord(id: "\(asset)#\(i)", asset: asset, face: f)
+            if let o = old.first(where: { $0.id == r.id }), o.manual { r.person = o.person; r.manual = true; r.rejected = o.rejected }
+            new.append(r)
+        }
+        lock.withLock {
+            for o in old { faces[o.id] = nil }
+            byAsset[asset] = new.map(\.id)
+            for r in new { faces[r.id] = r }
+            byPerson = nil; revision += 1
+        }
+        exec("BEGIN")
+        delete("DELETE FROM face WHERE asset = ?", asset)
+        for r in new { write(face: r) }
+        exec("COMMIT")
+    }
+
+    /// Faces taken over from another device's analysis (same file content).
+    func replace(asset: String, _ records: [FaceRecord]) {
+        let old = faces(of: asset)
+        lock.withLock {
+            for o in old { faces[o.id] = nil }
+            byAsset[asset] = records.map(\.id)
+            for r in records { faces[r.id] = r }
+            byPerson = nil; revision += 1
+        }
+        exec("BEGIN")
+        delete("DELETE FROM face WHERE asset = ?", asset)
+        for r in records { write(face: r) }
+        exec("COMMIT")
+    }
+
+    /// Analyzed before the face model was there: the faces need their identity vectors.
+    func needsEmbedding(_ asset: String) -> Bool {
+        lock.withLock { (byAsset[asset] ?? []).compactMap { faces[$0] }.contains { $0.face.embedding == nil && $0.face.quality >= 0.45 } }
+    }
+
+    func update(_ changed: [FaceRecord]) {
+        guard !changed.isEmpty else { return }
+        lock.withLock { for r in changed { faces[r.id] = r }; byPerson = nil; revision += 1 }
+        exec("BEGIN"); for r in changed { write(face: r) }; exec("COMMIT")
+    }
+
+    // MARK: People
+
+    func person(_ id: String) -> PersonRecord? { lock.withLock { people[id] } }
+    func allPeople() -> [PersonRecord] { lock.withLock { Array(people.values) } }
+
+    /// Asset IDs with a face of this person.
+    func assets(of person: String) -> Set<String> {
+        lock.withLock {
+            if byPerson == nil {
+                var m: [String: Set<String>] = [:]
+                for f in faces.values { if let p = f.person { m[p, default: []].insert(f.asset) } }
+                byPerson = m
+            }
+            return byPerson?[person] ?? []
+        }
+    }
+
+    /// People with enough photos to be shown (and everyone named).
+    func shown(withHidden: Bool) -> [PersonRecord] {
+        allPeople().filter { (withHidden || !$0.hidden) && (!$0.name.isEmpty || assets(of: $0.id).count >= Self.minPhotos) }
+    }
+
+    /// People in a photo (shown ones only).
+    func people(in asset: String) -> [PersonRecord] {
+        let ids = Set(faces(of: asset).compactMap(\.person))
+        return ids.compactMap { person($0) }.filter { !$0.name.isEmpty || assets(of: $0.id).count >= Self.minPhotos }
+    }
+
+    @discardableResult
+    func createPerson(_ name: String = "") -> PersonRecord {
+        let p = PersonRecord(id: "person-" + UUID().uuidString.lowercased(), name: name)
+        save(p)
+        return p
+    }
+
+    func save(_ p: PersonRecord) {
+        lock.withLock { people[p.id] = p; revision += 1 }
+        write(person: p)
+    }
+
+    func updatePerson(_ id: String, _ change: (inout PersonRecord) -> Void) {
+        guard var p = person(id) else { return }
+        change(&p); save(p)
+    }
+
+    func removePeople(_ ids: [String]) {
+        lock.withLock { for id in ids { people[id] = nil }; revision += 1 }
+        exec("BEGIN"); for id in ids { delete("DELETE FROM person WHERE id = ?", id) }; exec("COMMIT")
+    }
+
+    /// `others` become `target` (their faces too). A name is kept if the target has none.
+    func merge(into target: String, _ others: [String]) {
+        let moved = allFaces().filter { f in f.person.map { others.contains($0) } ?? false }.map { f -> FaceRecord in
+            var f = f; f.person = target; f.manual = true; return f
+        }
+        update(moved)
+        if let t = person(target), t.name.isEmpty, let named = others.compactMap({ person($0) }).first(where: { !$0.name.isEmpty }) {
+            updatePerson(target) { $0.name = named.name; $0.birthDate = $0.birthDate ?? named.birthDate }
+        }
+        removePeople(others.filter { $0 != target })
+    }
+
+    /// The face is someone else: it leaves the person and never goes back there by itself.
+    func reject(asset: String, person: String) {
+        let changed = faces(of: asset).filter { $0.person == person }.map { f -> FaceRecord in
+            var f = f; f.person = nil; f.manual = false
+            if !f.rejected.contains(person) { f.rejected.append(person) }
+            return f
+        }
+        update(changed)
+    }
+
+    func assign(_ faceID: String, to person: String) {
+        guard var f = face(faceID) else { return }
+        f.person = person; f.manual = true; f.rejected.removeAll { $0 == person }
+        update([f])
+    }
+
+    /// The face to show for a person: the chosen key photo, else the biggest, most frontal one.
+    func coverFace(_ person: String) -> FaceRecord? {
+        let p = self.person(person)
+        let mine = allFaces().filter { $0.person == person }
+        if let c = p?.coverAsset, let f = mine.first(where: { $0.asset == c }) { return f }
+        return mine.max { ($0.face.w * $0.face.quality) < ($1.face.w * $1.face.quality) }
+    }
+
+    func reset() {
+        lock.withLock { faces = [:]; byAsset = [:]; people = [:]; byPerson = nil; revision += 1 }
+        exec("DELETE FROM face; DELETE FROM person;")
+    }
+
+    // MARK: SQLite
+
+    private func exec(_ sql: String) { if let db { sqlite3_exec(db, sql, nil, nil, nil) } }
+
+    private func rows(_ sql: String) -> [(String, Data)] {
+        guard let db else { return [] }
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(st) }
+        var out: [(String, Data)] = []
+        while sqlite3_step(st) == SQLITE_ROW {
+            let k = sqlite3_column_text(st, 0).map { String(cString: $0) } ?? ""
+            guard let p = sqlite3_column_blob(st, 1) else { continue }
+            out.append((k, Data(bytes: p, count: Int(sqlite3_column_bytes(st, 1)))))
+        }
+        return out
+    }
+
+    private var transient: sqlite3_destructor_type { unsafeBitCast(-1, to: sqlite3_destructor_type.self) }
+
+    private func write(face r: FaceRecord) {
+        guard let db, let data = try? JSONEncoder().encode(r) else { return }
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO face VALUES (?, ?, ?)", -1, &st, nil) == SQLITE_OK else { return }
+        defer { sqlite3_finalize(st) }
+        sqlite3_bind_text(st, 1, r.id, -1, transient)
+        sqlite3_bind_text(st, 2, r.asset, -1, transient)
+        _ = data.withUnsafeBytes { sqlite3_bind_blob(st, 3, $0.baseAddress, Int32(data.count), transient) }
+        sqlite3_step(st)
+    }
+
+    private func write(person p: PersonRecord) {
+        guard let db, let data = try? JSONEncoder().encode(p) else { return }
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO person VALUES (?, ?)", -1, &st, nil) == SQLITE_OK else { return }
+        defer { sqlite3_finalize(st) }
+        sqlite3_bind_text(st, 1, p.id, -1, transient)
+        _ = data.withUnsafeBytes { sqlite3_bind_blob(st, 2, $0.baseAddress, Int32(data.count), transient) }
+        sqlite3_step(st)
+    }
+
+    private func delete(_ sql: String, _ key: String) {
+        guard let db else { return }
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return }
+        defer { sqlite3_finalize(st) }
+        sqlite3_bind_text(st, 1, key, -1, transient)
+        sqlite3_step(st)
+    }
+}

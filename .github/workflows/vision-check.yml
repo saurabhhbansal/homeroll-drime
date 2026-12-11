@@ -2,7 +2,7 @@ name: On-device analysis check
 on:
   push:
     branches-ignore: [main]
-    paths: ["App/Intelligence/VisionAnalyzer.swift", "VisionCheck/**", ".github/workflows/vision-check.yml"]
+    paths: ["App/Intelligence/**", "VisionCheck/**", "scripts/face-model.*", ".github/workflows/vision-check.yml"]
   workflow_dispatch:
 
 permissions:
@@ -11,14 +11,31 @@ permissions:
 jobs:
   vision:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Face model cache
+        uses: actions/cache@v4
+        with:
+          path: App/Models/FaceEmbedding.mlpackage
+          key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
+      - name: Face model (SFace → Core ML)
+        run: scripts/face-model.sh
+      - name: Test faces (OpenCV sample pictures)
+        run: |
+          mkdir -p faces
+          curl -fsSL -o faces/a.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/lena.jpg
+          curl -fsSL -o faces/b.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/messi5.jpg
       - name: Build the check with the app's analyzer
-        run: swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift VisionCheck/main.swift
+        run: |
+          swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift \
+            App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift VisionCheck/*.swift -lsqlite3
       - name: Run
-        run: ./vision-check
+        run: ./vision-check --model App/Models/FaceEmbedding.mlpackage --faces faces

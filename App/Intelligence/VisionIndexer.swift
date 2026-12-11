@@ -25,6 +25,7 @@ final class VisionIndexer {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var failed = Set<String>()
     @ObservationIgnored private var sinceExport = 0
+    @ObservationIgnored private var clusteredOnce = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     private init() {}
@@ -43,6 +44,7 @@ final class VisionIndexer {
         t.expirationHandler = { Task { @MainActor in VisionIndexer.shared.stop() } }
         Task {
             await PhotoIndex.shared.settled()
+            await VisionSync.importIfDue()
             await run(background: true)
             t.setTaskCompleted(success: true)
             schedule()
@@ -69,11 +71,10 @@ final class VisionIndexer {
                     Task { @MainActor in VisionIndexer.shared.kick() }
                 })
             }
-            Task { await VisionSync.importIfDue() }
         }
         refreshCounts()
         guard enabled, task == nil, UIApplication.shared.applicationState == .active, PhotoIndex.shared.ready else { return }
-        task = Task { await run(background: false); task = nil }
+        task = Task { await VisionSync.importIfDue(); await run(background: false); task = nil }
     }
 
     func stop() { task?.cancel(); task = nil }
@@ -101,7 +102,7 @@ final class VisionIndexer {
             let recent = Date().addingTimeInterval(-30 * 86_400)
             todo = Array(todo.filter { $0.taken >= recent }.prefix(200))
         }
-        var done = 0
+        var done = 0, newFaces = 0
         for it in todo {
             if Task.isCancelled || !conditionsOK { break }
             if !background, UIApplication.shared.applicationState != .active { break }
@@ -109,10 +110,17 @@ final class VisionIndexer {
             guard let (image, orientation) = await Self.picture(it) else { failed.insert(id); continue }
             let priority: TaskPriority = everything ? .utility : .background
             let result = await Task.detached(priority: priority) { try? VisionAnalyzer.analyze(image, orientation: orientation) }.value
-            guard let result else { failed.insert(id); continue }
-            VisionStore.shared.put(id, sha: Self.sha(it), result)
+            guard let (analysis, faces) = result else { failed.insert(id); continue }
+            VisionStore.shared.put(id, sha: Self.sha(it), analysis)
+            FaceStore.shared.put(asset: id, faces)
+            if faces.contains(where: \.usable) { newFaces += 1 }
             done += 1; sinceExport += 1
             if done % 25 == 0 { refreshCounts(); revision += 1 }
+        }
+        if newFaces > 0 || (done > 0 && !clusteredOnce) {
+            clusteredOnce = true
+            let r = await Task.detached(priority: .utility) { PeopleClusterer.run() }.value
+            Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged")
         }
         if done > 0 { revision += 1 }
         if sinceExport >= 100 || (done > 0 && todo.count == done) {
@@ -125,8 +133,13 @@ final class VisionIndexer {
     private func candidates() -> [CatalogItem] {
         let hidden = Set(PhotoIndex.shared.hiddenIDs)
         return PhotoIndex.shared.items.values
-            .filter { !hidden.contains($0.asset.id) && !failed.contains($0.asset.id) && !VisionStore.shared.isDone($0.asset.id) }
+            .filter { !hidden.contains($0.asset.id) && !failed.contains($0.asset.id) && Self.due($0.asset.id) }
             .sorted { $0.taken > $1.taken }
+    }
+
+    /// Not analyzed with the current analyzer, or analyzed before the face model was there.
+    static func due(_ id: String) -> Bool {
+        !VisionStore.shared.isDone(id) || (FaceEmbedder.shared != nil && FaceStore.shared.needsEmbedding(id))
     }
 
     func refreshCounts() {
@@ -208,14 +221,45 @@ final class Once: @unchecked Sendable {
     func take() -> Bool { lock.withLock { if done { return false }; done = true; return true } }
 }
 
-/// The analysis is also kept in Drime ("HomeRoll Drime/analysis-v1.lzfse"), keyed by the files' SHA-256, so a new
-/// iPhone (or a reinstall) searches the whole library at once instead of analyzing it again for nights.
+/// The analysis is also kept in Drime ("HomeRoll Drime/analysis-v1.lzfse"): labels, text and faces keyed by the
+/// files' SHA-256, plus the people and their names. A new iPhone (or a reinstall) searches the whole library and
+/// knows everyone at once instead of analyzing again for nights.
 @MainActor
 enum VisionSync {
     static let folderName = "HomeRoll Drime"
     static let fileName = "analysis-v1.lzfse"
 
-    private struct File: Codable { var version: Int; var items: [String: PhotoAnalysis] }
+    struct SyncFace: Codable, Sendable {
+        var x: Float, y: Float, w: Float, h: Float, q: Float
+        var e: String?          // identity vector, 8-bit, base64
+        var p: String?          // person
+        var m: Bool?            // assigned by hand
+        var r: [String]?        // not these people
+    }
+
+    struct File: Codable, Sendable {
+        var version: Int
+        var items: [String: ContentAnalysis]
+        var faces: [String: [SyncFace]]?
+        var people: [PersonRecord]?
+    }
+
+    static func pack(_ v: [Float]) -> String {
+        Data(v.map { UInt8(bitPattern: Int8(max(-127, min(127, ($0 * 127).rounded())))) }).base64EncodedString()
+    }
+
+    static func unpack(_ s: String) -> [Float]? {
+        guard let d = Data(base64Encoded: s), !d.isEmpty else { return nil }
+        return PeopleClusterer.normalized(d.map { Float(Int8(bitPattern: $0)) / 127 })
+    }
+
+    private static var exportTask: Task<Void, Never>?
+
+    /// After a change by hand (name, merge …): upload in a little while, once the person is done.
+    static func exportSoon() {
+        exportTask?.cancel()
+        exportTask = Task { try? await Task.sleep(for: .seconds(45)); if !Task.isCancelled { await export() } }
+    }
 
     /// Pull the copy from Drime about once a day and adopt what this iPhone has not analyzed itself.
     static func importIfDue() async {
@@ -228,24 +272,53 @@ enum VisionSync {
                 UserDefaults.standard.set(Date(), forKey: "analysis.imported"); return
             }
             let packed = try await DrimeAPI.shared.data(entry.hash)
-            let file = try await Task.detached(priority: .utility) { () -> File in
-                let raw = try (packed as NSData).decompressed(using: .lzfse) as Data
-                return try JSONDecoder().decode(File.self, from: raw)
-            }.value
+            let file = try await Task.detached(priority: .utility) { try decode(packed) }.value
             await PhotoIndex.shared.settled()
             var bySHA: [String: [String]] = [:]
             for it in PhotoIndex.shared.items.values { if let s = VisionIndexer.sha(it) { bySHA[s, default: []].append(it.asset.id) } }
-            var adopt: [(id: String, sha: String, analysis: PhotoAnalysis)] = []
-            for (sha, a) in file.items where a.version >= VisionAnalyzer.version {
-                for id in bySHA[sha] ?? [] { adopt.append((id, sha, a)) }
-            }
-            let n = await Task.detached(priority: .utility) { VisionStore.shared.merge(adopt) }.value
+            let n = await Task.detached(priority: .utility) { adopt(file, bySHA: bySHA) }.value
             UserDefaults.standard.set(Date(), forKey: "analysis.imported")
             Log.note("analysis import: \(n) adopted of \(file.items.count)")
             if n > 0 { VisionIndexer.shared.refreshCounts() }
         } catch {
             Log.note("analysis import failed: \(error.localizedDescription)")
         }
+    }
+
+    nonisolated static func decode(_ packed: Data) throws -> File {
+        let raw = try (packed as NSData).decompressed(using: .lzfse) as Data
+        return try JSONDecoder().decode(File.self, from: raw)
+    }
+
+    /// Takes over analysis, faces and people for the items this iPhone has (matched by content hash).
+    nonisolated static func adopt(_ file: File, bySHA: [String: [String]]) -> Int {
+        var take: [(id: String, sha: String, analysis: ContentAnalysis)] = []
+        for (sha, a) in file.items where a.version >= VisionAnalyzer.version {
+            for id in bySHA[sha] ?? [] { take.append((id, sha, a)) }
+        }
+        let n = VisionStore.shared.merge(take)
+        let faces = FaceStore.shared
+        for p in file.people ?? [] {
+            if let mine = faces.person(p.id) {
+                if mine.name.isEmpty, !p.name.isEmpty { faces.updatePerson(p.id) { $0.name = p.name; $0.birthDate = $0.birthDate ?? p.birthDate } }
+            } else {
+                faces.save(p)
+            }
+        }
+        var adopted = 0
+        for (sha, list) in file.faces ?? [:] {
+            for id in bySHA[sha] ?? [] where faces.faces(of: id).allSatisfy({ $0.face.embedding == nil }) {
+                let records = list.enumerated().map { i, f in
+                    FaceRecord(id: "\(id)#\(i)", asset: id,
+                               face: DetectedFace(x: f.x, y: f.y, w: f.w, h: f.h, quality: f.q, embedding: f.e.flatMap(unpack)),
+                               person: f.p, manual: f.m ?? false, rejected: f.r ?? [])
+                }
+                faces.replace(asset: id, records)
+                adopted += 1
+            }
+        }
+        if adopted > 0 { PeopleClusterer.run() }
+        return n + adopted
     }
 
     /// The copies in the folder, newest first (Drime may have renamed one on a name clash).
@@ -259,28 +332,48 @@ enum VisionSync {
     static func export() async -> Bool {
         guard DrimeAPI.shared.token != nil else { return false }
         // Hashes learned after the analysis (backed up since) are filled in first.
-        for it in PhotoIndex.shared.items.values where VisionStore.shared.analysis(it.asset.id) != nil {
-            if let s = VisionIndexer.sha(it) { VisionStore.shared.setSHA(it.asset.id, s) }
+        var shaOf: [String: String] = [:]
+        for it in PhotoIndex.shared.items.values {
+            guard let s = VisionIndexer.sha(it) else { continue }
+            shaOf[it.asset.id] = s
+            if VisionStore.shared.analysis(it.asset.id) != nil { VisionStore.shared.setSHA(it.asset.id, s) }
         }
         let mine = VisionStore.shared.exportable()
         guard !mine.isEmpty else { return false }
+        let ids = shaOf
         do {
             let api = DrimeAPI.shared
             let folder = try await api.folder(named: folderName, in: nil)
             let old = try await copies(in: folder)
-            var items: [String: PhotoAnalysis] = [:]
-            if let o = old.first, let packed = try? await api.data(o.hash),
-               let raw = try? (packed as NSData).decompressed(using: .lzfse) as Data,
-               let f = try? JSONDecoder().decode(File.self, from: raw) { items = f.items }
-            for (k, v) in mine { items[k] = v }
-            let snapshot = items
+            var remote = File(version: 1, items: [:], faces: [:], people: [])
+            if let o = old.first, let packed = try? await api.data(o.hash), let f = try? decode(packed) { remote = f }
+            let fromDrime = remote
             let file = FileManager.default.temporaryDirectory.appendingPathComponent("analysis-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: file) }
-            let (sha, size) = try await Task.detached(priority: .utility) { () -> (String, Int64) in
-                let raw = try JSONEncoder().encode(File(version: 1, items: snapshot))
+            let (sha, size, count) = try await Task.detached(priority: .utility) { () -> (String, Int64, Int) in
+                var out = fromDrime
+                for (k, v) in mine { out.items[k] = v }
+                var faces = out.faces ?? [:]
+                let store = FaceStore.shared
+                for (id, s) in ids {
+                    let list = store.faces(of: id)
+                    guard !list.isEmpty else { continue }
+                    faces[s] = list.sorted { $0.id < $1.id }.map {
+                        SyncFace(x: $0.face.x, y: $0.face.y, w: $0.face.w, h: $0.face.h, q: $0.face.quality,
+                                 e: $0.face.embedding.map(pack), p: $0.person, m: $0.manual ? true : nil,
+                                 r: $0.rejected.isEmpty ? nil : $0.rejected)
+                    }
+                }
+                out.faces = faces
+                // this iPhone's people, plus those only other devices know (still used by faces kept above)
+                var people = Dictionary(store.allPeople().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                let used = Set(faces.values.flatMap { $0.compactMap(\.p) })
+                for p in fromDrime.people ?? [] where people[p.id] == nil && used.contains(p.id) { people[p.id] = p }
+                out.people = Array(people.values)
+                let raw = try JSONEncoder().encode(out)
                 let packed = try (raw as NSData).compressed(using: .lzfse) as Data
                 try packed.write(to: file)
-                return (SHA256.hash(data: packed).map { String(format: "%02x", $0) }.joined(), Int64(packed.count))
+                return (SHA256.hash(data: packed).map { String(format: "%02x", $0) }.joined(), Int64(packed.count), out.items.count)
             }.value
             let up = DrimeAPI.Upload(file: file, name: fileName, size: size, mime: "application/octet-stream", parentID: folder.id,
                                      sha256: sha, lastModified: Int64(Date().timeIntervalSince1970 * 1000))
@@ -296,7 +389,7 @@ enum VisionSync {
             }
             let stale = old.map(\.id).filter { $0 != entry.id }
             if !stale.isEmpty { try? await api.trash(stale) }
-            Log.note("analysis export: \(items.count) items, \(size) bytes")
+            Log.note("analysis export: \(count) items, \(size) bytes")
             return true
         } catch {
             Log.note("analysis export failed: \(error.localizedDescription)")

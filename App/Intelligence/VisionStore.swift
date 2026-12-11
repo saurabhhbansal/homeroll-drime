@@ -9,7 +9,7 @@ final class VisionStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private var db: OpaquePointer?
-    private var all: [String: PhotoAnalysis] = [:]
+    private var all: [String: ContentAnalysis] = [:]
     private var shas: [String: String] = [:]
     /// category → asset IDs (rebuilt lazily after changes)
     private var byCategory: [String: Set<String>]?
@@ -23,8 +23,10 @@ final class VisionStore: @unchecked Sendable {
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
             db = nil; return
         }
+        #if os(iOS)
         // The overnight run works while the iPhone is locked.
         try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: path)
+        #endif
         sqlite3_exec(db, """
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=NORMAL;
@@ -39,15 +41,15 @@ final class VisionStore: @unchecked Sendable {
             let sha = sqlite3_column_text(st, 1).map { String(cString: $0) }
             guard let p = sqlite3_column_blob(st, 2) else { continue }
             let data = Data(bytes: p, count: Int(sqlite3_column_bytes(st, 2)))
-            if let a = try? dec.decode(PhotoAnalysis.self, from: data) { all[id] = a; if let sha { shas[id] = sha } }
+            if let a = try? dec.decode(ContentAnalysis.self, from: data) { all[id] = a; if let sha { shas[id] = sha } }
         }
     }
 
     // MARK: Reading
 
-    func analysis(_ id: String) -> PhotoAnalysis? { lock.withLock { all[id] } }
+    func analysis(_ id: String) -> ContentAnalysis? { lock.withLock { all[id] } }
     var count: Int { lock.withLock { all.count } }
-    func snapshot() -> [String: PhotoAnalysis] { lock.withLock { all } }
+    func snapshot() -> [String: ContentAnalysis] { lock.withLock { all } }
 
     /// Analyzed with the current analyzer.
     func isDone(_ id: String) -> Bool { lock.withLock { (all[id]?.version ?? 0) >= VisionAnalyzer.version } }
@@ -67,7 +69,7 @@ final class VisionStore: @unchecked Sendable {
 
     // MARK: Writing
 
-    func put(_ id: String, sha: String?, _ a: PhotoAnalysis) {
+    func put(_ id: String, sha: String?, _ a: ContentAnalysis) {
         lock.withLock {
             all[id] = a; if let sha { shas[id] = sha }; byCategory = nil; revision += 1
         }
@@ -75,7 +77,7 @@ final class VisionStore: @unchecked Sendable {
     }
 
     /// Analyses for several items at once (import from Drime), only where there is none yet.
-    func merge(_ items: [(id: String, sha: String, analysis: PhotoAnalysis)]) -> Int {
+    func merge(_ items: [(id: String, sha: String, analysis: ContentAnalysis)]) -> Int {
         let new = lock.withLock { items.filter { (all[$0.id]?.version ?? 0) < $0.analysis.version } }
         guard !new.isEmpty else { return 0 }
         sqlite3_exec(db, "BEGIN", nil, nil, nil)
@@ -89,16 +91,16 @@ final class VisionStore: @unchecked Sendable {
     }
 
     /// Everything with a content hash, for the copy in Drime.
-    func exportable() -> [String: PhotoAnalysis] {
+    func exportable() -> [String: ContentAnalysis] {
         lock.withLock {
-            var out: [String: PhotoAnalysis] = [:]
+            var out: [String: ContentAnalysis] = [:]
             for (id, sha) in shas { if let a = all[id] { out[sha] = a } }
             return out
         }
     }
 
     func setSHA(_ id: String, _ sha: String) {
-        let a: PhotoAnalysis? = lock.withLock {
+        let a: ContentAnalysis? = lock.withLock {
             guard shas[id] != sha, let a = all[id] else { return nil }
             shas[id] = sha; return a
         }
@@ -110,7 +112,7 @@ final class VisionStore: @unchecked Sendable {
         sqlite3_exec(db, "DELETE FROM analysis", nil, nil, nil)
     }
 
-    private func write(_ id: String, sha: String?, _ a: PhotoAnalysis) {
+    private func write(_ id: String, sha: String?, _ a: ContentAnalysis) {
         guard let db, let data = try? JSONEncoder().encode(a) else { return }
         var st: OpaquePointer?
         guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO analysis VALUES (?, ?, ?)", -1, &st, nil) == SQLITE_OK else { return }

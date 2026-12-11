@@ -63,7 +63,7 @@ print("=====END taxonomy")
 let receipt = text(["FRESH MART", "Invoice No 2231", "Milk 2 x 45.00        90.00", "Bread                 40.00",
                     "Eggs 12               84.00", "Subtotal             214.00", "GST 5%                10.70",
                     "Grand Total  Rs. 224.70", "Paid by UPI", "Thank you, visit again"])
-let r = try VisionAnalyzer.analyze(receipt)
+let r = try VisionAnalyzer.analyze(receipt).0
 check("receipt text read", SearchText.fold(r.text).contains("grand total"), "lines=\(r.text.split(separator: "\n").count)")
 check("receipt category", r.categories.contains("Belege"), "\(r.categories)")
 check("search 'receipt'", VisionAnalyzer.score(r, words: SearchText.words("receipt")) > 0)
@@ -77,7 +77,7 @@ print("receipt labels:", r.labels.sorted { $0.value > $1.value }.prefix(8).map {
 
 // 3. Document
 let doc = text((1...18).map { "Line \($0): The quick brown fox jumps over the lazy dog near the river bank." }, size: 26)
-let d = try VisionAnalyzer.analyze(doc)
+let d = try VisionAnalyzer.analyze(doc).0
 check("document category", d.categories.contains("Dokumente"), "\(d.categories)")
 
 // 4. QR code
@@ -86,7 +86,7 @@ qrFilter.setValue("https://example.com/homeroll".data(using: .utf8), forKey: "in
 let qrImage = qrFilter.outputImage!.transformed(by: CGAffineTransform(scaleX: 20, y: 20))
 let qrCG = CIContext().createCGImage(qrImage, from: qrImage.extent)!
 let qrCanvas = canvas(900, 900) { $0.draw(qrCG, in: CGRect(x: 100, y: 100, width: 700, height: 700)) }
-let q = try VisionAnalyzer.analyze(qrCanvas)
+let q = try VisionAnalyzer.analyze(qrCanvas).0
 check("qr category", q.categories.contains("QR-Codes"), "\(q.categories)")
 
 // 5. Plain picture: no false categories, timing
@@ -96,7 +96,7 @@ let sky = canvas(1280, 960) { ctx in
     ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: 960), end: CGPoint(x: 0, y: 0), options: [])
 }
 let t0 = Date()
-let s = try VisionAnalyzer.analyze(sky)
+let s = try VisionAnalyzer.analyze(sky).0
 let ms = Int(Date().timeIntervalSince(t0) * 1000)
 check("plain picture has no categories", s.categories.isEmpty, "\(s.categories)")
 print("plain labels:", s.labels.sorted { $0.value > $1.value }.prefix(6).map { "\($0.key)=\($0.value)" }, "ms=\(ms)")
@@ -106,6 +106,12 @@ check("stop words dropped", SearchText.words("my dogs on the beach") == ["dogs",
 check("plural label match", SearchText.labelMatches("dog", "dogs"))
 check("synonym match", SearchText.labelMatches("sunset_sunrise", "sunset"))
 check("underscore label part", SearchText.labelMatches("sports_car", "car"))
+
+// 7. People
+let args = CommandLine.arguments
+let modelArg = args.firstIndex(of: "--model").map { args[$0 + 1] }
+let facesArg = args.firstIndex(of: "--faces").map { args[$0 + 1] }
+try peopleChecks(model: modelArg, faces: facesArg)
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

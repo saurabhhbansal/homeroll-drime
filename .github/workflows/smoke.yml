@@ -17,6 +17,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Face model cache
+        uses: actions/cache@v4
+        with:
+          path: App/Models/FaceEmbedding.mlpackage
+          key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
+      - name: Face model (SFace → Core ML)
+        run: scripts/face-model.sh || echo "::warning::face model not built – People stays off in this build"
       - name: Generate project
         run: |
           brew install xcodegen
@@ -31,7 +41,7 @@ jobs:
             sips -s format jpeg -Z $((400 + i * 37)) Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out media/p$i.jpg >/dev/null
             [ $((i % 3)) = 0 ] && sips -r 90 media/p$i.jpg >/dev/null
           done
-          swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift VisionCheck/main.swift
+          swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift VisionCheck/*.swift -lsqlite3
           ./vision-check --samples media
           xcrun simctl addmedia "$UDID" media/*.jpg media/receipt.png
           rm -rf /tmp/hr-shots

@@ -86,8 +86,32 @@ final class LocalServer {
             return try json(album.json)
         case "map": return try json(markers(index.months.values.flatMap { $0 }))
         case "people":
-            if p.last == "statistics" { return try json(["assets": 0]) }
-            return try json(["people": [], "total": 0, "hidden": 0])
+            let faces = FaceStore.shared
+            if p.count == 1 {
+                let withHidden = q["withHidden"] == "true"
+                let list = faces.shown(withHidden: withHidden).sorted(by: personOrder)
+                return try json(["people": list.map(personJSON), "total": list.count,
+                                 "hidden": faces.shown(withHidden: true).filter(\.hidden).count])
+            }
+            guard let person = faces.person(p[1]) else { throw Failure.notFound }
+            if p.count == 2 { return try json(personJSON(person)) }
+            switch p[2] {
+            case "statistics": return try json(["assets": visibleCount(faces.assets(of: person.id))])
+            case "thumbnail":
+                guard let d = await PersonThumbs.jpeg(person.id) else { throw Failure.notFound }
+                return d
+            default: throw Failure.notFound
+            }
+        case "faces":
+            // the faces of one photo, boxes in a 10 000 × 10 000 frame (the screens scale them to their picture)
+            guard let asset = q["id"] else { return try json([]) }
+            return try json(FaceStore.shared.faces(of: asset).map { f -> [String: Any] in
+                var d: [String: Any] = ["id": f.id, "imageWidth": 10_000, "imageHeight": 10_000,
+                                        "boundingBoxX1": Int(f.face.x * 10_000), "boundingBoxY1": Int(f.face.y * 10_000),
+                                        "boundingBoxX2": Int((f.face.x + f.face.w) * 10_000), "boundingBoxY2": Int((f.face.y + f.face.h) * 10_000)]
+                if let pid = f.person, let person = FaceStore.shared.person(pid) { d["person"] = personJSON(person) }
+                return d
+            })
         case "tags": return try json(tags())
         case "view":
             if p.last == "unique-paths" { return try json(folders()) }
@@ -141,7 +165,17 @@ final class LocalServer {
             try await Actions.delete(ids)
             return ok
         case "trash/restore/assets", "trash/restore", "trash/empty": return ok
-        default: throw Failure.unsupported
+        case "people":
+            let person = FaceStore.shared.createPerson(f["name"] as? String ?? "")
+            return try json(personJSON(person))
+        default:
+            if p.count == 3, p[0] == "people", p[2] == "merge" {
+                FaceStore.shared.merge(into: p[1], (f["ids"] as? [String] ?? []).filter { $0 != p[1] })
+                PersonThumbs.forget(p[1])
+                VisionSync.exportSoon()
+                return try json([])
+            }
+            throw Failure.unsupported
         }
     }
 
@@ -162,6 +196,24 @@ final class LocalServer {
             guard let a = Albums.album(p[1]) else { throw Failure.notFound }
             try await Albums.add(f["ids"] as? [String] ?? [], to: a)
             return try json([])
+        }
+        if p.count == 2, p[0] == "people" {
+            guard FaceStore.shared.person(p[1]) != nil else { throw Failure.notFound }
+            FaceStore.shared.updatePerson(p[1]) { r in
+                if let n = f["name"] as? String { r.name = n.trimmingCharacters(in: .whitespaces) }
+                if let h = f["isHidden"] as? Bool { r.hidden = h }
+                if let v = f["isFavorite"] as? Bool { r.favorite = v }
+                if f.keys.contains("birthDate") { r.birthDate = f["birthDate"] as? String }
+                if let a = f["featureFaceAssetId"] as? String { r.coverAsset = a }
+            }
+            if f["featureFaceAssetId"] != nil { PersonThumbs.forget(p[1]) }
+            VisionSync.exportSoon()
+            return try json(personJSON(FaceStore.shared.person(p[1])!))
+        }
+        if p.count == 2, p[0] == "faces", let face = f["id"] as? String {
+            FaceStore.shared.assign(face, to: p[1])
+            VisionSync.exportSoon()
+            return ok
         }
         if p == ["tags"] {
             return try json((f["tags"] as? [String] ?? []).map { ["id": $0, "value": $0] })
@@ -248,7 +300,8 @@ final class LocalServer {
             "localDateTime": f.string(from: it.asset.date) + ".000Z", "fileCreatedAt": f.string(from: it.taken) + ".000Z",
             "createdAt": f.string(from: it.taken) + ".000Z", "updatedAt": f.string(from: it.taken) + ".000Z",
             "thumbhash": it.token, "visibility": it.asset.isHidden ? "archive" : "timeline", "isTrashed": false,
-            "exifInfo": exif, "ownerId": owner, "people": []
+            "exifInfo": exif, "ownerId": owner,
+            "people": FaceStore.shared.people(in: it.asset.id).filter { !$0.hidden }.map(personJSON)
         ]
         if it.width > 0 { d["width"] = it.width; d["height"] = it.height }
         if let ms = it.asset.durationMs { d["duration"] = ms }
@@ -325,6 +378,29 @@ final class LocalServer {
         return out
     }
 
+    // MARK: People
+
+    func personJSON(_ p: PersonRecord) -> [String: Any] {
+        var d: [String: Any] = ["id": p.id, "name": p.name, "isHidden": p.hidden, "isFavorite": p.favorite,
+                                "thumbnailPath": "/people/\(p.id)/thumbnail",
+                                "updatedAt": Self.utc.string(from: p.created) + ".000Z"]
+        if let b = p.birthDate { d["birthDate"] = b }
+        return d
+    }
+
+    /// Favorites, then named people, then by number of photos (like Photos).
+    private func personOrder(_ a: PersonRecord, _ b: PersonRecord) -> Bool {
+        if a.favorite != b.favorite { return a.favorite }
+        if a.name.isEmpty != b.name.isEmpty { return !a.name.isEmpty }
+        let na = FaceStore.shared.assets(of: a.id).count, nb = FaceStore.shared.assets(of: b.id).count
+        return na != nb ? na > nb : a.name.localizedStandardCompare(b.name) == .orderedAscending
+    }
+
+    private func visibleCount(_ ids: Set<String>) -> Int {
+        let hidden = Set(index.hiddenIDs)
+        return ids.filter { index.items[$0] != nil && !hidden.contains($0) }.count
+    }
+
     private func markers(_ ids: [String]) -> [[String: Any]] {
         ids.compactMap { id -> [String: Any]? in
             guard let it = index.items[id], let la = it.latitude, let lo = it.longitude, la != 0 || lo != 0 else { return nil }
@@ -344,7 +420,7 @@ final class LocalServer {
     private func search(_ filter: [String: Any], text: String) -> [CatalogItem] {
         func eq(_ k: String) -> Any? { (filter[k] as? [String: Any])?["eq"] }
         // Things Drime and Photos do not know (people, places by name, camera) find nothing rather than everything.
-        for k in ["personIds", "city", "country", "state", "make", "model", "lensModel"] where filter[k] != nil { return [] }
+        for k in ["city", "country", "state", "make", "model", "lensModel"] where filter[k] != nil { return [] }
         if filter["trashedAt"] as? [String: Any] != nil, (filter["trashedAt"] as? [String: Any])?["ne"] != nil { return [] }
         let visibility = eq("visibility") as? String ?? "timeline"
         if visibility == "locked" { return [] }
@@ -362,6 +438,16 @@ final class LocalServer {
         if let has = eq("hasAlbums") as? Bool {
             let set = Albums.allMembers()
             ids = ids.filter { set.contains($0) == has }
+        }
+        if let people = filter["personIds"] as? [String: Any] {
+            // "any": a photo with at least one of them; "all": with every one of them
+            if let any = people["any"] as? [String] {
+                let set = any.reduce(into: Set<String>()) { $0.formUnion(FaceStore.shared.assets(of: $1)) }
+                ids = ids.filter { set.contains($0) }
+            }
+            if let all = people["all"] as? [String] {
+                for person in all { let set = FaceStore.shared.assets(of: person); ids = ids.filter { set.contains($0) } }
+            }
         }
         var items = ids.compactMap { index.items[$0] }
         if let t = eq("type") as? String { items = items.filter { ($0.asset.isImage ? "IMAGE" : "VIDEO") == t } }
@@ -392,11 +478,13 @@ final class LocalServer {
             var inAlbums = Set<String>()
             for a in albums { inAlbums.formUnion(Albums.members(a)) }
             let tagHits = Set(index.tagged.filter { $0.key.localizedCaseInsensitiveContains(text) }.values.flatMap { $0 })
-            items = items.filter {
-                inAlbums.contains($0.asset.id) || tagHits.contains($0.asset.id)
-                    || VisionStore.shared.analysis($0.asset.id).map { VisionAnalyzer.score($0, words: words) > 0 } == true
-                    || Ledger.shared.extra($0.asset.id).caption?.localizedCaseInsensitiveContains(text) == true
-                    || (($0.filename ?? filename($0)) ?? "").localizedCaseInsensitiveContains(text)
+            items = items.filter { it -> Bool in
+                let id = it.asset.id
+                if inAlbums.contains(id) || tagHits.contains(id) { return true }
+                if let a = VisionStore.shared.analysis(id), VisionAnalyzer.score(a, words: words) > 0 { return true }
+                if Ledger.shared.extra(id).caption?.localizedCaseInsensitiveContains(text) == true { return true }
+                let name: String = it.filename ?? filename(it) ?? ""
+                return name.localizedCaseInsensitiveContains(text)
             }
         }
         return items

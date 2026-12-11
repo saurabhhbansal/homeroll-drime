@@ -18,6 +18,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Face model cache
+        uses: actions/cache@v4
+        with:
+          path: App/Models/FaceEmbedding.mlpackage
+          key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
+      - name: Face model (SFace → Core ML)
+        run: scripts/face-model.sh || echo "::warning::face model not built – People stays off in this build"
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Build unsigned IPA
@@ -28,7 +38,7 @@ jobs:
       - name: Warnings in the Drime layer
         if: always()
         run: |
-          grep -E "warning:" build-ipa.log | grep -E "App/(Drime|Backup|API|Login)/|LocalCopy|RemoteImage|PhotoGrid|GridScrubber|EditModel|VideoTrim|TimelineStore|RootView" \
+          grep -E "warning:" build-ipa.log | grep -E "App/(Drime|Backup|API|Login|Intelligence)/|LocalCopy|RemoteImage|PhotoGrid|GridScrubber|EditModel|VideoTrim|TimelineStore|RootView" \
             | sed -E "s#.*/homeroll-drime/##" | sort -u | head -150 || true
       - name: Show build errors
         if: failure()

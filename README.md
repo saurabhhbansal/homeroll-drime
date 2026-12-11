@@ -41,7 +41,7 @@ Choose the **CloudRoll** scheme, select your signing team and run on your iPhone
 3. Use HomeRoll’s original backup prompt and grant the Photos access you want. Backups go to **CloudRoll Library → Originals** in your Drime account. Automatic backups run when the app is active and enabled. The Drime connection defaults to Wi-Fi.
 4. To free space, use the original **Free Up Space** controls in Backup. When iCloud Photos is enabled, Apple syncs approved deletions to iCloud Photos and other devices. Recently Deleted retention still applies.
 
-To retrieve every archived resource for an item, use the existing share options, select **Unmodified Original**, and keep the other sharing options at their defaults. The share sheet receives the verified files with their original names.
+To retrieve every archived resource for an item, use the existing share options, select **Unedited Original**, and keep the other sharing options at their defaults. The share sheet receives the verified files with their original names.
 
 ## Scope of the upstream UI beta
 

@@ -2,7 +2,7 @@
 
 ## Local verification
 
-- Linux Swift 6.2.4 ran 9 portable tests with 8 passed, 1 skipped and 0 failures. The suite covers byte-for-byte archive restoration, repeated commit reconciliation, resource identity with duplicate basenames, corrupt-original failure, v1 encryption tamper/reorder/truncation and recovery rejection, and documented Drime HTTP request/response shapes. The live contract test is skipped without the disposable token.
+- Linux Swift 6.2.4 ran 10 portable tests with 9 passed, 1 skipped and 0 failures. The suite covers byte-for-byte archive restoration, repeated commit reconciliation, resource identity with duplicate basenames, corrupt-original failure, v1 encryption tamper/reorder/truncation and recovery rejection, and documented Drime HTTP request/response shapes. The live contract test is skipped without the disposable token.
 - Both workflows passed actionlint 1.7.12. The packaging scripts passed Bash syntax checks. The pinned XcodeGen archive matched its published SHA-256.
 - Swift frontend parses the platform source files, but Linux has no Apple SDK. It cannot compile or link the iOS application, run XCTest UI tests, or build the device IPA.
 - Hosted simulator and device build results are tracked in the repository’s Actions tab. The checks above only cover the portable core and workflow definitions.

@@ -32,3 +32,6 @@ build-model/
 App/Models/CLIPImage.mlpackage/
 App/Models/CLIPText.mlpackage/
 .clip-venv/
+
+# agent worktrees
+.claude/

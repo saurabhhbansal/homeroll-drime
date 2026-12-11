@@ -51,11 +51,12 @@ enum VisionAnalyzer {
         return a
     }
 
-    /// Confident labels only: Vision's own precision/recall curve per label where it has one, else a plain threshold.
+    /// Confident labels only: either Vision's own curve says the label is right 9 times in 10 at this confidence
+    /// (Apple's "high precision" filter for search), or the confidence is high on its own.
     private static func keep(_ o: VNClassificationObservation) -> Bool {
-        guard o.confidence >= 0.08 else { return false }
-        if o.hasPrecisionRecallCurve { return o.hasMinimumPrecision(0.7, forRecall: 0.3) }
-        return o.confidence >= 0.3
+        guard o.confidence >= 0.05 else { return false }
+        if o.hasPrecisionRecallCurve, o.hasMinimumRecall(0.01, forPrecision: 0.9) { return true }
+        return o.confidence >= 0.25
     }
 
     // MARK: Categories (Apple's Utilities: Receipts, Handwriting, Illustrations, QR Codes, Documents; Pets)
@@ -78,7 +79,7 @@ enum VisionAnalyzer {
 
         if has(["handwriting"], 0.3) { out.append("Handschrift") }
         if has(["illustrations", "painting"], 0.5) { out.append("Illustrationen") }
-        if has(["document"], 0.5) || words >= 40 {
+        if has(["document", "printed_page"], 0.3) || words >= 40 {
             if !out.contains("Belege") { out.append("Dokumente") }
         }
         return out

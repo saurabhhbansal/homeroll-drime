@@ -68,6 +68,7 @@ check("receipt text read", SearchText.fold(r.text).contains("grand total"), "lin
 check("receipt category", r.categories.contains("Belege"), "\(r.categories)")
 check("search 'receipt'", VisionAnalyzer.score(r, words: SearchText.words("receipt")) > 0)
 check("search 'fresh mart' via text", VisionAnalyzer.score(r, words: SearchText.words("Fresh Mart")) > 0)
+check("receipt has labels", !r.labels.isEmpty, "\(r.labels.count)")
 check("search 'dog' misses", VisionAnalyzer.score(r, words: SearchText.words("dog")) == 0)
 let raw = VNClassifyImageRequest()
 try? VNImageRequestHandler(cgImage: receipt, options: [:]).perform([raw])

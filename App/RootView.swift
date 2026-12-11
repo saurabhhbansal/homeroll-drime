@@ -31,7 +31,7 @@ struct RootView: View {
                     OptimizeCard().frame(maxWidth: 600).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 Group {
-                    if app.showSearch {
+                    if app.showSearch || app.hideTabBar {   // Search has its own bar; Reorder in Collections hides it
                         EmptyView()
                     } else if app.selecting {
                         SelectionBar().padding(.horizontal, 22)

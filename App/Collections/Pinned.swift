@@ -250,7 +250,7 @@ struct EmptyCard: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.appFill))
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 16)
     }
 }
 

@@ -117,6 +117,7 @@ struct CollectionsView: View {
     @State private var reorder = false
     @State private var newAlbum = false
     @State private var showAccount = false
+    @State private var createMemory = false
     @State private var recentDays: [DayGroup] = []
     /// Titelbild je Tag ohne Bildschirmfotos/Dokumente (wie Apple), sonst das erste Foto des Tages
     @State private var dayCovers: [Date: String] = [:]
@@ -172,6 +173,7 @@ struct CollectionsView: View {
         .sheet(isPresented: $editPinned) { PinnedEditor(raw: $pinnedRaw) }
         .sheet(isPresented: $reorder) { SectionOrderEditor(raw: $orderRaw) }
         .sheet(isPresented: $newAlbum) { NewAlbumSheet() }
+        .sheet(isPresented: $createMemory) { CreateMemorySheet() }
         .sheet(isPresented: $showAccount) {
             AccountSheet(name: model.userName) { await model.load(); await timeline.reload(); await timeline.loadAll() }
         }
@@ -282,7 +284,14 @@ struct CollectionsView: View {
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 16)
-            if !collapsed { content() }
+            if collapsed {
+                // Photos closes a collapsed section with a hairline
+                Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / UIScreen.main.scale)
+                    .padding(.horizontal, 16).padding(.top, 2)
+                    .transition(.opacity)
+            } else {
+                content()
+            }
         }
     }
 
@@ -304,31 +313,43 @@ struct CollectionsView: View {
 
     // MARK: Rückblicke
 
-    private var memoriesRow: some View {
-        row {
-            if memories.items.isEmpty && !memories.settled {
-                // wie Fotos: graue Karten, solange die Rückblicke noch berechnet werden
-                ForEach(0..<2, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.appFill)
-                        .frame(width: memorySide, height: memorySide)
-                }
-            }
-            ForEach(memories.items.prefix(12)) { m in
-                Button { app.memory = m } label: {
-                    BigCard(assetID: m.key.id, title: m.title, subtitle: m.subtitle, play: true)
-                        .frame(width: memorySide, height: memorySide)
+    /// Like Photos: the first tile creates a memory; "Memories Large" shows hero cards (2 tiles + gap wide), the other
+    /// layouts plain title-only tiles like the other rows.
+    @ViewBuilder private var memoriesRow: some View {
+        if memories.items.isEmpty && memories.settled {
+            EmptyCard(icon: "clock.arrow.circlepath", title: String(localized: "Keine Rückblicke verfügbar"),
+                      text: String(localized: "Rückblicke erscheinen hier, wenn mehr Fotos und Videos zur Mediathek hinzugefügt werden."),
+                      action: (String(localized: "Erstellen"), { createMemory = true }))
+        } else {
+            row {
+                Button { createMemory = true } label: {
+                    CreateMemoryTile(assetID: model.featured.first?.id ?? memories.items.last?.key.id, size: memorySide,
+                                     label: cardSize == 1 ? String(localized: "Erstellen") : String(localized: "Type to Create"))
                 }
                 .buttonStyle(.plain)
-                .contextMenu { MemoryMenuItems(memory: m) }
+                if memories.items.isEmpty {
+                    // wie Fotos: graue Karten, solange die Rückblicke noch berechnet werden
+                    ForEach(0..<2, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: cardSize == 2 ? 16 : 14, style: .continuous).fill(Color.appFill)
+                            .frame(width: memorySide, height: memorySide)
+                    }
+                }
+                ForEach(memories.items.prefix(12)) { m in
+                    Button { app.memory = m } label: { memoryTile(m) }
+                        .buttonStyle(.plain)
+                        .contextMenu { MemoryMenuItems(memory: m) }
+                }
             }
         }
-        .overlay {
-            if memories.items.isEmpty && memories.settled {
-                EmptyCard(icon: "clock.arrow.circlepath", title: String(localized: "Keine Rückblicke verfügbar"),
-                          text: String(localized: "Rückblicke erscheinen hier, wenn mehr Fotos und Videos zur Mediathek hinzugefügt werden."))
-            }
+    }
+
+    @ViewBuilder private func memoryTile(_ m: Memory) -> some View {
+        if cardSize == 2 {
+            BigCard(assetID: m.key.id, title: m.title, subtitle: m.subtitle)
+                .frame(width: memorySide, height: memorySide)
+        } else {
+            SmallCard(assetID: m.key.id, title: m.title)
         }
-        .frame(minHeight: memories.items.isEmpty ? 160 : nil)
     }
 
     // MARK: Angepinnt
@@ -518,33 +539,62 @@ struct CollectionsView: View {
 
 // MARK: - Karten-Bausteine
 
+/// Memory hero card ("Memories Large"): title ≈ 19 pt heavy and a small uppercase subtitle, no play button (like Photos).
 struct BigCard: View {
     let assetID: String?
     let title: String
     let subtitle: String
-    var play = false
     var body: some View {
         ZStack {
             if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.appFill }
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
-            LinearGradient(colors: [.clear, .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.clear, .clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .overlay(alignment: .bottomLeading) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 26, weight: .bold)).lineLimit(2)
-                Text(subtitle).font(.system(size: 14, weight: .semibold)).opacity(0.9)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 19, weight: .heavy)).lineLimit(2)
+                if !subtitle.isEmpty {
+                    Text(subtitle.uppercased()).font(.system(size: 11, weight: .semibold)).lineLimit(1).opacity(0.9)
+                }
             }
-            .foregroundStyle(.white).padding(20)
+            .foregroundStyle(.white).shadow(color: .black.opacity(0.3), radius: 4).padding(14)
         }
-        .overlay(alignment: .bottomTrailing) {
-            if play {
-                Image(systemName: "play.fill").font(.system(size: 18)).foregroundStyle(.white)
-                    .frame(width: 44, height: 44).glassEffect(.regular, in: .circle).padding(16)
+    }
+}
+
+/// First tile of the Memories row: a photo with a glass capsule – "Create" in the 3-up layout, "Type to Create" in the
+/// 2-up and hero layouts. Opens the memory creation sheet.
+struct CreateMemoryTile: View {
+    let assetID: String?
+    let size: CGFloat
+    let label: String
+    private var hero: Bool { size > 200 }
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: hero ? 16 : 14, style: .continuous)
+        ZStack {
+            if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.appFill }
+        }
+        .frame(width: size, height: size)
+        .overlay { Color.black.opacity(0.12) }
+        .clipShape(shape)
+        .overlay(alignment: .bottom) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles").font(.system(size: hero ? 17 : 14, weight: .semibold))
+                Text(label).font(.system(size: hero ? 17 : 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, alignment: size < 150 ? .center : .leading)
+            .frame(height: hero ? 34 : 30)
+            .glassEffect(.regular, in: .capsule)
+            .padding(8)
         }
+        .contentShape(shape)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
     }
 }
 

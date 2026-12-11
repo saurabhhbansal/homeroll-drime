@@ -24,7 +24,7 @@ minimum="$(/usr/libexec/PlistBuddy -c 'Print MinimumOSVersion' "$app/Info.plist"
 test "$identifier" = net.cloudroll.photos
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
 test -x "$app/CloudRoll"
-xcrun lipo -verify_arch arm64 "$app/CloudRoll"
+xcrun lipo "$app/CloudRoll" -verify_arch arm64
 mkdir "$stage/Payload"
 ditto "$app" "$stage/Payload/CloudRoll.app"
 archive="CloudRoll-$version-$build_number-unsigned.ipa"

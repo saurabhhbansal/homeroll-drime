@@ -48,20 +48,7 @@ struct CollectionDetail: View {
             // nach Einblenden/Wiederherstellen in der Einzelansicht die Liste auffrischen
             .onChange(of: app.viewer == nil) { _, closed in
                 guard closed, case .category(let c) = route, c.locked else { return }
-                guard c != .hidden || BackupEngine.library.unlocked else { return }
                 Task { loaded = await load() }
-            }
-            .onDisappear {
-                if case .category(.hidden) = route, app.viewer == nil {
-                    loaded = nil
-                    BackupEngine.library.lock()
-                }
-            }
-            .onChange(of: BackupEngine.library.unlocked) { _, unlocked in
-                if case .category(.hidden) = route, !unlocked {
-                    loaded = nil
-                    app.privateUnlocked = false
-                }
             }
     }
 
@@ -115,12 +102,6 @@ struct CollectionDetail: View {
         let c = ImmichClient.shared
         let all = timeline.allLoaded
         switch route {
-        case .category(.hidden):
-            do { return try await MediaClient.shared.hiddenAssets() }
-            catch {
-                if !Task.isCancelled { app.toast(RollError.message(error)) }
-                return []
-            }
         case .category(let cat): return await CategoryLoader.load(cat, timeline: timeline)
         case .allTrips, .allMemories: return all
         case .album(let a):

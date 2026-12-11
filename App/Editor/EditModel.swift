@@ -982,7 +982,7 @@ final class EditSession {
     var changed: Bool { state != initial }
 
     func load() async {
-        let api = MediaClient.shared
+        let api = ImmichClient.shared
         if let meta = await api.metadata(asset.id, key: "fotos.edit"), let orig = meta["originalId"] as? String {
             originalID = orig; isCopy = true
             if let js = meta["state"] as? String, let d = js.data(using: .utf8), let s = try? JSONDecoder().decode(EditState.self, from: d) { state = s }
@@ -1046,7 +1046,7 @@ final class EditSession {
         let size = img.extent.size
         guard let cg = r.cgImage(img), let jpg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.95),
               let mask = CleanMask.png(strokes, size: size),
-              let data = await MediaClient.shared.cleanup(image: jpg, mask: mask) else { return nil }
+              let data = await ImmichClient.shared.cleanup(image: jpg, mask: mask) else { return nil }
         return CIImage(data: data)
     }
 
@@ -1071,8 +1071,8 @@ final class EditSession {
 
     /// Porträtfotos haben im Original eine Tiefenkarte (HEIC) – nur dann zeigt der Editor die Blende.
     private func loadDepth() async {
-        guard asset.isImage, let url = MediaClient.shared.originalURL(originalID, edited: false),
-              let data = try? await MediaClient.shared.data(url) else { return }
+        guard asset.isImage, let url = ImmichClient.shared.originalURL(originalID, edited: false),
+              let data = try? await ImmichClient.shared.data(url) else { return }
         disparity = await Task.detached(priority: .utility) { DepthMaps(data: data) }.value
     }
 
@@ -1131,8 +1131,22 @@ final class EditSession {
     /// Gibt das Objekt zurück, das danach angezeigt werden soll.
     func save() async throws -> Asset {
         saving = true; defer { saving = false }
-        let api = MediaClient.shared
-        if state.isIdentity { return asset }
+        let api = ImmichClient.shared
+        if !state.hasColor && !isCopy {
+            // Nur Geometrie → der Server bearbeitet nicht-destruktiv (gleiche ID).
+            let oldHash = try? await api.asset(asset.id).thumbhash
+            if state.hasGeometry {
+                let size = await originalPixelSize(base!)
+                try await api.setEdits(asset.id, state.serverEdits(size: size))
+                try? await api.tag([asset.id], with: "Kategorie/Bearbeitet")
+            } else if hadServerEdits {
+                try await api.removeEdits(asset.id)
+            }
+            await waitForPreview(asset.id, oldHash: oldHash ?? nil)
+            ImageCache.shared.bump(asset.id)
+            return ((try? await api.asset(asset.id))?.asset) ?? asset
+        }
+        if state.isIdentity { return try await restore() }
         // Licht/Farbe → volle Auflösung rechnen, als neue Fassung hochladen und mit dem Original stapeln.
         guard let ourl = api.originalURL(originalID, edited: false) else { throw APIError.badURL }
         let data = try await api.data(ourl)
@@ -1153,6 +1167,7 @@ final class EditSession {
         let name = ((orig.originalFileName ?? "IMG") as NSString).deletingPathExtension + Category.editedSuffix + ".jpg"
         let newID = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
         Self.keepCaptureTime(newID, of: orig)
+        if isCopy { try await dropCopy() }
         if hadServerEdits { try? await api.removeEdits(originalID) }
         let stateJSON = String(data: try JSONEncoder().encode(state), encoding: .utf8) ?? "{}"
         try await api.setMetadata(newID, key: "fotos.edit", value: ["originalId": originalID, "state": stateJSON])
@@ -1173,13 +1188,13 @@ final class EditSession {
     /// Setzen + prüfen übernimmt `setCaptureTime` (der Server liest die Datei erst nach dem Hochladen aus).
     private static func keepCaptureTime(_ id: String, of orig: AssetDTO) {
         guard let when = orig.captureTimeWithZone else { return }
-        MediaClient.shared.setCaptureTime(id, when)
+        ImmichClient.shared.setCaptureTime(id, when)
     }
 
     /// Der Server rechnet die neue Vorschau im Hintergrund – warten, bis sich ihr Fingerabdruck (Thumbhash) ändert.
     private func waitForPreview(_ id: String, oldHash: String?) async {
         for _ in 0..<20 {
-            if let dto = try? await MediaClient.shared.asset(id), dto.thumbhash != oldHash { return }
+            if let dto = try? await ImmichClient.shared.asset(id), dto.thumbhash != oldHash { return }
             try? await Task.sleep(for: .milliseconds(750))
         }
     }
@@ -1187,7 +1202,7 @@ final class EditSession {
     /// „Als Duplikat sichern“ – neue, eigenständige Datei; das Original bleibt unverändert.
     func saveAsDuplicate() async throws -> Asset {
         saving = true; defer { saving = false }
-        let api = MediaClient.shared
+        let api = ImmichClient.shared
         guard let ourl = api.originalURL(originalID, edited: false) else { throw APIError.badURL }
         let data = try await api.data(ourl)
         let s = state, r = renderer
@@ -1222,7 +1237,8 @@ final class EditSession {
 
     /// „Original wiederherstellen“
     func restore() async throws -> Asset {
-        let api = MediaClient.shared
+        let api = ImmichClient.shared
+        if isCopy { try await dropCopy() }
         if hadServerEdits || !isCopy {
             let oldHash = try? await api.asset(originalID).thumbhash
             try? await api.removeEdits(originalID)
@@ -1233,19 +1249,19 @@ final class EditSession {
     }
 
     private func dropCopy() async throws {
-        let api = MediaClient.shared
+        let api = ImmichClient.shared
         if let stackID { try? await api.raw("stacks/\(stackID)", method: "DELETE") }
         try await api.trash([asset.id])
     }
 
     private func serverEdits() async throws -> [ServerEdit] {
-        let d = try await MediaClient.shared.raw("assets/\(asset.id)/edits")
+        let d = try await ImmichClient.shared.raw("assets/\(asset.id)/edits")
         return (try JSONDecoder().decode(ServerEditsDTO.self, from: d)).edits
     }
 
     /// Pixelgröße des Originals (Server-Zuschnitt rechnet in Original-Pixeln).
     private func originalPixelSize(_ preview: CIImage) async -> CGSize {
-        let dto = try? await MediaClient.shared.asset(originalID)
+        let dto = try? await ImmichClient.shared.asset(originalID)
         let long = max(dto?.exifInfo?.exifImageWidth ?? 0, dto?.exifInfo?.exifImageHeight ?? 0)
         let w = preview.extent.width, h = preview.extent.height
         guard long > 0 else { return CGSize(width: w, height: h) }

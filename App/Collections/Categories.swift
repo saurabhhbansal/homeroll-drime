@@ -102,7 +102,6 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
 enum RecentStore {
     static func ids(_ c: Category) -> [String] { UserDefaults.standard.stringArray(forKey: "recent.\(c.rawValue)") ?? [] }
     static func add(_ id: String, to c: Category) {
-        guard !id.hasPrefix(MediaClient.privatePrefix) else { return }
         var l = ids(c).filter { $0 != id }
         l.insert(id, at: 0)
         UserDefaults.standard.set(Array(l.prefix(300)), forKey: "recent.\(c.rawValue)")

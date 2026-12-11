@@ -7,24 +7,26 @@ struct FotosApp: App {
     @UIApplicationDelegateAdaptor(HomeRollAppDelegate.self) private var delegate
     @State private var app = AppModel()
     @State private var timeline = TimelineStore()
-    @State private var store = BackupEngine.library
+
+    init() {
+        BackupEngine.registerBackgroundTask()
+        AppGroup.saveTheme(AppTheme.saved.rawValue)   // Teilen-Erweiterung zeigt dasselbe Erscheinungsbild wie die App
+        BackgroundUploader.shared.reconnect()   // Ergebnisse von Übertragungen aus früheren Sitzungen abholen
+        PerfLog.start()
+        Diagnostics.shared.start()   // Hänger-/Absturzberichte von iOS (MetricKit)
+        #if DEBUG
+        // Simulator-Test „lokale Kopie bevorzugen“: simctl kann vollen Fotozugriff nicht setzen → Systemdialog
+        if ProcessInfo.processInfo.environment["FOTOS_TEST_ASK_PHOTOS"] != nil { PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in } }
+        // Simulator-Test „verwaiste Zwischenkopien“: Aufräumen ohne Backup-Lauf auslösen
+        if ProcessInfo.processInfo.environment["FOTOS_TEST_SWEEP"] != nil { Task { await BackupEngine.sweepLeftovers() } }
+        #endif
+    }
 
     var body: some Scene {
         WindowGroup {
             Group {
                 if app.loggedIn { RootView() } else { LoginView() }
             }
-            #if DEBUG && targetEnvironment(simulator)
-            .task {
-                if ProcessInfo.processInfo.environment["FOTOS_TEST_ASK_PHOTOS"] == "1",
-                   store.authorization == .notDetermined { store.requestPhotos() }
-            }
-            .task(id: store.authorization) {
-                guard ProcessInfo.processInfo.arguments.contains("--seed-permission-test-photo"),
-                      store.authorization == .authorized else { return }
-                await store.seedPermissionTestPhoto()
-            }
-            #endif
             .environment(app)
             .environment(timeline)
             .appTheme(app.theme)
@@ -92,10 +94,10 @@ final class AppModel {
     var loggedIn = ImmichClient.shared.isLoggedIn
     /// Abmelden (Konto-Menü, oder „Server nicht erreichbar“ in der Mediathek → anderen Server wählen)
     func signOut(_ timeline: TimelineStore) {
-        MediaClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); SpotlightIndex.clear(); LocalCopy.reset()
+        ImmichClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); SpotlightIndex.clear(); LocalCopy.reset()
         // alles vom Konto vom Gerät löschen: Offline-Vorschauen, Bild-Speicher, Widget-Bilder (GitHub-Issue #8)
         OfflineSync.shared.stop(); OfflineStore.shared.clear(); ImageCache.shared.purge()
-        WidgetFeeder.clear()
+        if let w = WidgetSnapshot.folder { try? FileManager.default.removeItem(at: w) }
         FolderStore.shared.reset()   // gemerkte Ordner-Titelbilder gehören zum Konto
         for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("featured.cache.") {
             UserDefaults.standard.removeObject(forKey: k)

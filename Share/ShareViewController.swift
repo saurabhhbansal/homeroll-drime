@@ -1,7 +1,7 @@
 import UIKit
 import SwiftUI
 import UniformTypeIdentifiers
-import Photos
+import CryptoKit
 
 /// „Fotos“ im Teilen-Menü anderer Apps (WhatsApp, Safari, Dateien …): Bilder und Videos direkt auf den eigenen
 /// Server sichern – wie „In Fotos sichern“, nur ohne iCloud. Server und Token kommen aus der App (App-Gruppe).
@@ -34,14 +34,15 @@ final class ShareModel {
     let access = AppGroup.loadAccess()
 
     func upload() async {
-        guard let access = AppGroup.loadAccess() else { error = String(localized: "Bitte zuerst die Fotos-App öffnen und anmelden."); return }
+        guard let access, let base = URL(string: access.server) else { error = String(localized: "Bitte zuerst die Fotos-App öffnen und anmelden."); return }
         running = true
-        let up = Uploader(access: access)
+        let up = Uploader(base: base, token: access.token)
         for p in providers {
-            guard let (file, name, type) = await Self.file(from: p) else { failed += 1; continue }
+            guard let (file, name) = await Self.file(from: p) else { failed += 1; continue }
             defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-            switch await up.upload(file, name: name, type: type) {
+            switch await up.upload(file, name: name) {
             case .created: done += 1
+            case .duplicate: duplicates += 1
             case .failed: failed += 1
             }
         }
@@ -49,65 +50,91 @@ final class ShareModel {
     }
 
     /// Datei aus der fremden App holen (Video vor Bild, damit Live-/Bewegtbilder als Video ankommen).
-    private static func file(from p: NSItemProvider) async -> (URL, String, UTType)? {
+    private static func file(from p: NSItemProvider) async -> (URL, String)? {
         let type = p.hasItemConformingToTypeIdentifier(UTType.movie.identifier) ? UTType.movie : UTType.image
         let preferred = p.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: type) == true } ?? type.identifier
         return await withCheckedContinuation { cont in
             _ = p.loadFileRepresentation(forTypeIdentifier: preferred) { url, _ in
                 guard let url else {
-                    p.loadDataRepresentation(forTypeIdentifier: preferred) { data, _ in
-                        guard let data else { cont.resume(returning: nil); return }
-                        let name = "Shared.\(UTType(preferred)?.preferredFilenameExtension ?? "bin")"
-                        cont.resume(returning: stage(name: name, type: UTType(preferred) ?? type) {
-                            try Staging.write(data, to: $0)
-                        })
+                    // manche Apps liefern nur Daten (z. B. ein Bild aus Safari)
+                    p.loadDataRepresentation(forTypeIdentifier: preferred) { d, _ in
+                        guard let d else { cont.resume(returning: nil); return }
+                        let ext = UTType(preferred)?.preferredFilenameExtension ?? "jpg"
+                        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                        let f = dir.appendingPathComponent("geteilt.\(ext)")
+                        cont.resume(returning: (try? d.write(to: f)) != nil ? (f, f.lastPathComponent) : nil)
                     }
                     return
                 }
-                cont.resume(returning: stage(name: safeFilename(url.lastPathComponent), type: UTType(preferred) ?? type) {
-                    try FileManager.default.copyItem(at: url, to: $0)
-                    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: $0.path)
-                })
+                // die Datei gehört dem System nur während dieses Rückrufs → kopieren
+                let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let f = dir.appendingPathComponent(url.lastPathComponent)
+                cont.resume(returning: (try? FileManager.default.copyItem(at: url, to: f)) != nil ? (f, url.lastPathComponent) : nil)
             }
-        }
-    }
-
-    private nonisolated static func stage(name: String, type: UTType,
-                                          write: (URL) throws -> Void) -> (URL, String, UTType)? {
-        guard let dir = try? Staging.directory(in: FileManager.default.temporaryDirectory) else { return nil }
-        let file = dir.appendingPathComponent(name)
-        do {
-            try write(file)
-            return (file, name, type)
-        } catch {
-            try? FileManager.default.removeItem(at: dir)
-            return nil
         }
     }
 }
 
+/// Hochladen wie das Backup der App (POST /assets mit Prüfsumme – doppelte erkennt der Server).
 struct Uploader {
-    enum Result { case created, failed }
-    let access: AppGroup.Access
+    enum Result { case created, duplicate, failed }
+    let base: URL, token: String
 
-    func upload(_ file: URL, name: String, type: UTType) async -> Result {
-        let provider = DrimeProvider(token: access.token, cellular: access.cellular)
-        do {
-            let root = try await provider.folder(named: access.root, in: nil)
-            let originals = try await provider.folder(named: "Originals", in: root)
-            let archive = NormalArchive(cloud: provider, root: originals)
-            let video = type.conforms(to: .movie)
-            let resourceType: PHAssetResourceType = video ? .video : .photo
-            let mediaType: PHAssetMediaType = video ? .video : .image
-            let descriptor = MediaResource(filename: name, uti: type.identifier, type: resourceType.rawValue)
-            let resource = StagedResource(descriptor: descriptor, file: file, digest: try FileDigest.read(file))
-            let info = AssetInfo(creation: nil, modification: nil, latitude: nil, longitude: nil,
-                                 favorite: false, mediaType: mediaType.rawValue, subtypes: 0,
-                                 duration: 0, width: 0, height: 0, albums: [])
-            _ = try await archive.commit(asset: UUID(), revision: UUID(), recorded: Date(), info: info,
-                                         staged: [resource], work: file.deletingLastPathComponent())
-            return .created
-        } catch { return .failed }
+    func upload(_ file: URL, name: String) async -> Result {
+        guard let sum = try? sha1(file) else { return .failed }
+        let created = ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
+        let iso = ISO8601DateFormatter()
+        let fields = ["deviceAssetId": "teilen-\(sum)", "deviceId": "fotos-teilen", "fileCreatedAt": iso.string(from: created),
+                      "fileModifiedAt": iso.string(from: Date()), "filename": name]
+        let boundary = "fotos-\(UUID().uuidString)"
+        let body = FileManager.default.temporaryDirectory.appendingPathComponent("upload-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: body) }
+        FileManager.default.createFile(atPath: body.path, contents: nil)
+        guard let out = try? FileHandle(forWritingTo: body), let src = try? FileHandle(forReadingFrom: file) else { return .failed }
+        var head = ""
+        for (k, v) in fields.sorted(by: { $0.key < $1.key }) { head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n" }
+        let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"assetData\"; filename=\"\(safeFilename(name))\"\r\nContent-Type: \(mime)\r\n\r\n"
+        try? out.write(contentsOf: Data(head.utf8))
+        try? src.forEachChunk { try? out.write(contentsOf: $0) }
+        try? out.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8)); try? out.close(); try? src.close()
+        var req = URLRequest(url: base.appendingPathComponent("api/assets"))
+        req.httpMethod = "POST"; req.timeoutInterval = 600
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        req.setValue(sum, forHTTPHeaderField: "x-immich-checksum")
+        let session = URLSession(configuration: .default, delegate: TrustHomeCA(), delegateQueue: nil)
+        guard let (d, resp) = try? await session.upload(for: req, fromFile: body), let h = resp as? HTTPURLResponse else { return .failed }
+        if h.statusCode == 200, String(data: d, encoding: .utf8)?.contains("duplicate") == true { return .duplicate }
+        return (200..<300).contains(h.statusCode) ? .created : .failed
+    }
+
+    private func sha1(_ url: URL) throws -> String {
+        var h = Insecure.SHA1()
+        let f = try FileHandle(forReadingFrom: url)
+        try f.forEachChunk { h.update(data: $0) }
+        try f.close()
+        return h.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Heimnetz-Zertifikat (wie in der App) als zusätzlicher Anker.
+final class TrustHomeCA: NSObject, URLSessionDelegate {
+    private let anchor: SecCertificate? = {
+        guard let url = Bundle.main.url(forResource: "HeimnetzCA", withExtension: "der"), let d = try? Data(contentsOf: url) else { return nil }
+        return SecCertificateCreateWithData(nil, d as CFData)
+    }()
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust else { return (.performDefaultHandling, nil) }
+        if SecTrustEvaluateWithError(trust, nil) { return (.useCredential, URLCredential(trust: trust)) }
+        if let anchor {
+            SecTrustSetAnchorCertificates(trust, [anchor] as CFArray); SecTrustSetAnchorCertificatesOnly(trust, false)
+            if SecTrustEvaluateWithError(trust, nil) { return (.useCredential, URLCredential(trust: trust)) }
+        }
+        return (.cancelAuthenticationChallenge, nil)
     }
 }
 

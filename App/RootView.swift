@@ -1,11 +1,7 @@
 import SwiftUI
-import Combine
 
 struct RootView: View {
     @State private var backupConsent = false
-    @State private var store = BackupEngine.library
-    @AppStorage("vault-timeout") private var vaultTimeout = 120.0
-    private let timer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @Namespace private var zoom
@@ -36,8 +32,6 @@ struct RootView: View {
         .sheet(isPresented: $app.showSettings) { SettingsView() }
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
         .task {
-            store.start()
-            AppGroup.saveTheme(app.theme.rawValue)
             if timeline.buckets.isEmpty { await timeline.showCached() }
             Task { await ImmichClient.shared.prepareVideo() }
             Task { await LockedFolder.lock() }   // falls die App mit offenem gesperrten Ordner beendet wurde
@@ -50,62 +44,36 @@ struct RootView: View {
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil, BackupEngine.shared.needsConsent { BackupEngine.shared.consent(true) }
             #endif
             if BackupEngine.shared.needsConsent { backupConsent = true }
-            BackupEngine.shared.schedule()
+            LocalPending.shared.timeline = timeline
+            LibraryWatcher.shared.start()
+            LocalPending.shared.refresh()
+            BackupEngine.shared.runIfDue()
+            WidgetFeeder.syncAccess()
             OfflineSync.shared.timeline = timeline
             // Widgets füllen, wenn die Zeitleiste steht (leise im Hintergrund)
             Task { try? await Task.sleep(for: .seconds(12)); await WidgetFeeder.update(timeline: timeline) }
             OfflineSync.shared.kick()
-        }
-        .task(id: store.galleryRevision) {
-            if let account = store.connectedAccount {
-                app.userID = String(account.id)
-                app.userName = account.email
-            }
-            await timeline.reload()
-        }
-        .onChange(of: store.connected) { _, connected in
-            if connected && BackupEngine.shared.needsConsent { backupConsent = true }
-        }
-        .onReceive(timer) { _ in
-            let wasUnlocked = store.unlocked
-            store.checkTimeout(seconds: vaultTimeout)
-            if wasUnlocked && !store.unlocked, app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked }) == true {
-                app.viewer = nil
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .homeRollQuarantine)) { _ in
-            app.viewer = nil
-            app.memory = nil
-            MemoryCenter.shared.reset()
-            timeline.clearCache()
-            OfflineSync.shared.stop()
-            OfflineStore.shared.clear()
-            ImageCache.shared.purge()
-            SpotlightIndex.clear()
-            WidgetFeeder.clear()
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil { BackupEngine.shared.start() }
+            if let d = ProcessInfo.processInfo.environment["FOTOS_BACKUP_DEMO"] { BackupEngine.shared.demo(d) }
+            #endif
         }
         .onChange(of: app.tab) { app.endSelection(); app.tabsExpanded = false }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
             if p == .active, !app.userID.isEmpty {
-                store.foregroundChanged(true)
-                BackupEngine.shared.schedule()
-                Task { await timeline.reload(); OfflineSync.shared.kick() }
+                LibraryWatcher.shared.start(); LocalPending.shared.refresh()
+                BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
             }
             // wie Fotos: geschützte Alben sperren sich wieder, sobald die App in den Hintergrund geht
             guard p == .background else { return }
-            store.foregroundChanged(false)
+            BackupEngine.shared.schedule()
             OfflineSync.shared.stop()
             Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
             app.privateUnlocked = false
             Task { await LockedFolder.lock() }   // Immich-Sitzung wieder sperren (GitHub #68)
             if app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked || $0.trashedAt != nil }) == true { app.viewer = nil }
-        }
-        .overlay {
-            if phase != .active && (store.unlocked || app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked }) == true) {
-                Color.appBackground.ignoresSafeArea()
-            }
         }
         .onChange(of: app.tabsExpanded) { _, open in
             // wie bei Apple klappt die Leiste nach kurzer Zeit wieder zu
@@ -116,12 +84,6 @@ struct RootView: View {
             // ohne Apples Zoom-Übergang: der verkleinerte das Raster dahinter (weiße Ränder, GitHub #63);
             // das Foto fliegt selbst aus seiner Kachel bzw. die Ansicht blendet ein
             ViewerView(assets: req.assets, start: req.index, from: req.from)
-                .overlay {
-                    if req.assets.contains(where: { $0.id.hasPrefix(MediaClient.privatePrefix) }),
-                       phase != .active || !store.unlocked {
-                        Color.appBackground.ignoresSafeArea()
-                    }
-                }
                 .preferredColorScheme(.dark)   // Fotos-Ansicht und Editor bleiben auch im hellen Modus dunkel
                 // durchsichtig: beim Wischen nach unten scheint das Raster durch, wie in Fotos (GitHub #63);
                 // den schwarzen Grund zeichnet der Viewer selbst und blendet ihn beim Ziehen aus

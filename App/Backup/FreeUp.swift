@@ -1,33 +1,71 @@
 import SwiftUI
 import Photos
 
+/// „Speicher freigeben“: löscht auf dem iPhone nur, was nachweislich auf dem eigenen Server liegt
+/// (vom Backup per Prüfsumme gesichert und dort noch vorhanden, nicht im Papierkorb). iOS fragt vor dem Löschen
+/// selbst nach; die Objekte liegen danach noch 30 Tage in „Zuletzt gelöscht“ der Fotos-App.
 @MainActor @Observable
 final class FreeUp {
     static let shared = FreeUp()
-    struct Plan {
-        let assets: [PHAsset]
-        let bytes: Int64
-        let originals: [LibraryStore.RemovableOriginal]
-    }
+    struct Plan { let assets: [PHAsset]; let bytes: Int64 }
     enum Phase: Equatable { case idle, checking, done(Int, Int64), failed(String) }
     var phase: Phase = .idle
 
+    /// Kandidaten: älter als `days` Tage (0 = alle), Favoriten auf Wunsch ausgenommen.
     func plan(olderThan days: Int, keepFavorites: Bool) async -> Plan? {
         phase = .checking
-        let date = days > 0 ? Calendar.current.date(byAdding: .day, value: -days, to: Date()) : nil
-        let candidates = BackupEngine.library.removableOriginals(olderThan: date, keepFavorites: keepFavorites)
+        let map = await BackupEngine.shared.backedUp()
+        guard !map.isEmpty else { phase = .done(0, 0); return Plan(assets: [], bytes: 0) }
+        let limit = Calendar.current.date(byAdding: .day, value: -days, to: Date()) ?? Date()
+        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: Array(map.keys), options: nil)
+        var local: [PHAsset] = []
+        fetched.enumerateObjects { a, _, _ in
+            if days > 0, (a.creationDate ?? Date()) > limit { return }
+            if keepFavorites, a.isFavorite { return }
+            if !BackupEngine.shared.currentVersionBackedUp(a) { return }   // Bearbeitung noch nicht gesichert (#56)
+            local.append(a)
+        }
+        // Gegenprobe beim Server: Objekt muss noch da sein (nicht gelöscht, nicht im Papierkorb)
+        var ok: [PHAsset] = []
+        let api = ImmichClient.shared
+        for part in stride(from: 0, to: local.count, by: 8).map({ Array(local[$0..<min($0 + 8, local.count)]) }) {
+            let good = await withTaskGroup(of: PHAsset?.self) { g in
+                for a in part {
+                    guard let rid = map[a.localIdentifier] else { continue }
+                    g.addTask { (try? await api.asset(rid)).flatMap { $0.isTrashed == true ? nil : a } }
+                }
+                var out: [PHAsset] = []
+                for await r in g { if let r { out.append(r) } }
+                return out
+            }
+            ok += good
+        }
+        let bytes = await Task.detached(priority: .utility) { ok.reduce(Int64(0)) { $0 + Self.size(of: $1) } }.value
         phase = .idle
-        return Plan(assets: candidates.map(\.asset), bytes: candidates.reduce(0) { $0 + $1.bytes }, originals: candidates)
+        return Plan(assets: ok, bytes: bytes)
     }
 
     func delete(_ plan: Plan) async {
-        phase = .checking
+        let ids = plan.assets.map(\.localIdentifier)
         do {
-            try await BackupEngine.library.removeApprovedOriginals(plan.originals)
-            phase = .done(plan.assets.count, plan.bytes)
+            try await Self.deleteFromLibrary(plan.assets)
+            BackupEngine.shared.forget(ids)
+            phase = .done(ids.count, plan.bytes)
         } catch {
+            // „Nicht löschen“ in der Rückfrage von iOS landet auch hier
             phase = .idle
         }
+    }
+
+    /// Photos führt den Änderungsblock auf einer eigenen Warteschlange aus – daher ohne MainActor-Bindung.
+    nonisolated private static func deleteFromLibrary(_ assets: [PHAsset]) async throws {
+        let list = assets as NSArray
+        try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.deleteAssets(list) }
+    }
+
+    /// Größe der Dateien auf dem iPhone (Foto, Live-Video, Bearbeitung)
+    nonisolated static func size(of a: PHAsset) -> Int64 {
+        PHAssetResource.assetResources(for: a).reduce(Int64(0)) { $0 + (($1.value(forKey: "fileSize") as? Int64) ?? 0) }
     }
 }
 

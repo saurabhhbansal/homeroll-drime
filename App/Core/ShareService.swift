@@ -24,42 +24,25 @@ struct ShareOptions: Codable, Equatable {
 enum ShareService {
     static func share(_ ids: [String], app: AppModel) async {
         guard !ids.isEmpty else { return }
-        let api = MediaClient.shared
-        guard let dir = try? Staging.directory(in: FileManager.default.temporaryDirectory) else {
-            app.toast(RollError.message(RollError.permissions))
-            return
-        }
-        let o = ShareOptions.saved
+        let api = ImmichClient.shared
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("teilen", isDirectory: true)
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var files: [URL] = []
-        var firstError: Error?
-
         for (n, id) in ids.enumerated() {
             app.busy = ids.count > 1 ? String(localized: "Wird vorbereitet … \(n + 1) von \(ids.count)") : String(localized: "Wird vorbereitet …")
-            if o.unedited, !o.needsProcessing, let item = await HomeRollCatalog.shared.item(id), let record = item.record {
-                do {
-                    files += try await BackupEngine.library.stageVerifiedOriginals(record, to: dir)
-                    RecentStore.add(id, to: .recentlyShared)
-                } catch { if firstError == nil { firstError = error } }
-                continue
-            }
+            let o = ShareOptions.saved
             guard let url = api.originalURL(id, edited: !o.unedited), let data = try? await api.data(url) else { continue }
             let name = safeFilename((try? await api.asset(id))?.originalFileName ?? "", fallback: "\(id).jpg")
             var file = dir.appendingPathComponent(name)
             if FileManager.default.fileExists(atPath: file.path) { file = dir.appendingPathComponent("\(n)-\(name)") }
-            guard (try? Staging.write(data, to: file)) != nil else { continue }
-            if o.needsProcessing {
-                guard let done = await prepare(file, o) else {
-                    if firstError == nil { firstError = RollError.unsupported }
-                    continue
-                }
-                file = done
-            }
+            guard (try? data.write(to: file)) != nil else { continue }
+            if o.needsProcessing, let done = await prepare(file, o) { file = done }
             files.append(file)
             RecentStore.add(id, to: .recentlyShared)
         }
         app.busy = nil
-        if let firstError { app.toast(RollError.message(firstError)) }
-        present(files, cleanup: dir)
+        present(files)
     }
 
     /// Datei nach den Optionen umschreiben: Ort/Bildunterschrift entfernen, Fotos als JPEG, Videos als H.264 (MP4).
@@ -107,15 +90,9 @@ enum ShareService {
     }
 
     /// Teilen-Fenster für fertige Dateien (z. B. Rückblick-Video).
-    static func present(_ files: [URL], cleanup directory: URL? = nil) {
-        guard !files.isEmpty, let top = topController() else {
-            if let directory { try? FileManager.default.removeItem(at: directory) }
-            return
-        }
+    static func present(_ files: [URL]) {
+        guard !files.isEmpty, let top = topController() else { return }
         let vc = UIActivityViewController(activityItems: files, applicationActivities: nil)
-        if let directory {
-            vc.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: directory) }
-        }
         vc.popoverPresentationController?.sourceView = top.view
         top.present(vc, animated: true)
     }

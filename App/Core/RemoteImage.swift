@@ -12,13 +12,7 @@ final class ImageCache: @unchecked Sendable {
     /// Abmelden: alle Bilder und Fassungen des Kontos vergessen
     func purge() {
         cache.removeAllObjects()
-        let tasks = lock.withLock {
-            let tasks = inflight.values.map(\.task)
-            inflight = [:]
-            hashes = [:]; missing = []; versions = [:]; videos = []; noFrame = []
-            return tasks
-        }
-        tasks.forEach { $0.cancel() }
+        lock.withLock { hashes = [:]; missing = []; versions = [:]; videos = []; noFrame = [] }
         UserDefaults.standard.removeObject(forKey: "thumbVersions")
         try? FileManager.default.removeItem(at: Self.frameFolder)
     }
@@ -103,7 +97,7 @@ final class ImageCache: @unchecked Sendable {
         cache.setObject(img, forKey: k as NSString, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4))
     }
 
-    private func kind(_ size: MediaClient.Size) -> OfflineStore.Kind? {
+    private func kind(_ size: ImmichClient.Size) -> OfflineStore.Kind? {
         size == .thumbnail ? .thumbnail : size == .preview ? .preview : nil
     }
 
@@ -112,11 +106,7 @@ final class ImageCache: @unchecked Sendable {
     /// jede das Bild einzeln vom iPhone – Idee aus dem Fork vands2013); bricht der
     /// letzte Wartende ab (Kachel weggescrollt), wird auch der Download abgebrochen – wie Apple: Verbindungen
     /// gehören den Kacheln, die man gleich sieht, nicht denen, an denen man vorbeigewischt ist.
-    func load(_ id: String, _ size: MediaClient.Size) async -> UIImage? {
-        if id.hasPrefix(MediaClient.privatePrefix) {
-            guard let uuid = UUID(uuidString: String(id.dropFirst(MediaClient.privatePrefix.count))) else { return nil }
-            return await BackupEngine.library.privatePreview(uuid, edge: size == .thumbnail ? 400 : 1440)
-        }
+    func load(_ id: String, _ size: ImmichClient.Size) async -> UIImage? {
         let key = "\(id)-\(size.rawValue)"
         if let i = get(key) { return i }
         let entry: (task: Task<UIImage?, Never>, token: UUID) = lock.withLock {
@@ -127,14 +117,13 @@ final class ImageCache: @unchecked Sendable {
                 defer { self?.lock.withLock { if self?.inflight[key]?.token == token { self?.inflight.removeValue(forKey: key) } } }
                 if id.hasPrefix(LocalPending.prefix) {
                     let img = await LocalPending.image(String(id.dropFirst(LocalPending.prefix.count)), size)
-                    guard !Task.isCancelled else { return nil }
                     if let img { self?.set(key, img) }
                     return img
                 }
                 if let i = await self?.loadStored(id, size) { return i }
                 guard !Task.isCancelled, let self else { return nil }
-                if !self.isMissing(id), let url = MediaClient.shared.thumbnailURL(id, size),
-                   let data = try? await MediaClient.shared.data(url), !Task.isCancelled {
+                if !self.isMissing(id), let url = ImmichClient.shared.thumbnailURL(id, size),
+                   let data = try? await ImmichClient.shared.data(url) {
                     if let k = self.kind(size), OfflineSync.enabledFlag { OfflineStore.shared.store(k, id, data) }
                     guard let ready = await Task.detached(priority: .userInitiated, operation: { Self.decode(data) }).value else { return nil }
                     self.set(key, ready)
@@ -163,7 +152,7 @@ final class ImageCache: @unchecked Sendable {
     /// 1. vom iPhone, wenn das Video auch dort liegt (wie die Immich-App), 2. Standbild selbst aus dem Video holen –
     /// Wiedergabedatei, sonst Original; Bereichsanfragen, nicht das ganze Video – und auf dem iPhone merken.
     /// Höchstens zwei Server-Abrufe gleichzeitig, damit ein Raster voller 4K-Videos die Leitung nicht verstopft.
-    private func videoFrame(_ id: String, _ size: MediaClient.Size) async -> UIImage? {
+    private func videoFrame(_ id: String, _ size: ImmichClient.Size) async -> UIImage? {
         guard lock.withLock({ videos.contains(id) }) else { return nil }
         let edge: CGFloat = size == .thumbnail ? 360 : 1440
         if let img = await LocalCopy.image(id, edge: edge) { return img }
@@ -173,9 +162,9 @@ final class ImageCache: @unchecked Sendable {
         await Self.frameGate.enter()
         defer { Task { await Self.frameGate.leave() } }
         var cg: CGImage?, unreadable = true
-        for url in [MediaClient.shared.videoURL(id), MediaClient.shared.originalURL(id)].compactMap({ $0 }) {
+        for url in [ImmichClient.shared.videoURL(id), ImmichClient.shared.originalURL(id)].compactMap({ $0 }) {
             guard !Task.isCancelled else { return nil }
-            let gen = AVAssetImageGenerator(asset: MediaClient.shared.avAsset(url))
+            let gen = AVAssetImageGenerator(asset: ImmichClient.shared.avAsset(url))
             gen.appliesPreferredTrackTransform = true
             gen.maximumSize = CGSize(width: edge, height: edge)
             gen.requestedTimeToleranceBefore = .zero
@@ -221,7 +210,7 @@ final class ImageCache: @unchecked Sendable {
     }
 
     /// Nur Speicher und iPhone – nie das Netz (dichte Zoom-Stufen, offline).
-    func loadStored(_ id: String, _ size: MediaClient.Size) async -> UIImage? {
+    func loadStored(_ id: String, _ size: ImmichClient.Size) async -> UIImage? {
         let key = "\(id)-\(size.rawValue)"
         if let i = get(key) { return i }
         guard let k = kind(size) else { return nil }
@@ -236,8 +225,8 @@ final class ImageCache: @unchecked Sendable {
     /// Hintergrund-Füllung des Offline-Speichers: nur laden und ablegen, nicht dekodieren.
     func fetchToStore(_ id: String, _ k: OfflineStore.Kind) async {
         guard !OfflineStore.shared.has(k, id),
-              let url = MediaClient.shared.thumbnailURL(id, k == .thumbnail ? .thumbnail : .preview),
-              let data = try? await MediaClient.shared.data(url) else { return }
+              let url = ImmichClient.shared.thumbnailURL(id, k == .thumbnail ? .thumbnail : .preview),
+              let data = try? await ImmichClient.shared.data(url) else { return }
         OfflineStore.shared.store(k, id, data)
     }
 }
@@ -245,7 +234,7 @@ final class ImageCache: @unchecked Sendable {
 /// Quadratische/gefüllte Kachel für ein Asset.
 struct AssetThumb: View {
     let id: String
-    var size: MediaClient.Size = .thumbnail
+    var size: ImmichClient.Size = .thumbnail
     @State private var image: UIImage?
     @State private var blur: UIImage?
     @State private var reload = 0
@@ -290,9 +279,9 @@ struct AssetThumb: View {
 @MainActor
 final class ThumbPrefetcher {
     static let shared = ThumbPrefetcher()
-    private var queue: [(String, MediaClient.Size)] = []
+    private var queue: [(String, ImmichClient.Size)] = []
     private var running: [String: Task<Void, Never>] = [:]
-    func prefetch(_ ids: [String], size: MediaClient.Size = .thumbnail) {
+    func prefetch(_ ids: [String], size: ImmichClient.Size = .thumbnail) {
         let c = ImageCache.shared
         let fresh = ids.filter { c.hash($0) != nil && c.get("\($0)-\(size.rawValue)") == nil && running[$0] == nil }
         guard !fresh.isEmpty else { return }
@@ -302,7 +291,7 @@ final class ThumbPrefetcher {
         pump()
     }
     /// Schwung endet bei `ids`: diese zuerst, alles andere Wartende verwerfen, laufende Fremde abbrechen.
-    func focus(on ids: [String], size: MediaClient.Size) {
+    func focus(on ids: [String], size: ImmichClient.Size) {
         let keep = Set(ids)
         queue.removeAll { !keep.contains($0.0) }
         for (id, t) in running where !keep.contains(id) { t.cancel(); running[id] = nil }
@@ -342,9 +331,9 @@ struct PersonThumb: View {
                 if let c = ImageCache.shared.get(key) { image = c; return }
                 // nach neuem Titelbild eine andere Adresse, sonst liefert der URL-Cache das alte Bild
                 let v = ImageCache.shared.personVersionOf(id)
-                if let base = MediaClient.shared.personThumbURL(id),
+                if let base = ImmichClient.shared.personThumbURL(id),
                    case let url = v == 0 ? base : base.appending(queryItems: [URLQueryItem(name: "v", value: String(v))]),
-                   let d = try? await MediaClient.shared.data(url), let i = UIImage(data: d) {
+                   let d = try? await ImmichClient.shared.data(url), let i = UIImage(data: d) {
                     ImageCache.shared.set(key, i); image = i; return
                 }
                 // Server hat noch kein Personenbild gerechnet → Gesicht selbst aus einem Foto der Person schneiden
@@ -354,7 +343,7 @@ struct PersonThumb: View {
 
     /// Erstes Foto der Person laden und ihr Gesicht (Box aus Immich) mit etwas Rand ausschneiden.
     @MainActor static func faceCrop(_ person: String) async -> UIImage? {
-        let api = MediaClient.shared
+        let api = ImmichClient.shared
         guard let a = (try? await api.search(filter: ["personIds": ["any": [person]]], size: 1))?.first,
               let url = try? api.url("faces", query: ["id": a.id]),
               let data = try? await api.data(url) else { return nil }

@@ -7,14 +7,6 @@ import WidgetKit
 enum WidgetFeeder {
     private static var running = false
     private static var last = Date.distantPast
-    private static var generation = UUID()
-
-    static func clear() {
-        generation = UUID()
-        last = .distantPast
-        if let folder = WidgetSnapshot.folder { try? FileManager.default.removeItem(at: folder) }
-        WidgetCenter.shared.reloadAllTimelines()
-    }
 
     /// Höchstens alle 30 min neu; beim Wechsel in den Hintergrund mit Schonfrist von iOS (sonst friert iOS die App mittendrin ein).
     static func update(timeline: TimelineStore, force: Bool = false) async {
@@ -22,12 +14,11 @@ enum WidgetFeeder {
         running = true; defer { running = false }
         let bg = UIApplication.shared.beginBackgroundTask(withName: "widget") {}
         defer { UIApplication.shared.endBackgroundTask(bg) }
-        let scope = generation
-        await fill(timeline, scope: scope)
-        if generation == scope { last = Date() }
+        await fill(timeline)
+        last = Date()
     }
 
-    private static func fill(_ timeline: TimelineStore, scope: UUID) async {
+    private static func fill(_ timeline: TimelineStore) async {
         guard let dir = WidgetSnapshot.folder else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let center = MemoryCenter.shared
@@ -37,7 +28,7 @@ enum WidgetFeeder {
         var snap = WidgetSnapshot()
         // Rückblicke: die „Heute vor …“ zuerst, dann die übrigen
         let mems = Array(center.items.prefix(6))
-        let memFiles = await files(mems.map(\.key.id), dir, scope: scope)
+        let memFiles = await files(mems.map(\.key.id), dir)
         for (m, f) in zip(mems, memFiles) {
             if let f { snap.memories.append(.init(id: m.id, title: m.title, subtitle: m.subtitle, file: f, memory: true)) }
         }
@@ -46,8 +37,7 @@ enum WidgetFeeder {
         var pool = Array(favs.prefix(12))
         if pool.count < 6, let r = try? await ImmichClient.shared.random(size: 12) { pool += r.map(\.asset).filter(\.isImage) }
         let photos = Array(pool.prefix(10))
-        let photoFiles = await files(photos.map(\.id), dir, scope: scope)
-        guard generation == scope else { return }
+        let photoFiles = await files(photos.map(\.id), dir)
         for (a, f) in zip(photos, photoFiles) {
             if let f { snap.photos.append(.init(id: a.id, title: Fmt.dayLongMonthYear.string(from: a.date), subtitle: a.city ?? "", file: f, memory: false)) }
         }
@@ -61,9 +51,9 @@ enum WidgetFeeder {
     }
 
     /// Mehrere Bilder gleichzeitig (Reihenfolge bleibt).
-    private static func files(_ ids: [String], _ dir: URL, scope: UUID) async -> [String?] {
+    private static func files(_ ids: [String], _ dir: URL) async -> [String?] {
         await withTaskGroup(of: (Int, String?).self) { g in
-            for (i, id) in ids.enumerated() { g.addTask { (i, await write(id, to: dir, scope: scope)) } }
+            for (i, id) in ids.enumerated() { g.addTask { (i, await write(id, to: dir)) } }
             var out = [String?](repeating: nil, count: ids.count)
             for await (i, f) in g { out[i] = f }
             return out
@@ -71,13 +61,12 @@ enum WidgetFeeder {
     }
 
     /// Vorschau verkleinert (≤ 700 px) als JPEG – Widgets haben wenig Arbeitsspeicher.
-    private static func write(_ id: String, to dir: URL, scope: UUID) async -> String? {
-        guard await HomeRollCatalog.shared.item(id) != nil, generation == scope else { return nil }
+    private static func write(_ id: String, to dir: URL) async -> String? {
         let version = ImageCache.shared.version(id) ?? "v0"
         let safeVersion = String(version.prefix(24)).replacingOccurrences(of: "/", with: "_")
-        let name = safeFilename("\(id)-\(safeVersion).jpg")
+        let name = "\(id)-\(safeVersion).jpg"
         if FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path) { return name }
-        guard let img = await ImageCache.shared.load(id, .preview), generation == scope else { return nil }
+        guard let img = await ImageCache.shared.load(id, .preview) else { return nil }
         // in echten Pixeln (Faktor 1) – Widgets lehnen Bilder über ~1,2 Megapixel ab
         let px = CGSize(width: img.size.width * img.scale, height: img.size.height * img.scale)
         let s = min(1, 700 / max(px.width, px.height))
@@ -85,9 +74,14 @@ enum WidgetFeeder {
         let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
         let small = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
         guard let d = small.jpegData(compressionQuality: 0.82) else { return nil }
-        do {
-            try d.write(to: dir.appendingPathComponent(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        } catch { return nil }
+        try? d.write(to: dir.appendingPathComponent(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         return name
+    }
+
+    /// Zugang für die Teilen-Erweiterung aktuell halten.
+    static func syncAccess() {
+        let c = ImmichClient.shared
+        if let u = c.baseURL, let t = c.token { AppGroup.saveAccess(.init(server: u.absoluteString, token: t)) }
+        else { AppGroup.saveAccess(nil) }
     }
 }

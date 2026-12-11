@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import Accelerate
 
 /// The on-device analysis of every photo (SQLite next to the backup ledger, kept in memory for instant search).
 /// Keyed by the library's asset ID; the file's SHA-256 is kept too, so the index can be shared with other
@@ -107,21 +108,32 @@ final class VisionStore: @unchecked Sendable {
         sqlite3_step(st)
     }
 
-    /// Cosine similarity of every photo to the (normalized) query vector.
+    /// Cosine similarity of every photo to the (normalized) query vector. Accelerate, in blocks of rows: each block
+    /// is widened to Float (≈ 1 MB) and multiplied with the query in one matrix–vector product.
     func clipScores(_ query: [Float]) -> [(id: String, score: Float)] {
         lock.withLock {
-            guard clipDim > 0, query.count == clipDim else { return [] }
-            var out: [(String, Float)] = []
-            out.reserveCapacity(clipIDs.count)
+            let dim = clipDim, rows = clipIDs.count
+            guard dim > 0, query.count == dim, rows > 0, clipQ.count >= rows * dim else { return [] }
+            var scores = [Float](repeating: 0, count: rows)
+            let block = 512
+            var wide = [Float](repeating: 0, count: block * dim)
             clipQ.withUnsafeBufferPointer { q in
-                for (r, id) in clipIDs.enumerated() {
-                    var s: Float = 0
-                    let base = r * clipDim
-                    for k in 0..<clipDim { s += Float(q[base + k]) * query[k] }
-                    out.append((id, s * clipScale[r]))
+                wide.withUnsafeMutableBufferPointer { w in
+                    scores.withUnsafeMutableBufferPointer { out in
+                        var start = 0
+                        while start < rows {
+                            let n = min(block, rows - start)
+                            // Int8 → Float, then (n × dim) · (dim × 1)
+                            vDSP_vflt8(q.baseAddress! + start * dim, 1, w.baseAddress!, 1, vDSP_Length(n * dim))
+                            vDSP_mmul(w.baseAddress!, 1, query, 1, out.baseAddress! + start, 1, vDSP_Length(n), 1, vDSP_Length(dim))
+                            start += n
+                        }
+                        // times each row's 8-bit scale
+                        vDSP_vmul(out.baseAddress!, 1, clipScale, 1, out.baseAddress!, 1, vDSP_Length(rows))
+                    }
                 }
             }
-            return out
+            return zip(clipIDs, scores).map { (id: $0, score: $1) }
         }
     }
 

@@ -114,7 +114,7 @@ enum VisionAnalyzer {
         for w in words {
             var best: Float = 0
             for (label, conf) in a.labels where SearchText.labelMatches(label, w) { best = max(best, 0.5 + conf / 2) }
-            if text.contains(w) { best = max(best, 0.9) }
+            if SearchText.textContains(text, w) { best = max(best, 0.9) }
             for c in a.categories where SearchText.categoryMatches(c, w) { best = max(best, 1) }
             if best == 0 { return 0 }      // every word must match something
             total += best
@@ -127,6 +127,20 @@ enum VisionAnalyzer {
 enum SearchText {
     static func fold(_ s: String) -> String {
         s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    /// Live Text match: anywhere for a real word, only at the start of a word for one or two letters
+    /// (typing "a" must not list every photo with text in it). `text` and `word` are folded.
+    static func textContains(_ text: String, _ word: String) -> Bool {
+        guard word.count < 3 else { return text.contains(word) }
+        var from = text.startIndex
+        while let r = text.range(of: word, range: from..<text.endIndex) {
+            if r.lowerBound == text.startIndex { return true }
+            let before = text[text.index(before: r.lowerBound)]
+            if !before.isLetter && !before.isNumber { return true }
+            from = text.index(after: r.lowerBound)
+        }
+        return false
     }
 
     static func words(_ q: String) -> [String] {

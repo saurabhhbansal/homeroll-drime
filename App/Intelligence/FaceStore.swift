@@ -72,13 +72,25 @@ final class FaceStore: @unchecked Sendable {
     func allFaces() -> [FaceRecord] { lock.withLock { Array(faces.values) } }
     var faceCount: Int { lock.withLock { faces.count } }
 
-    /// Faces found in a photo by the analysis (replaces earlier ones; assignments made by hand are kept by position).
+    /// Faces found in a photo by the analysis (replaces earlier ones). Who a face was – given by hand or grouped
+    /// automatically – stays with the face at the same place, so analyzing again (a newer analyzer, the face
+    /// model arriving later) never empties a named person.
     func put(asset: String, _ found: [DetectedFace]) {
         let old = faces(of: asset)
+        var taken = Set<String>()
         var new: [FaceRecord] = []
         for (i, f) in found.enumerated() {
             var r = FaceRecord(id: "\(asset)#\(i)", asset: asset, face: f)
-            if let o = old.first(where: { $0.id == r.id }), o.manual { r.person = o.person; r.manual = true; r.rejected = o.rejected }
+            let match = old.filter { !taken.contains($0.id) }
+                .map { ($0, Self.overlap($0.face, f)) }
+                .filter { $0.1 >= 0.5 }
+                .max { $0.1 < $1.1 }?.0
+            if let o = match {
+                taken.insert(o.id)
+                r.person = o.person; r.manual = o.manual; r.rejected = o.rejected
+                // a vector the model could not make this time (landmarks missed) is not thrown away
+                if r.face.embedding == nil, let e = o.face.embedding { r.face.embedding = e }
+            }
             new.append(r)
         }
         lock.withLock {
@@ -108,9 +120,21 @@ final class FaceStore: @unchecked Sendable {
         exec("COMMIT")
     }
 
-    /// Analyzed before the face model was there: the faces need their identity vectors.
+    /// Analyzed before the face model was there: the faces need their identity vectors. (Faces the model already
+    /// looked at without result – no landmarks found – are not tried again on every run.)
     func needsEmbedding(_ asset: String) -> Bool {
-        lock.withLock { (byAsset[asset] ?? []).compactMap { faces[$0] }.contains { $0.face.embedding == nil && $0.face.quality >= 0.45 } }
+        lock.withLock {
+            (byAsset[asset] ?? []).compactMap { faces[$0] }.contains { $0.face.embedding == nil && $0.face.wantsEmbedding && $0.face.tried != true }
+        }
+    }
+
+    /// Intersection over union of two face boxes (1 = the same place).
+    static func overlap(_ a: DetectedFace, _ b: DetectedFace) -> Float {
+        let ix = max(0, min(a.x + a.w, b.x + b.w) - max(a.x, b.x))
+        let iy = max(0, min(a.y + a.h, b.y + b.h) - max(a.y, b.y))
+        let inter = ix * iy
+        let union = a.w * a.h + b.w * b.h - inter
+        return union > 0 ? inter / union : 0
     }
 
     func update(_ changed: [FaceRecord]) {
@@ -136,15 +160,44 @@ final class FaceStore: @unchecked Sendable {
         }
     }
 
-    /// People with enough photos to be shown (and everyone named).
-    func shown(withHidden: Bool) -> [PersonRecord] {
-        allPeople().filter { (withHidden || !$0.hidden) && (!$0.name.isEmpty || assets(of: $0.id).count >= Self.minPhotos) }
+    /// Photos of a person that are still in the library. `visible`: the library's (not hidden) photos;
+    /// nil counts every photo with a face of theirs.
+    func count(of person: String, visible: Set<String>? = nil) -> Int {
+        let all = assets(of: person)
+        guard let visible else { return all.count }
+        return all.count <= visible.count ? all.filter(visible.contains).count : visible.intersection(all).count
     }
 
-    /// People in a photo (shown ones only).
-    func people(in asset: String) -> [PersonRecord] {
+    /// Number of photos of every person in one pass over the faces, counting only `visible` photos when given.
+    func photoCounts(visible: Set<String>? = nil) -> [String: Int] {
+        lock.withLock {
+            var m: [String: Set<String>] = [:]
+            for f in faces.values {
+                guard let p = f.person, visible?.contains(f.asset) ?? true else { continue }
+                m[p, default: []].insert(f.asset)
+            }
+            return m.mapValues(\.count)
+        }
+    }
+
+    /// People with enough photos to be shown (and everyone named). Deleted and hidden photos do not count
+    /// when `visible` is given.
+    func shown(withHidden: Bool, visible: Set<String>? = nil) -> [PersonRecord] {
+        shown(withHidden: withHidden, counts: photoCounts(visible: visible))
+    }
+
+    /// Same, with the photo counts already at hand (`photoCounts`).
+    func shown(withHidden: Bool, counts: [String: Int]) -> [PersonRecord] {
+        allPeople().filter { (withHidden || !$0.hidden) && (!$0.name.isEmpty || (counts[$0.id] ?? 0) >= Self.minPhotos) }
+    }
+
+    /// People in a photo (shown ones only, named first). `counts`: photos per person (`photoCounts`); nil counts
+    /// every photo.
+    func people(in asset: String, counts: [String: Int]? = nil) -> [PersonRecord] {
         let ids = Set(faces(of: asset).compactMap(\.person))
-        return ids.compactMap { person($0) }.filter { !$0.name.isEmpty || assets(of: $0.id).count >= Self.minPhotos }
+        return ids.compactMap { person($0) }
+            .filter { !$0.name.isEmpty || (counts?[$0.id] ?? assets(of: $0.id).count) >= Self.minPhotos }
+            .sorted { $0.name.isEmpty != $1.name.isEmpty ? !$0.name.isEmpty : $0.id < $1.id }
     }
 
     @discardableResult
@@ -197,10 +250,11 @@ final class FaceStore: @unchecked Sendable {
         update([f])
     }
 
-    /// The face to show for a person: the chosen key photo, else the biggest, most frontal one.
-    func coverFace(_ person: String) -> FaceRecord? {
+    /// The face to show for a person: the chosen key photo, else the biggest, most frontal one
+    /// (from the photos in `visible`, when given).
+    func coverFace(_ person: String, visible: Set<String>? = nil) -> FaceRecord? {
         let p = self.person(person)
-        let mine = allFaces().filter { $0.person == person }
+        let mine = allFaces().filter { $0.person == person && (visible?.contains($0.asset) ?? true) }
         if let c = p?.coverAsset, let f = mine.first(where: { $0.asset == c }) { return f }
         return mine.max { ($0.face.w * $0.face.quality) < ($1.face.w * $1.face.quality) }
     }

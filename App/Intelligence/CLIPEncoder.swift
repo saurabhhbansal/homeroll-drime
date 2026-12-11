@@ -7,7 +7,8 @@ import Vision
 /// in the same space, so "kids playing in the snow" finds photos without any label for it. Pictures are encoded
 /// during the night analysis; the sentence when searching. All on the iPhone.
 final class CLIPEncoder: @unchecked Sendable {
-    nonisolated(unsafe) static var shared: CLIPEncoder? = {
+    /// `static let`: created once, thread-safely; only the files are looked up, the models load on first use.
+    static let shared: CLIPEncoder? = {
         #if os(iOS)
         let b = Bundle.main
         guard let i = b.url(forResource: "CLIPImage", withExtension: "mlmodelc"),
@@ -24,6 +25,9 @@ final class CLIPEncoder: @unchecked Sendable {
     private let imageLock = NSLock()
     private let textLock = NSLock()
     private var imageModel: MLModel?
+    /// Own lock: asking whether the model works must not wait for a picture being encoded.
+    private let flagLock = NSLock()
+    private var imageFailed = false
     private var textModel: MLModel?
     private var tokenizer: CLIPTokenizer?
 
@@ -42,9 +46,15 @@ final class CLIPEncoder: @unchecked Sendable {
 
     // MARK: Pictures
 
+    /// False once the picture model failed to load (photos are then not analyzed again for it).
+    var imageWorks: Bool { flagLock.withLock { !imageFailed } }
+
     func embed(image cg: CGImage) -> [Float]? {
         imageLock.withLock {
-            if imageModel == nil { imageModel = Self.load(imageURL) }
+            if imageModel == nil, imageWorks {
+                imageModel = Self.load(imageURL)
+                if imageModel == nil { flagLock.withLock { imageFailed = true } }
+            }
             guard let model = imageModel,
                   let input = model.modelDescription.inputDescriptionsByName.first(where: { $0.value.imageConstraint != nil }),
                   let constraint = input.value.imageConstraint,

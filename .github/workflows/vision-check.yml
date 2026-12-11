@@ -49,7 +49,7 @@ jobs:
         run: |
           swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift \
             App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift App/Intelligence/CLIPEncoder.swift \
-            App/Intelligence/CLIPTokenizer.swift VisionCheck/*.swift -lsqlite3
+            App/Intelligence/CLIPTokenizer.swift App/Intelligence/VisionStore.swift VisionCheck/*.swift -lsqlite3
       - name: Run
         run: |
           ./vision-check --model App/Models/FaceEmbedding.mlpackage --faces faces --merges Resources/clip-merges.txt \

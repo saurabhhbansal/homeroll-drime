@@ -16,11 +16,17 @@ enum PeopleClusterer {
     static let exemplarsPerPerson = 40
 
     struct Result: Sendable { var joined = 0; var created = 0; var merged = 0 }
+    private static let serial = NSLock()
 
+    /// `library`: the photos still in the library (not deleted, not hidden). Faces of other photos are left as they
+    /// are but neither start nor grow a person. nil: all faces take part.
     @discardableResult
-    static func run(_ store: FaceStore = .shared) -> Result {
+    static func run(_ store: FaceStore = .shared, library: Set<String>? = nil) -> Result {
+        // one run at a time (the import from Drime and the analysis may both cluster): two runs over the same
+        // unassigned faces would create the same person twice
+        serial.lock(); defer { serial.unlock() }
         var result = Result()
-        let all = store.allFaces().filter { $0.face.usable }
+        let all = store.allFaces().filter { $0.face.usable && (library?.contains($0.asset) ?? true) }
         guard !all.isEmpty else { return result }
 
         // 1. join existing people
@@ -72,14 +78,14 @@ enum PeopleClusterer {
         store.update(changed)
 
         // 3. merge unnamed duplicates
-        result.merged = mergeDuplicates(store)
+        result.merged = mergeDuplicates(store, library: library)
         return result
     }
 
     /// Unnamed people whose average face is very close to another person's are the same person.
-    static func mergeDuplicates(_ store: FaceStore) -> Int {
+    static func mergeDuplicates(_ store: FaceStore, library: Set<String>? = nil) -> Int {
         var vectors: [String: [Float]] = [:], counts: [String: Int] = [:]
-        for f in store.allFaces() where f.face.usable {
+        for f in store.allFaces() where f.face.usable && (library?.contains(f.asset) ?? true) {
             guard let p = f.person, let e = f.face.embedding else { continue }
             var v = vectors[p] ?? [Float](repeating: 0, count: e.count)
             vDSP.add(v, e, result: &v)
@@ -169,8 +175,9 @@ enum PeopleClusterer {
 enum PeopleSuggestions {
     struct Hit: Sendable { let face: FaceRecord; let similarity: Float }
 
-    static func similar(to person: String, limit: Int = 60, store: FaceStore = .shared) -> [Hit] {
-        let all = store.allFaces().filter { $0.face.usable }
+    /// `library`: only faces in these photos (still in the library, not hidden); nil: all.
+    static func similar(to person: String, limit: Int = 60, store: FaceStore = .shared, library: Set<String>? = nil) -> [Hit] {
+        let all = store.allFaces().filter { $0.face.usable && (library?.contains($0.asset) ?? true) }
         let mine = all.filter { $0.person == person }.compactMap(\.face.embedding)
         guard !mine.isEmpty else { return [] }
         var sum = [Float](repeating: 0, count: mine[0].count)

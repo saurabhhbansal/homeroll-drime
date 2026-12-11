@@ -182,8 +182,9 @@ final class ImmichClient: @unchecked Sendable {
     }
     /// "Is this …?": faces not given to anyone that look like this person, most alike first.
     func similarFaces(_ personId: String) async -> [FaceSuggestion]? {
-        await Task.detached(priority: .userInitiated) {
-            PeopleSuggestions.similar(to: personId).map {
+        let library = await LocalServer.shared.visibleIDs   // not from deleted or hidden photos
+        return await Task.detached(priority: .userInitiated) {
+            PeopleSuggestions.similar(to: personId, library: library).map {
                 FaceSuggestion(faceId: $0.face.id, assetId: $0.face.asset, distance: Double(1 - $0.similarity),
                                box: [Int($0.face.face.x * 10_000), Int($0.face.face.y * 10_000),
                                      Int(($0.face.face.x + $0.face.face.w) * 10_000), Int(($0.face.face.y + $0.face.face.h) * 10_000)],
@@ -192,7 +193,11 @@ final class ImmichClient: @unchecked Sendable {
         }.value
     }
     func notThisPerson(asset: String, person: String) async throws {
+        let wasCover = FaceStore.shared.coverFace(person)?.asset == asset
         FaceStore.shared.reject(asset: asset, person: person)
+        if wasCover {   // the person's picture was this face: show another one
+            await MainActor.run { PersonThumbs.forget(person); ImageCache.shared.bumpPerson(person) }
+        }
         await VisionSync.exportSoon()
     }
     func assignFace(_ faceId: String, to personId: String) async throws {

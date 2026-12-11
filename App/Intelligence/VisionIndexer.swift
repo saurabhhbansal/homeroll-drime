@@ -120,6 +120,8 @@ final class VisionIndexer {
             let started = Date()
             let result = await Task.detached(priority: priority) { try? VisionAnalyzer.analyze(image, orientation: orientation) }.value
             guard let result else { failed.insert(id); continue }
+            // the picture model gave no vector for this one: not again in this session (it would stay due)
+            if result.clip == nil, CLIPEncoder.shared != nil { failed.insert(id) }
             let faces = result.faces
             VisionStore.shared.put(id, sha: Self.sha(it), result.analysis)
             if let v = result.clip { VisionStore.shared.putCLIP(id, CLIPEncoder.pack(v)) }
@@ -147,17 +149,25 @@ final class VisionIndexer {
             .sorted { $0.taken > $1.taken }
     }
 
-    /// Group new faces into people (off the main thread).
+    /// Group new faces into people (off the main thread). Faces of deleted or hidden photos take no part.
     private func cluster() async {
         clusteredOnce = true
-        let r = await Task.detached(priority: .utility) { PeopleClusterer.run() }.value
+        let library = Self.library()
+        let r = await Task.detached(priority: .utility) { PeopleClusterer.run(library: library) }.value
         Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged")
+        writeStatus()
     }
 
-    /// Not analyzed with the current analyzer, or analyzed before the face model was there.
+    /// The photos People counts: in the library and not hidden.
+    static func library() -> Set<String> {
+        Set(PhotoIndex.shared.items.keys).subtracting(PhotoIndex.shared.hiddenIDs)
+    }
+
+    /// Not analyzed with the current analyzer, or analyzed before the face model (or the picture model) was there.
+    /// Only the model files are checked here: the models load on the first picture, off the main thread.
     static func due(_ id: String) -> Bool {
-        !VisionStore.shared.isDone(id) || (FaceEmbedder.shared != nil && FaceStore.shared.needsEmbedding(id))
-            || (CLIPEncoder.shared != nil && !VisionStore.shared.hasCLIP(id))
+        !VisionStore.shared.isDone(id) || ((FaceEmbedder.shared?.works ?? false) && FaceStore.shared.needsEmbedding(id))
+            || ((CLIPEncoder.shared?.imageWorks ?? false) && !VisionStore.shared.hasCLIP(id))
     }
 
     func refreshCounts() {
@@ -165,6 +175,19 @@ final class VisionIndexer {
         let ids = PhotoIndex.shared.items.keys.filter { !hidden.contains($0) }
         total = ids.count
         analyzed = ids.filter { VisionStore.shared.isDone($0) }.count
+        writeStatus()
+    }
+
+    /// Simulator smoke test: progress where the UI test can read it (it waits for the analysis instead of sleeping).
+    private func writeStatus() {
+        #if DEBUG && targetEnvironment(simulator)
+        let people = FaceStore.shared.shown(withHidden: false, visible: Self.library()).count
+        let s: [String: Any] = ["analyzed": analyzed, "total": total, "due": candidates().count, "running": running,
+                                "faces": FaceStore.shared.faceCount, "people": people]
+        if let d = try? JSONSerialization.data(withJSONObject: s) {
+            try? d.write(to: URL(fileURLWithPath: "/tmp/hr-analysis.json"), options: .atomic)
+        }
+        #endif
     }
 
     /// Content hash of the item's original (the key of the copy in Drime).

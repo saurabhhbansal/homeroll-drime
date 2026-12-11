@@ -87,18 +87,20 @@ final class LocalServer {
         case "map": return try json(markers(index.months.values.flatMap { $0 }))
         case "people":
             let faces = FaceStore.shared
+            // photos deleted from the library or hidden do not count towards a person
+            let counts = personCounts
             if p.count == 1 {
                 let withHidden = q["withHidden"] == "true"
-                let list = faces.shown(withHidden: withHidden).sorted(by: personOrder)
-                return try json(["people": list.map(personJSON), "total": list.count,
-                                 "hidden": faces.shown(withHidden: true).filter(\.hidden).count])
+                let all = faces.shown(withHidden: true, counts: counts)
+                let list = all.filter { withHidden || !$0.hidden }.sorted { personOrder($0, $1, counts) }
+                return try json(["people": list.map(personJSON), "total": list.count, "hidden": all.filter(\.hidden).count])
             }
             guard let person = faces.person(p[1]) else { throw Failure.notFound }
             if p.count == 2 { return try json(personJSON(person)) }
             switch p[2] {
-            case "statistics": return try json(["assets": visibleCount(faces.assets(of: person.id))])
+            case "statistics": return try json(["assets": counts[person.id] ?? 0])
             case "thumbnail":
-                guard let d = await PersonThumbs.jpeg(person.id) else { throw Failure.notFound }
+                guard let d = await PersonThumbs.jpeg(person.id, visible: visibleIDs) else { throw Failure.notFound }
                 return d
             default: throw Failure.notFound
             }
@@ -306,7 +308,7 @@ final class LocalServer {
             "createdAt": f.string(from: it.taken) + ".000Z", "updatedAt": f.string(from: it.taken) + ".000Z",
             "thumbhash": it.token, "visibility": it.asset.isHidden ? "archive" : "timeline", "isTrashed": false,
             "exifInfo": exif, "ownerId": owner,
-            "people": FaceStore.shared.people(in: it.asset.id).filter { !$0.hidden }.map(personJSON)
+            "people": FaceStore.shared.people(in: it.asset.id, counts: personCounts).filter { !$0.hidden }.map(personJSON)
         ]
         if it.width > 0 { d["width"] = it.width; d["height"] = it.height }
         if let ms = it.asset.durationMs { d["duration"] = ms }
@@ -393,17 +395,30 @@ final class LocalServer {
         return d
     }
 
-    /// Favorites, then named people, then by number of photos (like Photos).
-    private func personOrder(_ a: PersonRecord, _ b: PersonRecord) -> Bool {
+    /// Favorites, then named people, then by number of photos (like Photos); stable for equal ones.
+    private func personOrder(_ a: PersonRecord, _ b: PersonRecord, _ counts: [String: Int]) -> Bool {
         if a.favorite != b.favorite { return a.favorite }
         if a.name.isEmpty != b.name.isEmpty { return !a.name.isEmpty }
-        let na = FaceStore.shared.assets(of: a.id).count, nb = FaceStore.shared.assets(of: b.id).count
-        return na != nb ? na > nb : a.name.localizedStandardCompare(b.name) == .orderedAscending
+        let na = counts[a.id] ?? 0, nb = counts[b.id] ?? 0
+        if na != nb { return na > nb }
+        let byName = a.name.localizedStandardCompare(b.name)
+        return byName != .orderedSame ? byName == .orderedAscending : a.id < b.id
     }
 
-    private func visibleCount(_ ids: Set<String>) -> Int {
-        let hidden = Set(index.hiddenIDs)
-        return ids.filter { index.items[$0] != nil && !hidden.contains($0) }.count
+    /// The photos People counts: in the library and not hidden (kept until the library changes).
+    private var visibleCache: (version: Int, ids: Set<String>) = (-1, [])
+    var visibleIDs: Set<String> {
+        if visibleCache.version != index.version { visibleCache = (index.version, VisionIndexer.library()) }
+        return visibleCache.ids
+    }
+
+    /// Photos per person among them (one pass over the faces), kept until the library or the faces change –
+    /// the asset lists ask for every photo's people.
+    private var countsCache: (key: String, counts: [String: Int]) = ("", [:])
+    private var personCounts: [String: Int] {
+        let key = "\(index.version)-\(FaceStore.shared.revision)"
+        if countsCache.key != key { countsCache = (key, FaceStore.shared.photoCounts(visible: visibleIDs)) }
+        return countsCache.counts
     }
 
     private func markers(_ ids: [String]) -> [[String: Any]] {
@@ -563,17 +578,32 @@ enum ClipSearch {
         await Task.detached(priority: .userInitiated) { _ = encoder.embed(text: "a photo") }.value
     }
 
-    /// Photo ID → relevance (0.5 … 1, comparable with the label score) for the photos that match the sentence.
+    /// Shortest query (letters and digits) the sentence model is asked about: while one or two letters are typed
+    /// it would only return noise (and cost a model run per keystroke).
+    static let minimumLetters = 3
+
+    static func wanted(_ text: String) -> Bool {
+        text.filter { $0.isLetter || $0.isNumber }.count >= minimumLetters && !SearchText.words(text).isEmpty
+    }
+
+    /// Photo ID → relevance for the photos that match the sentence, comparable with the label score:
+    /// 0.5 just above the threshold, rising with the similarity towards (never reaching) 1 – no two different
+    /// similarities end up equal, so photos found only by the sentence come most similar first.
     static func matches(_ text: String) async -> [String: Float] {
-        guard let encoder = CLIPEncoder.shared, SearchText.words(text).count > 0 else { return [:] }
+        guard let encoder = CLIPEncoder.shared, wanted(text) else { return [:] }
         return await Task.detached(priority: .userInitiated) { () -> [String: Float] in
             guard let q = encoder.embed(text: "a photo of " + text) else { return [:] }
             let scores = VisionStore.shared.clipScores(q)
             guard let best = scores.map(\.score).max(), best >= CLIPEncoder.minimum else { return [:] }
             let cut = max(CLIPEncoder.minimum, best - CLIPEncoder.window)
             var out: [String: Float] = [:]
-            for (id, s) in scores where s >= cut { out[id] = min(1, 0.5 + (s - CLIPEncoder.minimum) / 0.3) }
+            for (id, s) in scores where s >= cut { out[id] = ClipSearch.relevance(s) }
             return out
         }.value
+    }
+
+    static func relevance(_ similarity: Float) -> Float {
+        let d = max(0, similarity - CLIPEncoder.minimum)
+        return 0.5 + 0.5 * d / (d + 0.1)
     }
 }

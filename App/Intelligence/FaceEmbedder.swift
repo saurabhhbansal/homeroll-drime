@@ -11,32 +11,54 @@ struct DetectedFace: Codable, Sendable, Equatable {
     var quality: Float
     /// 128 numbers describing who it is (L2-normalized); nil when the face model is not available.
     var embedding: [Float]?
+    /// The face model looked at this face (true even when it found no landmarks to align it), so a face
+    /// without a vector is not analyzed again and again. nil: analyzed before the model was there.
+    var tried: Bool? = nil
 
     var usable: Bool { embedding != nil && quality >= 0.45 && w >= 0.035 }
+    /// Worth giving to the face model.
+    var wantsEmbedding: Bool { quality >= 0.45 }
 }
 
 /// Face identity on the iPhone: Vision finds the face and its landmarks, the face is aligned to the standard
 /// five-point template (eyes, nose, mouth corners) and SFace (OpenCV Zoo, Apache-2.0) turns it into a 128-d vector.
 /// Faces of the same person have vectors pointing the same way (cosine similarity).
 final class FaceEmbedder: @unchecked Sendable {
-    nonisolated(unsafe) static var shared: FaceEmbedder? = {
+    /// `static let`: created once, thread-safely, on first use. Only the file is looked up here; the model itself
+    /// is loaded on the first face (off the main thread – on a CPU-only simulator that takes half a minute).
+    static let shared: FaceEmbedder? = {
         #if os(iOS)
         guard let url = Bundle.main.url(forResource: "FaceEmbedding", withExtension: "mlmodelc") else { return nil }
-        return try? FaceEmbedder(compiled: url)
+        return FaceEmbedder(lazy: url)
         #else
         return nil
         #endif
     }()
 
-    private let model: MLModel
+    private let url: URL
+    private var model: MLModel?
+    private var loadFailed = false
     private let lock = NSLock()
+    /// Own lock: asking whether the model works must not wait for a face being embedded (or the model loading).
+    private let flagLock = NSLock()
     static let ci = CIContext(options: [.cacheIntermediates: false])
 
+    /// Loads the model now (the macOS check wants to know at once whether it works).
     init(compiled url: URL) throws {
+        self.url = url
+        model = try Self.load(url)
+    }
+
+    private init(lazy url: URL) { self.url = url }
+
+    private static func load(_ url: URL) throws -> MLModel {
         let c = MLModelConfiguration()
         c.computeUnits = .all
-        model = try MLModel(contentsOf: url, configuration: c)
+        return try MLModel(contentsOf: url, configuration: c)
     }
+
+    /// False once the model failed to load: faces are then not analyzed again for it.
+    var works: Bool { flagLock.withLock { !loadFailed } }
 
     /// ArcFace/SFace template for a 112×112 crop (pixels, origin top left).
     static let template: [CGPoint] = [CGPoint(x: 38.2946, y: 51.6963), CGPoint(x: 73.5318, y: 51.5014),
@@ -90,10 +112,16 @@ final class FaceEmbedder: @unchecked Sendable {
     }
 
     func embed(_ face: CGImage) -> [Float]? {
-        guard let constraint = model.modelDescription.inputDescriptionsByName["face"]?.imageConstraint,
-              let input = try? MLFeatureValue(cgImage: face, constraint: constraint, options: nil),
-              let provider = try? MLDictionaryFeatureProvider(dictionary: ["face": input]) else { return nil }
-        let out: MLFeatureProvider? = lock.withLock { try? model.prediction(from: provider) }
+        let out: MLFeatureProvider? = lock.withLock {
+            if model == nil, works {
+                model = try? Self.load(url)
+                if model == nil { flagLock.withLock { loadFailed = true } }
+            }
+            guard let model, let constraint = model.modelDescription.inputDescriptionsByName["face"]?.imageConstraint,
+                  let input = try? MLFeatureValue(cgImage: face, constraint: constraint, options: nil),
+                  let provider = try? MLDictionaryFeatureProvider(dictionary: ["face": input]) else { return nil }
+            return try? model.prediction(from: provider)
+        }
         guard let arr = out?.featureValue(for: "embedding")?.multiArrayValue, arr.count >= 64 else { return nil }
         var v = (0..<arr.count).map { arr[$0].floatValue }
         let len = sqrt(v.reduce(0) { $0 + $1 * $1 })
@@ -117,8 +145,9 @@ final class FaceEmbedder: @unchecked Sendable {
             let frontal: Float = yaw > 1.2 ? 0.3 : (yaw > 0.5 ? 0.85 : 1)
             var f = DetectedFace(x: Float(b.minX), y: Float(1 - b.maxY), w: Float(b.width), h: Float(b.height),
                                  quality: (o.confidence * frontal * 1000).rounded() / 1000, embedding: nil)
-            if let embedder, f.quality >= 0.45, let p = points(o, width: W, height: H), let crop = aligned(ciImage, points: p) {
-                f.embedding = embedder.embed(crop)
+            if let embedder, f.wantsEmbedding {
+                if let p = points(o, width: W, height: H), let crop = aligned(ciImage, points: p) { f.embedding = embedder.embed(crop) }
+                f.tried = embedder.works ? true : nil
             }
             out.append(f)
         }

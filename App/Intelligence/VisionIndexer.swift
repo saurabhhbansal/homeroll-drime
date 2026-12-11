@@ -120,6 +120,8 @@ final class VisionIndexer {
             let started = Date()
             let result = await Task.detached(priority: priority) { try? VisionAnalyzer.analyze(image, orientation: orientation) }.value
             guard let result else { failed.insert(id); continue }
+            // the picture model gave no vector for this one: not again in this session (it would stay due)
+            if result.clip == nil, CLIPEncoder.shared != nil { failed.insert(id) }
             let faces = result.faces
             VisionStore.shared.put(id, sha: Self.sha(it), result.analysis)
             if let v = result.clip { VisionStore.shared.putCLIP(id, CLIPEncoder.pack(v)) }
@@ -154,10 +156,11 @@ final class VisionIndexer {
         Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged")
     }
 
-    /// Not analyzed with the current analyzer, or analyzed before the face model was there.
+    /// Not analyzed with the current analyzer, or analyzed before the face model (or the picture model) was there.
+    /// Only the model files are checked here: the models load on the first picture, off the main thread.
     static func due(_ id: String) -> Bool {
-        !VisionStore.shared.isDone(id) || (FaceEmbedder.shared != nil && FaceStore.shared.needsEmbedding(id))
-            || (CLIPEncoder.shared != nil && !VisionStore.shared.hasCLIP(id))
+        !VisionStore.shared.isDone(id) || ((FaceEmbedder.shared?.works ?? false) && FaceStore.shared.needsEmbedding(id))
+            || ((CLIPEncoder.shared?.imageWorks ?? false) && !VisionStore.shared.hasCLIP(id))
     }
 
     func refreshCounts() {

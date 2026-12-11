@@ -108,9 +108,21 @@ final class FaceStore: @unchecked Sendable {
         exec("COMMIT")
     }
 
-    /// Analyzed before the face model was there: the faces need their identity vectors.
+    /// Analyzed before the face model was there: the faces need their identity vectors. (Faces the model already
+    /// looked at without result – no landmarks found – are not tried again on every run.)
     func needsEmbedding(_ asset: String) -> Bool {
-        lock.withLock { (byAsset[asset] ?? []).compactMap { faces[$0] }.contains { $0.face.embedding == nil && $0.face.quality >= 0.45 } }
+        lock.withLock {
+            (byAsset[asset] ?? []).compactMap { faces[$0] }.contains { $0.face.embedding == nil && $0.face.wantsEmbedding && $0.face.tried != true }
+        }
+    }
+
+    /// Intersection over union of two face boxes (1 = the same place).
+    static func overlap(_ a: DetectedFace, _ b: DetectedFace) -> Float {
+        let ix = max(0, min(a.x + a.w, b.x + b.w) - max(a.x, b.x))
+        let iy = max(0, min(a.y + a.h, b.y + b.h) - max(a.y, b.y))
+        let inter = ix * iy
+        let union = a.w * a.h + b.w * b.h - inter
+        return union > 0 ? inter / union : 0
     }
 
     func update(_ changed: [FaceRecord]) {

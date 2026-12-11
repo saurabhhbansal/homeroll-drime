@@ -89,8 +89,8 @@ final class CLIPEncoder: @unchecked Sendable {
 
     // MARK: Matching
 
-    /// Below this a picture is not about the sentence (MobileCLIP-S0 cosine; checked on sample pictures in CI).
-    static let minimum: Float = 0.20
+    /// Below this a picture is not about the sentence (MobileCLIP-S0 cosine; in CI matches scored 0.17–0.27, others ≤ 0.14).
+    static let minimum: Float = 0.16
     /// And it must be close to the best match, so a vague query does not list the whole library.
     static let window: Float = 0.07
 

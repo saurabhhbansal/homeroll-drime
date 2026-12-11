@@ -52,6 +52,11 @@ do {
             for (_, p) in files { folderShapes[shape(p), default: 0] += 1 }
             let media = files.filter { $0.0.type == "image" || $0.0.type == "video" }
             print("INFO device folders: \(devices); files: \(files.count) (images \(files.filter { $0.0.type == "image" }.count), videos \(files.filter { $0.0.type == "video" }.count))")
+            // naming pattern of the folders below the device folder, without names: digit → 9, letter → a
+            func pattern(_ n: String) -> String { String(n.map { $0.isNumber ? "9" : $0.isLetter ? "a" : $0 }) }
+            var names: [String: Int] = [:]
+            for (_, p) in files { let parts = p.split(separator: "/"); if parts.count > 1 { names[pattern(String(parts[1])), default: 0] += 1 } }
+            print("INFO subfolder name patterns: " + names.sorted { $0.value > $1.value }.prefix(8).map { "\($0.key)=\($0.value)" }.joined(separator: ", "))
             print("INFO layout: " + folderShapes.sorted { $0.value > $1.value }.prefix(6).map { "\($0.key.isEmpty ? "<root>" : $0.key)=\($0.value)" }.joined(separator: ", "))
             print("INFO with file_hash: \(media.filter { $0.0.fileHash != nil }.count)/\(media.count); with size: \(media.filter { ($0.0.fileSize ?? 0) > 0 }.count); with captured_at: \(media.filter { $0.0.capturedAt != nil }.count); with client_last_modified: \(media.filter { $0.0.clientLastModified != nil }.count); with thumbnail_url: \(media.filter { $0.0.thumbnailURL != nil }.count)")
             let exts = Dictionary(grouping: media, by: { ($0.0.name as NSString).pathExtension.uppercased() }).mapValues(\.count)

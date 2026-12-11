@@ -444,6 +444,7 @@ final class DrimeAPI: @unchecked Sendable {
                         guard let bytes = try h.read(upToCount: length), bytes.count == length else { throw DrimeError.integrity }
                         var put = URLRequest(url: url)
                         put.httpMethod = "PUT"
+                        put.httpBody = bytes
                         put.setValue(mime, forHTTPHeaderField: "Content-Type")
                         put.allowsCellularAccess = cellular
                         put.allowsExpensiveNetworkAccess = cellular

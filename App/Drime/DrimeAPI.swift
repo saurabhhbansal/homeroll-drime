@@ -423,7 +423,7 @@ final class DrimeAPI: @unchecked Sendable {
                 let s: Signed = try await json("s3/multipart/batch-sign-part-urls", method: "POST", body: body)
                 for p in s.urls where p.url.scheme == "https" { urls[p.partNumber] = p.url }
             }
-            guard urls.count == count else { throw DrimeError.invalidResponse }
+            guard (1...count).allSatisfy({ urls[$0] != nil }) else { throw DrimeError.invalidResponse }
             let sent = Counter()
             let file = u.file, size = u.size, mime = u.mime, cellular = allowsCellular
             var etags: [Int: String] = [:]

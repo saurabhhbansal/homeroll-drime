@@ -25,6 +25,11 @@ jobs:
           xcodebuild -version
           ./build-ipa.sh
           shasum -a 256 build-ipa/HomeRollDrime.ipa | tee build-ipa/HomeRollDrime.ipa.sha256
+      - name: Warnings in the Drime layer
+        if: always()
+        run: |
+          grep -E "warning:" build-ipa.log | grep -E "App/(Drime|Backup|API|Login)/|LocalCopy|RemoteImage|PhotoGrid|GridScrubber|EditModel|VideoTrim|TimelineStore|RootView" \
+            | sed -E "s#.*/homeroll-drime/##" | sort -u | head -150 || true
       - name: Show build errors
         if: failure()
         run: grep -E "error:" -A3 build-ipa.log | head -200 || true

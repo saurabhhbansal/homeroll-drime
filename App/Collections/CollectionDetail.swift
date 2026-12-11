@@ -496,6 +496,8 @@ struct FaceReviewSheet: View {
             Task { try? await ImmichClient.shared.assignFace(f.faceId, to: person.id) }
         } else {
             rejectedRaw = (rejectedRaw.isEmpty ? "" : rejectedRaw + ",") + f.faceId
+            // remembered for good (and synced): this face is not the person
+            Task { try? await ImmichClient.shared.notThisPerson(asset: f.assetId, person: person.id) }
         }
         index += 1; face = nil
         if current == nil, confirmed > 0 { app.toast(confirmed == 1 ? String(localized: "1 Foto zu \(name) hinzugefügt") : String(localized: "\(confirmed) Fotos zu \(name) hinzugefügt")) }
@@ -505,7 +507,9 @@ struct FaceReviewSheet: View {
     /// Gesicht aus der Vorschau schneiden (etwas Rand wie in Fotos).
     private func loadFace() async {
         guard let f = current, f.box.count == 4, f.size.count == 2, f.size[0] > 0,
-              let img = await ImageCache.shared.load(f.assetId, .preview), let cg = img.cgImage else { return }
+              let img = await ImageCache.shared.load(f.assetId, .preview), let raw = img.cgImage else { return }
+        // face boxes refer to the upright picture
+        let cg = VisionAnalyzer.upright(raw, VisionIndexer.orientation(img.imageOrientation))
         let sx = CGFloat(cg.width) / CGFloat(f.size[0]), sy = CGFloat(cg.height) / CGFloat(f.size[1])
         var r = CGRect(x: CGFloat(f.box[0]) * sx, y: CGFloat(f.box[1]) * sy,
                        width: CGFloat(f.box[2] - f.box[0]) * sx, height: CGFloat(f.box[3] - f.box[1]) * sy)

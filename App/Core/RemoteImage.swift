@@ -350,7 +350,9 @@ struct PersonThumb: View {
         }
         guard let f = (try? JSONDecoder().decode([Face].self, from: data))?.first(where: { $0.person?.id == person }),
               f.imageWidth > 0, f.imageHeight > 0,
-              let img = await ImageCache.shared.load(a.id, .preview), let cg = img.cgImage else { return nil }
+              let img = await ImageCache.shared.load(a.id, .preview), let raw = img.cgImage else { return nil }
+        // face boxes refer to the upright picture
+        let cg = VisionAnalyzer.upright(raw, VisionIndexer.orientation(img.imageOrientation))
         let sx = CGFloat(cg.width) / CGFloat(f.imageWidth), sy = CGFloat(cg.height) / CGFloat(f.imageHeight)
         let r = CGRect(x: CGFloat(f.boundingBoxX1) * sx, y: CGFloat(f.boundingBoxY1) * sy,
                        width: CGFloat(f.boundingBoxX2 - f.boundingBoxX1) * sx, height: CGFloat(f.boundingBoxY2 - f.boundingBoxY1) * sy)

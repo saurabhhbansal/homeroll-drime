@@ -70,6 +70,13 @@ struct SearchView: View {
     @State private var confirmDelete = false
     @FocusState private var focused: Bool
     @AppStorage("recentQueries") private var recentRaw = ""
+    /// Cover of each recent search (its top result), "query<TAB>assetID" per line
+    @AppStorage("recentQueryThumbs") private var thumbsRaw = ""
+    @State private var recentsExpanded = false
+    /// Natural-language suggestions shown above the field while the keyboard is up (like Photos)
+    @State private var ideas: [SearchIdea] = []
+    @State private var ideasKey = ""
+    @State private var chipsShown = false
 
     private var recentQueries: [String] { recentRaw.split(separator: "\n").map(String.init) }
     private var recentViewed: [Asset] {
@@ -88,6 +95,7 @@ struct SearchView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .safeAreaPadding(.bottom, 90)
+                if !active && !selecting && !ideas.isEmpty { suggestionChips.padding(.bottom, 66) }
                 if selecting { selectionBar } else if barShown {
                     searchBar.transition(.scale(scale: 0.25, anchor: .trailing).combined(with: .opacity))
                 }
@@ -116,6 +124,7 @@ struct SearchView: View {
         }
         // live suchen, sobald man kurz aufhört zu tippen
         .onChange(of: trimmed) { _, q in places.query(q) }
+        .onChange(of: focused) { _, f in chipsShown = f }
         .task(id: key) {
             guard active else { result = SearchResult(); resultKey = ""; return }
             try? await Task.sleep(for: .milliseconds(trimmed.count < 3 && tokens.isEmpty ? 650 : 380))
@@ -191,37 +200,10 @@ struct SearchView: View {
 
     private var start: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(String(localized: "Suchen")).font(.system(size: 34, weight: .bold)).padding(.horizontal, 20).padding(.top, 20)
-            if !recentViewed.isEmpty || !recentQueries.isEmpty {
-                heading(String(localized: "Zuletzt"))
-                ScrollView(.horizontal) {
-                    HStack(spacing: 12) {
-                        if !recentViewed.isEmpty {
-                            Button { app.open(recentViewed, at: 0) } label: {
-                                SmallCard(assetID: recentViewed.first?.id, title: String(localized: "Zuletzt angesehen"))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        ForEach(recentQueries, id: \.self) { q in
-                            Button { query = q } label: {
-                                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.appFill)
-                                    .frame(width: 128, height: 128)
-                                    .overlay(alignment: .topLeading) {
-                                        Image(systemName: "magnifyingglass").font(.system(size: 20)).foregroundStyle(.secondary).padding(12)
-                                    }
-                                    .overlay(alignment: .bottomLeading) {
-                                        Text(q).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary).lineLimit(2).padding(12)
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                }
-                .scrollIndicators(.hidden)
-            }
+            Text(String(localized: "Suchen")).font(.system(size: 34, weight: .bold)).padding(.horizontal, 16).padding(.top, 20)
+            if !recentItems.isEmpty { recents }
             if !people.isEmpty {
-                heading(String(localized: "Personen"))
+                heading(String(localized: "Personen"), inset: 16)
                 ScrollView(.horizontal) {
                     HStack(spacing: 14) {
                         ForEach(people.prefix(15)) { p in
@@ -235,33 +217,208 @@ struct SearchView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 16)
                 }
                 .scrollIndicators(.hidden)
             }
             if !cities.isEmpty {
-                heading(String(localized: "Orte"))
+                heading(String(localized: "Orte"), inset: 16)
                 ScrollView(.horizontal) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 8) {
                         ForEach(cities, id: \.id) { c in
                             Button { add(.place(c.exifInfo?.city ?? "")) } label: { SmallCard(assetID: c.id, title: c.exifInfo?.city ?? "") }
                                 .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 16)
                 }
                 .scrollIndicators(.hidden)
             }
-            heading(String(localized: "Medienarten"))
+            heading(String(localized: "Medienarten"), inset: 16)
             FlowChips(items: [.receipts, .documents, .handwriting, .qrCodes, .screenshots, .selfies, .videos, .panoramas]) { c in
                 add(.category(c))
             }
-            .padding(.horizontal, 20)
-            heading(String(localized: "Vorschläge"))
+            .padding(.horizontal, 16)
+            heading(String(localized: "Vorschläge"), inset: 16)
             ForEach([String(localized: "Strand"), String(localized: "Essen"), String(localized: "Auto"), String(localized: "Berge"), String(localized: "Moschee"), String(localized: "Sonnenuntergang"), String(localized: "Hund")], id: \.self) { s in
-                row(icon: "magnifyingglass", s) { query = s }
+                row(icon: "magnifyingglass", s, inset: 16) { query = s }
             }
         }
+        .task(id: "\(people.count)|\(timeline.version)") { await buildIdeas() }
+    }
+
+    // MARK: Recents (like Photos: a 3-column grid of cards, one row until expanded)
+
+    private enum RecentItem: Hashable { case query(String), viewed, shared }
+
+    /// Searches first, then "Recently Viewed" and "Recently Shared" (Photos shows those in the expanded grid).
+    private var recentItems: [RecentItem] {
+        recentQueries.map { .query($0) } + (recentViewed.isEmpty ? [] : [.viewed]) + (recentSharedCover == nil ? [] : [.shared])
+    }
+    private var recentSharedCover: String? {
+        RecentStore.ids(.recentlyShared).lazy.compactMap { timeline.asset($0)?.id }.first
+    }
+    private var recentThumbs: [String: String] {
+        var d: [String: String] = [:]
+        for line in thumbsRaw.split(separator: "\n") {
+            let p = line.split(separator: "\t", maxSplits: 1)
+            if p.count == 2 { d[String(p[0])] = String(p[1]) }
+        }
+        return d
+    }
+
+    private var recents: some View {
+        let items = recentItems, thumbs = recentThumbs
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(String(localized: "Zuletzt")).font(.system(size: 22, weight: .bold))
+                Spacer()
+                if !recentQueries.isEmpty {
+                    Button { withAnimation(.snappy) { recentRaw = ""; thumbsRaw = "" } } label: {
+                        Text(String(localized: "Clear")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.blue)
+                            .padding(.horizontal, 12).frame(height: 29)
+                            .background(Capsule().fill(Color.appFill2))
+                    }
+                    .buttonStyle(.plain)
+                }
+                if items.count > 3 {
+                    Button { withAnimation(.snappy) { recentsExpanded.toggle() } } label: {
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold))
+                            .rotationEffect(.degrees(recentsExpanded ? 90 : 0))
+                            .foregroundStyle(.blue).frame(width: 30, height: 30)
+                            .background(Circle().fill(Color.appFill2))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(recentsExpanded ? String(localized: "Show Less") : String(localized: "Show More"))
+                }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(recentsExpanded ? items : Array(items.prefix(3)), id: \.self) { item in
+                    recentCard(item, thumbs: thumbs)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+    }
+
+    /// A recent search shows its top result with the query in curly quotes; without one a grey card with a photo glyph.
+    private func recentCard(_ item: RecentItem, thumbs: [String: String]) -> some View {
+        let cover: String?, title: String
+        switch item {
+        case .query(let q): cover = thumbs[q.lowercased()]; title = "\u{201C}\(q)\u{201D}"
+        case .viewed: cover = recentViewed.first?.id; title = Category.recentlyViewed.title
+        case .shared: cover = recentSharedCover; title = Category.recentlyShared.title
+        }
+        return Button {
+            switch item {
+            case .query(let q): query = q
+            case .viewed: path.append(CollectionRoute.category(.recentlyViewed))
+            case .shared: path.append(CollectionRoute.category(.recentlyShared))
+            }
+        } label: {
+            Color.appFill
+                .aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if let cover {
+                        AssetThumb(id: cover, size: .preview)
+                        LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
+                    } else {
+                        Image(systemName: "photo").font(.system(size: 24)).foregroundStyle(.secondary)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    Text(title).font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(cover == nil ? Color.primary : Color.white)
+                        .multilineTextAlignment(.leading).lineLimit(2)
+                        .shadow(color: .black.opacity(cover == nil ? 0 : 0.35), radius: 3)
+                        .padding(10)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Remembers the top result of a recent search as its card's cover.
+    private func noteThumb() {
+        let q = (tokens.map(\.title) + (trimmed.isEmpty ? [] : [trimmed])).joined(separator: " ")
+        guard !q.isEmpty, resultKey == key, let id = (result.text + result.photos).first?.id else { return }
+        let keep = Set(recentQueries.map { $0.lowercased() })
+        guard keep.contains(q.lowercased()) else { return }
+        var d = recentThumbs
+        d[q.lowercased()] = id
+        thumbsRaw = d.filter { keep.contains($0.key) }.map { "\($0.key)\t\($0.value)" }.joined(separator: "\n")
+    }
+
+    // MARK: Suggestion chips above the field (keyboard up)
+
+    /// 44 pt chips, radius 16, left-aligned at 16 pt, 8 pt apart; they fade in one after the other (≈ 170 ms each).
+    private var suggestionChips: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(ideas.enumerated()), id: \.element.id) { i, idea in
+                Button { apply(idea) } label: {
+                    Text(idea.label).font(.system(size: 17)).foregroundStyle(.primary).lineLimit(1)
+                        .padding(.horizontal, 16).frame(height: 44)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.appFill2))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .opacity(chipsShown ? 1 : 0)
+                .blur(radius: chipsShown ? 0 : 4)
+                // the lowest chip (next to the field) first, like Photos
+                .animation(.easeOut(duration: 0.17).delay(chipsShown ? Double(ideas.count - 1 - i) * 0.06 : 0), value: chipsShown)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .allowsHitTesting(chipsShown)
+        .accessibilityHidden(!chipsShown)
+    }
+
+    private func apply(_ idea: SearchIdea) {
+        switch idea.action {
+        case .route(let r): path.append(r)
+        case .tokens(let t):
+            withAnimation(.snappy) { tokens = t; query = "" }
+            tab = 0
+        }
+    }
+
+    /// Suggestions from the library itself: the newest year with trips, the city with the most winter photos and the
+    /// person seen most often (with the owner, when the owner has a name in People).
+    private func buildIdeas() async {
+        let key = "\(people.count)|\(timeline.version)"
+        guard key != ideasKey else { return }
+        let all = timeline.allLoaded
+        let found = await Task.detached(priority: .utility) { () -> [SearchIdea] in
+            var out: [SearchIdea] = []
+            let trips = CollectionsView.trips(from: all)   // newest first
+            if let newest = trips.first {
+                let y = Calendar.wall.component(.year, from: newest.start)
+                let label = String(localized: "Trips in \(String(y))")
+                let ids = trips.filter { Calendar.wall.component(.year, from: $0.start) == y }.flatMap { $0.assets.map(\.id) }
+                out.append(SearchIdea(label: label, action: .route(.assets(title: label, ids: ids))))
+            }
+            let winter = all.filter { a in a.city != nil && a.trashedAt == nil && [12, 1, 2].contains(Calendar.wall.component(.month, from: a.date)) }
+            if let best = Dictionary(grouping: winter, by: { $0.city ?? "" }).max(by: { $0.value.count < $1.value.count }),
+               !best.key.isEmpty, best.value.count >= 5 {
+                let label = String(localized: "\(best.key) in the winter")
+                out.append(SearchIdea(label: label, action: .route(.assets(title: label, ids: best.value.map(\.id)))))
+            }
+            return out
+        }.value
+        guard !Task.isCancelled else { return }
+        var out = found
+        let me = people.first { !app.userName.isEmpty && $0.name.caseInsensitiveCompare(app.userName) == .orderedSame }
+        if let other = people.first(where: { $0.id != me?.id }) {
+            var t: [SearchToken] = [.person(id: other.id, name: other.name)]
+            if let me { t.insert(.person(id: me.id, name: me.name), at: 0) }
+            out.append(SearchIdea(label: String(localized: "Me and \(other.name)"), action: .tokens(t)))
+        }
+        ideas = out
+        ideasKey = key
     }
 
     // MARK: Beim Tippen: Vorschläge + Ergebnisse
@@ -436,11 +593,11 @@ struct SearchView: View {
 
     // MARK: Hilfen
 
-    private func heading(_ t: String) -> some View {
-        Text(t).font(.system(size: 22, weight: .bold)).padding(.horizontal, 20).padding(.top, 6)
+    private func heading(_ t: String, inset: CGFloat = 20) -> some View {
+        Text(t).font(.system(size: 22, weight: .bold)).padding(.horizontal, inset).padding(.top, 6)
     }
 
-    private func row(icon: String, _ title: String, sub: String? = nil, action: @escaping () -> Void) -> some View {
+    private func row(icon: String, _ title: String, sub: String? = nil, inset: CGFloat = 20, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon).font(.system(size: 18)).frame(width: 26).foregroundStyle(.secondary)
@@ -448,7 +605,7 @@ struct SearchView: View {
                 Spacer()
                 if let sub { Text(sub).font(.system(size: 14)).foregroundStyle(.secondary) }
             }
-            .foregroundStyle(.primary).padding(.horizontal, 20).frame(height: 46)
+            .foregroundStyle(.primary).padding(.horizontal, inset).frame(height: 46)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -467,6 +624,7 @@ struct SearchView: View {
         let q = (tokens.map(\.title) + (trimmed.isEmpty ? [] : [trimmed])).joined(separator: " ")
         guard !q.isEmpty else { return }
         recentRaw = ([q] + recentQueries.filter { $0.caseInsensitiveCompare(q) != .orderedSame }).prefix(8).joined(separator: "\n")
+        noteThumb()
     }
 
     // MARK: Suchlogik
@@ -493,6 +651,7 @@ struct SearchView: View {
         }
         guard k == key else { return }   // inzwischen weitergetippt
         result = r; resultKey = k
+        noteThumb()   // a recent search gets its top result as cover
     }
 
     /// Nächste Seite einer großen Filtersuche anhängen (Idee „Load more“ aus dem Fork vands2013).
@@ -506,6 +665,14 @@ struct SearchView: View {
         result.photos += page.items.map(\.asset).filter { !have.contains($0.id) }
         result.next = page.next
     }
+}
+
+/// A natural-language suggestion on the search start page ("Trips in 2025", "Berlin in the winter", "Me and Anna").
+struct SearchIdea: Identifiable, Hashable {
+    enum Action: Hashable { case route(CollectionRoute), tokens([SearchToken]) }
+    let label: String
+    let action: Action
+    var id: String { label }
 }
 
 struct SearchResult {

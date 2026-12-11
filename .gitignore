@@ -29,3 +29,6 @@ CloudRoll-Info.plist
 App/Models/FaceEmbedding.mlpackage/
 build-model/
 .face-venv/
+App/Models/CLIPImage.mlpackage/
+App/Models/CLIPText.mlpackage/
+.clip-venv/

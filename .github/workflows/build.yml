@@ -26,6 +26,15 @@ jobs:
         with:
           path: App/Models/FaceEmbedding.mlpackage
           key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
+      - name: MobileCLIP cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            App/Models/CLIPImage.mlpackage
+            App/Models/CLIPText.mlpackage
+          key: clip-model-${{ hashFiles('scripts/clip-model.py', 'scripts/clip-model.sh') }}
+      - name: MobileCLIP (Apple, Core ML)
+        run: scripts/clip-model.sh || echo "::warning::MobileCLIP not fetched – natural-language search stays off in this build"
       - name: Face model (SFace → Core ML)
         run: scripts/face-model.sh || echo "::warning::face model not built – People stays off in this build"
       - name: Install XcodeGen

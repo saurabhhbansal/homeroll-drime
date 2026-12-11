@@ -71,7 +71,7 @@ func peopleChecks(model: String?, faces dir: String?) throws {
     var vectors: [String: [Float]] = [:]
     for f in files {
         guard let img = loadImage("\(dir)/\(f)") else { continue }
-        let (_, found) = try VisionAnalyzer.analyze(img, embedder: embedder)
+        let found = try VisionAnalyzer.analyze(img, embedder: embedder, clip: nil).faces
         let best = found.filter { $0.embedding != nil }.max { $0.w < $1.w }
         print("faces in \(f): \(found.count), with identity: \(found.filter { $0.embedding != nil }.count)",
               found.map { "q=\($0.quality) w=\($0.w)" })
@@ -80,7 +80,7 @@ func peopleChecks(model: String?, faces dir: String?) throws {
     // same picture shifted and scaled: still the same person
     if let first = files.first, let img = loadImage("\(dir)/\(first)"), let a = vectors[first] {
         let crop = img.cropping(to: CGRect(x: img.width / 12, y: img.height / 14, width: img.width * 10 / 12, height: img.height * 12 / 14))!
-        let (_, found) = try VisionAnalyzer.analyze(crop, embedder: embedder)
+        let found = try VisionAnalyzer.analyze(crop, embedder: embedder, clip: nil).faces
         if let b = found.filter({ $0.embedding != nil }).max(by: { $0.w < $1.w })?.embedding {
             let s = FaceEmbedder.cosine(a, b)
             check("same face after crop is the same person", s >= PeopleClusterer.join, "cos \(s)")

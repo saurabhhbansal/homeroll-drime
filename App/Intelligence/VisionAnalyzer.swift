@@ -27,8 +27,15 @@ enum VisionAnalyzer {
 
     /// Runs every request on the same decoded image in one pass (Vision shares the scaled buffers between them).
     /// Faces come back separately (People keeps them in their own store).
+    struct Output: Sendable {
+        var analysis: ContentAnalysis
+        var faces: [DetectedFace]
+        /// MobileCLIP picture vector (natural-language search), when the model is there
+        var clip: [Float]?
+    }
+
     static func analyze(_ source: CGImage, orientation: CGImagePropertyOrientation = .up,
-                        embedder: FaceEmbedder? = FaceEmbedder.shared) throws -> (ContentAnalysis, [DetectedFace]) {
+                        embedder: FaceEmbedder? = FaceEmbedder.shared, clip: CLIPEncoder? = CLIPEncoder.shared) throws -> Output {
         let image = upright(source, orientation)
         let classify = VNClassifyImageRequest()
         let text = VNRecognizeTextRequest()
@@ -53,7 +60,7 @@ enum VisionAnalyzer {
         let pets = (animals.results ?? []).filter { $0.confidence >= 0.6 }.flatMap { $0.labels.prefix(1).map(\.identifier) }
         let qr = !(codes.results ?? []).isEmpty
         a.categories = categories(labels: a.labels, lines: lines, qr: qr, pets: !pets.isEmpty)
-        return (a, found)
+        return Output(analysis: a, faces: found, clip: clip?.embed(image: image))
     }
 
     /// The picture as it is seen (EXIF orientation applied), so face boxes and crops need no further turning.

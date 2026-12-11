@@ -28,14 +28,29 @@ jobs:
           key: face-model-${{ hashFiles('scripts/face-model.py', 'scripts/face-model.sh') }}
       - name: Face model (SFace → Core ML)
         run: scripts/face-model.sh
-      - name: Test faces (OpenCV sample pictures)
+      - name: MobileCLIP cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            App/Models/CLIPImage.mlpackage
+            App/Models/CLIPText.mlpackage
+          key: clip-model-${{ hashFiles('scripts/clip-model.py', 'scripts/clip-model.sh') }}
+      - name: MobileCLIP (Apple, Core ML)
+        run: scripts/clip-model.sh
+      - name: Sample pictures (OpenCV)
         run: |
-          mkdir -p faces
+          mkdir -p faces pictures
           curl -fsSL -o faces/a.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/lena.jpg
           curl -fsSL -o faces/b.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/messi5.jpg
+          for f in fruits baboon building messi5 aero3; do
+            curl -fsSL -o pictures/$f.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/$f.jpg
+          done
       - name: Build the check with the app's analyzer
         run: |
           swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift \
-            App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift VisionCheck/*.swift -lsqlite3
+            App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift App/Intelligence/CLIPEncoder.swift \
+            App/Intelligence/CLIPTokenizer.swift VisionCheck/*.swift -lsqlite3
       - name: Run
-        run: ./vision-check --model App/Models/FaceEmbedding.mlpackage --faces faces
+        run: |
+          ./vision-check --model App/Models/FaceEmbedding.mlpackage --faces faces --merges Resources/clip-merges.txt \
+            --clip-image App/Models/CLIPImage.mlpackage --clip-text App/Models/CLIPText.mlpackage --pictures pictures

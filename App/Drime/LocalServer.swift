@@ -140,11 +140,16 @@ final class LocalServer {
             let size = max(1, min(100_000, f["size"] as? Int ?? 250))
             let offset = Int(f["cursor"] as? String ?? "") ?? 0
             let asc = ((f["orderBy"] as? [String: Any])?["direction"] as? String) == "asc"
-            var hits = search(filter, text: text)
-            if p == ["search", "smart"], !text.isEmpty {
+            let smart = p == ["search", "smart"] && !text.isEmpty
+            // natural language (MobileCLIP): photos that look like the sentence
+            let clip = smart ? await ClipSearch.matches(text) : [:]
+            var hits = search(filter, text: text, also: Set(clip.keys))
+            if smart {
                 // best matches first, like a similarity search
-                let words = SearchText.words(text), scores = Dictionary(uniqueKeysWithValues: hits.map {
-                    ($0.asset.id, VisionStore.shared.analysis($0.asset.id).map { VisionAnalyzer.score($0, words: words) } ?? 0) })
+                let words = SearchText.words(text), scores = Dictionary(uniqueKeysWithValues: hits.map { it -> (String, Float) in
+                    let v = VisionStore.shared.analysis(it.asset.id).map { VisionAnalyzer.score($0, words: words) } ?? 0
+                    return (it.asset.id, max(v, clip[it.asset.id] ?? 0))
+                })
                 hits.sort { let a = scores[$0.asset.id] ?? 0, b = scores[$1.asset.id] ?? 0; return a != b ? a > b : $0.taken > $1.taken }
             } else {
                 hits.sort { asc ? $0.taken < $1.taken : $0.taken > $1.taken }
@@ -417,7 +422,8 @@ final class LocalServer {
 
     // MARK: Search
 
-    private func search(_ filter: [String: Any], text: String) -> [CatalogItem] {
+    /// `also`: matched by the natural-language search, kept even when no label or text has the words.
+    private func search(_ filter: [String: Any], text: String, also: Set<String> = []) -> [CatalogItem] {
         func eq(_ k: String) -> Any? { (filter[k] as? [String: Any])?["eq"] }
         // Things Drime and Photos do not know (people, places by name, camera) find nothing rather than everything.
         for k in ["city", "country", "state", "make", "model", "lensModel"] where filter[k] != nil { return [] }
@@ -480,7 +486,7 @@ final class LocalServer {
             let tagHits = Set(index.tagged.filter { $0.key.localizedCaseInsensitiveContains(text) }.values.flatMap { $0 })
             items = items.filter { it -> Bool in
                 let id = it.asset.id
-                if inAlbums.contains(id) || tagHits.contains(id) { return true }
+                if inAlbums.contains(id) || tagHits.contains(id) || also.contains(id) { return true }
                 if let a = VisionStore.shared.analysis(id), VisionAnalyzer.score(a, words: words) > 0 { return true }
                 if Ledger.shared.extra(id).caption?.localizedCaseInsensitiveContains(text) == true { return true }
                 let name: String = it.filename ?? filename(it) ?? ""
@@ -547,5 +553,22 @@ enum DrimeAccountStore {
             cached = .some(newValue)
             UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "drime.account")
         }
+    }
+}
+
+/// Natural-language search over the MobileCLIP picture vectors.
+enum ClipSearch {
+    /// Photo ID → relevance (0.5 … 1, comparable with the label score) for the photos that match the sentence.
+    static func matches(_ text: String) async -> [String: Float] {
+        guard let encoder = CLIPEncoder.shared, SearchText.words(text).count > 0 else { return [:] }
+        return await Task.detached(priority: .userInitiated) { () -> [String: Float] in
+            guard let q = encoder.embed(text: "a photo of " + text) else { return [:] }
+            let scores = VisionStore.shared.clipScores(q)
+            guard let best = scores.map(\.score).max(), best >= CLIPEncoder.minimum else { return [:] }
+            let cut = max(CLIPEncoder.minimum, best - CLIPEncoder.window)
+            var out: [String: Float] = [:]
+            for (id, s) in scores where s >= cut { out[id] = min(1, 0.5 + (s - CLIPEncoder.minimum) / 0.3) }
+            return out
+        }.value
     }
 }

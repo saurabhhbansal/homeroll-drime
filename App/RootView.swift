@@ -81,6 +81,7 @@ struct RootView: View {
             guard p == .background else { return }
             BackupEngine.shared.schedule()
             VisionIndexer.shared.schedule()
+            CLIPEncoder.shared?.unloadText()
             OfflineSync.shared.stop()
             Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
             app.privateUnlocked = false

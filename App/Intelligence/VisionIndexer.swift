@@ -117,8 +117,9 @@ final class VisionIndexer {
             let priority: TaskPriority = everything ? .utility : .background
             let result = await Task.detached(priority: priority) { try? VisionAnalyzer.analyze(image, orientation: orientation) }.value
             guard let result else { failed.insert(id); continue }
-            let (analysis, faces) = result
-            VisionStore.shared.put(id, sha: Self.sha(it), analysis)
+            let faces = result.faces
+            VisionStore.shared.put(id, sha: Self.sha(it), result.analysis)
+            if let v = result.clip { VisionStore.shared.putCLIP(id, CLIPEncoder.pack(v)) }
             FaceStore.shared.put(asset: id, faces)
             if faces.contains(where: \.usable) { newFaces += 1 }
             done += 1; sinceExport += 1
@@ -152,6 +153,7 @@ final class VisionIndexer {
     /// Not analyzed with the current analyzer, or analyzed before the face model was there.
     static func due(_ id: String) -> Bool {
         !VisionStore.shared.isDone(id) || (FaceEmbedder.shared != nil && FaceStore.shared.needsEmbedding(id))
+            || (CLIPEncoder.shared != nil && !VisionStore.shared.hasCLIP(id))
     }
 
     func refreshCounts() {
@@ -254,6 +256,8 @@ enum VisionSync {
         var items: [String: ContentAnalysis]
         var faces: [String: [SyncFace]]?
         var people: [PersonRecord]?
+        /// MobileCLIP picture vectors, 8-bit, base64
+        var clip: [String: String]?
     }
 
     static func pack(_ v: [Float]) -> String {
@@ -330,7 +334,12 @@ enum VisionSync {
             }
         }
         if adopted > 0 { PeopleClusterer.run() }
-        return n + adopted
+        var vectors = 0
+        for (sha, b64) in file.clip ?? [:] {
+            guard let d = Data(base64Encoded: b64) else { continue }
+            for id in bySHA[sha] ?? [] where !VisionStore.shared.hasCLIP(id) { VisionStore.shared.putCLIP(id, d); vectors += 1 }
+        }
+        return n + adopted + vectors
     }
 
     /// The copies in the folder, newest first (Drime may have renamed one on a name clash).
@@ -377,6 +386,9 @@ enum VisionSync {
                     }
                 }
                 out.faces = faces
+                var clip = out.clip ?? [:]
+                for (id, s) in ids { if let d = VisionStore.shared.clipData(id) { clip[s] = d.base64EncodedString() } }
+                out.clip = clip
                 // this iPhone's people, plus those only other devices know (still used by faces kept above)
                 var people = Dictionary(store.allPeople().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 let used = Set(faces.values.flatMap { $0.compactMap(\.p) })

@@ -13,7 +13,7 @@ struct ViewerView: View {
     @State private var revisions: [String: Int] = [:]
     @State private var sheet: ActionSheet?
     @State private var video = VideoState()
-    @State private var analysis = ContentAnalysis()
+    @State private var analysis = PhotoAnalysis()
     /// Live-Photo-Effekt je Foto (gemerkt, siehe LiveMode)
     @State private var liveModes: [String: LiveMode] = [:]
     /// Wischen durch die Vorschau-Leiste: Fotos wechseln im Takt, Video und Analyse erst beim Loslassen
@@ -410,7 +410,7 @@ private struct Page: View {
     @Binding var chrome: Bool
     let video: VideoState
     let live: LiveMode
-    let analysis: ContentAnalysis
+    let analysis: PhotoAnalysis
     var dragging = false
 
     var body: some View {
@@ -503,7 +503,7 @@ private struct ZoomableImage: View {
     let asset: Asset
     @Binding var chrome: Bool
     var live: LiveMode = .live
-    var analysis: ContentAnalysis? = nil
+    var analysis: PhotoAnalysis? = nil
     /// Wischen nach unten läuft: 3D-Knopf weg (GitHub #63)
     var dragging = false
     @State private var exposure: UIImage?
@@ -583,7 +583,7 @@ private struct ZoomableImage: View {
                     .allowedDynamicRange(.high)
                     .transition(.opacity)
             }
-            if let analysis, ContentAnalysis.supported, !playLive, live != .loop, live != .bounce {
+            if let analysis, PhotoAnalysis.supported, !playLive, live != .loop, live != .bounce {
                 AnalysisOverlay(analysis: analysis.analysis(asset.id), chrome: chrome, lookUp: analysis.lookUp)
             }
             if let v = asset.livePhotoVideoId {

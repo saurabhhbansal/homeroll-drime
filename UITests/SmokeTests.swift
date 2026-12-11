@@ -29,9 +29,9 @@ final class SmokeTests: XCTestCase {
         _ = tapFirst([app.buttons["Not now"]], timeout: 10)
         sleep(5)
         shot("2-library")
-        let cell = app.collectionViews.cells.element(boundBy: 2)
-        if cell.waitForExistence(timeout: 15) {
-            cell.tap()
+        do {
+            // grid tiles are accessibility images, not cells: tap the middle tile of the second row
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
             usleep(120_000)
             shot("3-opening")
             sleep(3)

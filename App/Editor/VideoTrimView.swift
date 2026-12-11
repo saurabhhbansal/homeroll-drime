@@ -175,8 +175,7 @@ struct VideoTrimView: View {
     // MARK: Ablauf
 
     private func load() async {
-        guard let url = ImmichClient.shared.videoURL(asset.id) else { return }
-        let av = ImmichClient.shared.avAsset(url)
+        guard let av = await MediaSource.shared.avAsset(asset.id) else { return }
         source = av
         let s = await SlowMo.detect(av)
         slow = s; slowDefault = s
@@ -237,7 +236,10 @@ struct VideoTrimView: View {
             try? FileManager.default.removeItem(at: dir)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let src = dir.appendingPathComponent("original.\(ext.isEmpty ? "mov" : ext)")
-            try await api.data(ourl).write(to: src)
+            let file = try await MediaSource.shared.originalFile(asset.id, edited: false)
+            try? FileManager.default.removeItem(at: src)
+            try FileManager.default.copyItem(at: file, to: src)
+            if MediaSource.shared.item(asset.id)?.isLocal == true { try? FileManager.default.removeItem(at: file) }
             saving = String(localized: "Video wird geschnitten …")
             let source = AVURLAsset(url: src)
             let meta = (try? await source.load(.metadata)) ?? []
@@ -274,6 +276,20 @@ struct VideoTrimView: View {
             try await ex.export(to: out, as: .mov)
             }
             saving = String(localized: "Wird gesichert …")
+            // On this iPhone: saved into Photos as an edit of the same video (Revert to Original keeps working)
+            if let a = MediaSource.shared.phAsset(asset.id) {
+                try await PhotoEdits.saveVideo(a, movie: out, note: ["start": String(start), "end": String(end), "muted": String(muted)])
+                try? FileManager.default.removeItem(at: dir)
+                ImageCache.shared.bump(asset.id)
+                saving = nil
+                app.toast(slow != nil ? String(localized: "Zeitlupe gesichert") : String(localized: "Gekürztes Video gesichert"))
+                var new = asset
+                new = Asset(id: asset.id, isImage: false, isFavorite: asset.isFavorite, date: asset.date, ratio: asset.ratio,
+                            durationMs: Int(playLength * 1000), livePhotoVideoId: nil, city: asset.city, country: asset.country)
+                onDone(new)
+                dismiss()
+                return
+            }
             let name = ((dto.originalFileName ?? "VIDEO") as NSString).deletingPathExtension + Category.editedSuffix + ".mov"
             let sum = try Self.sha1(out)
             let iso = ISO8601DateFormatter().string(from: Date())

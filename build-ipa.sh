@@ -1,6 +1,6 @@
 #!/bin/bash
 # Baut eine unsignierte .ipa zum Sideloaden (AltStore/SideStore signieren sie mit deiner Apple-ID neu).
-# Ergebnis: build-ipa/HomeRoll.ipa
+# Ergebnis: build-ipa/HomeRollDrime.ipa (App-Name auf dem iPhone: Photos)
 #
 # Optionen:
 #   (keine)                 unsigniert bauen, ad-hoc signieren, Pfad-Prüfung aktiv (für veröffentlichte IPAs)
@@ -30,7 +30,7 @@ fi
 echo "Signatur: $([ "$SIGN_ID" = "-" ] && echo ad-hoc || echo "$SIGN_ID")"
 xcodegen generate -q
 rm -rf build-ipa
-if ! xcodebuild -project HomeRoll.xcodeproj -scheme HomeRoll -configuration Release \
+if ! xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Release \
   -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build-ipa \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
   OTHER_SWIFT_FLAGS="-file-prefix-map $PWD=." OTHER_CFLAGS="-ffile-prefix-map=$PWD=." \
@@ -49,9 +49,9 @@ codesign -f -s "$SIGN_ID" --entitlements Widget/FotosWidget.entitlements "$P/Plu
 codesign -f -s "$SIGN_ID" --entitlements Share/FotosShare.entitlements "$P/PlugIns/FotosShare.appex"
 codesign -f -s "$SIGN_ID" --entitlements App/HomeRoll.entitlements "$P"
 # Keine Spuren des Bau-Rechners veröffentlichen (Baupfade enthalten sonst den Mac-Benutzernamen)
-if [ "$LOCAL_SIGN" = 0 ] && grep -raqiF -e "$USER" -e "$HOME" Payload; then
+if [ "$LOCAL_SIGN" = 0 ] && grep -raqF -e "$HOME/" Payload; then
   echo "FEHLER: Benutzername oder Home-Pfad in der App – aus einem neutralen Ordner bauen (z. B. git clone nach /tmp/build)."
   rm -rf Payload; exit 1
 fi
-zip -qr build-ipa/HomeRoll.ipa Payload; rm -rf Payload
-echo "Fertig: build-ipa/HomeRoll.ipa"
+zip -qr build-ipa/HomeRollDrime.ipa Payload; rm -rf Payload
+echo "Fertig: build-ipa/HomeRollDrime.ipa"

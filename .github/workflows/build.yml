@@ -1,0 +1,46 @@
+name: Build IPA
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build unsigned IPA
+        run: |
+          xcodebuild -version
+          ./build-ipa.sh
+          shasum -a 256 build-ipa/HomeRollDrime.ipa | tee build-ipa/HomeRollDrime.ipa.sha256
+      - name: Show build errors
+        if: failure()
+        run: grep -E "error:" -A3 build-ipa.log | head -200 || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: HomeRollDrime-${{ github.run_number }}
+          path: |
+            build-ipa/HomeRollDrime.ipa
+            build-ipa/HomeRollDrime.ipa.sha256
+            build-ipa.log
+          if-no-files-found: warn
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --prerelease --title "Photos for Drime $GITHUB_REF_NAME" --notes "Unsigned IPA – install with SideStore or AltStore."
+          gh release upload "$GITHUB_REF_NAME" build-ipa/HomeRollDrime.ipa build-ipa/HomeRollDrime.ipa.sha256 --clobber

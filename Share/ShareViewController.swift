@@ -34,9 +34,9 @@ final class ShareModel {
     let access = AppGroup.loadAccess()
 
     func upload() async {
-        guard let access, let base = URL(string: access.server) else { error = String(localized: "Bitte zuerst die Fotos-App öffnen und anmelden."); return }
+        guard let access, let base = URL(string: access.server) else { error = String(localized: "Open Photos once and connect Drime first."); return }
         running = true
-        let up = Uploader(base: base, token: access.token)
+        let up = Uploader(base: base, token: access.token, folder: access.folder ?? "Camera uploads/iPhone/Shared")
         for p in providers {
             guard let (file, name) = await Self.file(from: p) else { failed += 1; continue }
             defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
@@ -77,18 +77,26 @@ final class ShareModel {
     }
 }
 
-/// Hochladen wie das Backup der App (POST /assets mit Prüfsumme – doppelte erkennt der Server).
+/// Saves into Drime like the app's backup: skipped if Drime already has these bytes (SHA-256), otherwise uploaded to
+/// "Camera uploads/<iPhone>/Shared" (Drime creates the folders from `relativePath`).
 struct Uploader {
     enum Result { case created, duplicate, failed }
-    let base: URL, token: String
+    let base: URL, token: String, folder: String
 
     func upload(_ file: URL, name: String) async -> Result {
-        guard let sum = try? sha1(file) else { return .failed }
+        guard let sum = try? sha256(file) else { return .failed }
+        let session = URLSession(configuration: .default)
+        var check = URLRequest(url: base.appendingPathComponent("file-entries/hash/check"))
+        check.httpMethod = "POST"
+        check.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        check.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        check.httpBody = try? JSONSerialization.data(withJSONObject: ["fileHash": sum, "workspaceId": 0])
+        if let (d, _) = try? await session.data(for: check),
+           (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["exists"] as? Bool == true { return .duplicate }
         let created = ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
-        let iso = ISO8601DateFormatter()
-        let fields = ["deviceAssetId": "teilen-\(sum)", "deviceId": "fotos-teilen", "fileCreatedAt": iso.string(from: created),
-                      "fileModifiedAt": iso.string(from: Date()), "filename": name]
-        let boundary = "fotos-\(UUID().uuidString)"
+        let fields = ["workspaceId": "0", "relativePath": "/\(folder)/\(safeFilename(name))", "fileHash": sum,
+                      "lastModified": String(Int64(created.timeIntervalSince1970 * 1000))]
+        let boundary = "homeroll-\(UUID().uuidString)"
         let body = FileManager.default.temporaryDirectory.appendingPathComponent("upload-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: body) }
         FileManager.default.createFile(atPath: body.path, contents: nil)
@@ -96,23 +104,21 @@ struct Uploader {
         var head = ""
         for (k, v) in fields.sorted(by: { $0.key < $1.key }) { head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n" }
         let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"assetData\"; filename=\"\(safeFilename(name))\"\r\nContent-Type: \(mime)\r\n\r\n"
+        head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(safeFilename(name))\"\r\nContent-Type: \(mime)\r\n\r\n"
         try? out.write(contentsOf: Data(head.utf8))
         try? src.forEachChunk { try? out.write(contentsOf: $0) }
         try? out.write(contentsOf: Data("\r\n--\(boundary)--\r\n".utf8)); try? out.close(); try? src.close()
-        var req = URLRequest(url: base.appendingPathComponent("api/assets"))
+        var req = URLRequest(url: base.appendingPathComponent("uploads"))
         req.httpMethod = "POST"; req.timeoutInterval = 600
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        req.setValue(sum, forHTTPHeaderField: "x-immich-checksum")
-        let session = URLSession(configuration: .default, delegate: TrustHomeCA(), delegateQueue: nil)
-        guard let (d, resp) = try? await session.upload(for: req, fromFile: body), let h = resp as? HTTPURLResponse else { return .failed }
-        if h.statusCode == 200, String(data: d, encoding: .utf8)?.contains("duplicate") == true { return .duplicate }
+        guard let (_, resp) = try? await session.upload(for: req, fromFile: body), let h = resp as? HTTPURLResponse else { return .failed }
         return (200..<300).contains(h.statusCode) ? .created : .failed
     }
 
-    private func sha1(_ url: URL) throws -> String {
-        var h = Insecure.SHA1()
+    private func sha256(_ url: URL) throws -> String {
+        var h = SHA256()
         let f = try FileHandle(forReadingFrom: url)
         try f.forEachChunk { h.update(data: $0) }
         try f.close()
@@ -120,7 +126,6 @@ struct Uploader {
     }
 }
 
-/// Heimnetz-Zertifikat (wie in der App) als zusätzlicher Anker.
 final class TrustHomeCA: NSObject, URLSessionDelegate {
     private let anchor: SecCertificate? = {
         guard let url = Bundle.main.url(forResource: "HeimnetzCA", withExtension: "der"), let d = try? Data(contentsOf: url) else { return nil }
@@ -167,7 +172,7 @@ struct ShareView: View {
             .navigationTitle(String(localized: "Fotos")).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(String(localized: "Abbrechen"), action: close).disabled(model.running) } }
         }
-        .onAppear { if model.access == nil { model.error = String(localized: "Bitte zuerst die Fotos-App öffnen und anmelden.") } }
+        .onAppear { if model.access == nil { model.error = String(localized: "Open Photos once and connect Drime first.") } }
     }
     private var title: String {
         let n = model.providers.count

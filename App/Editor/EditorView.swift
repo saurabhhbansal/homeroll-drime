@@ -642,7 +642,8 @@ struct EditorView: View {
     /// Schmale Kapsel in der Mitte, gewählter Modus mit gelbem Punkt darüber (wie iOS 26).
     private var modeBar: some View {
         HStack(spacing: 6) {
-            ForEach(Mode.allCases.filter { $0 != .live || asset.isLivePhoto }, id: \.self) { m in
+            // Clean Up needed the server's own model (LaMa); everything else runs on the iPhone
+            ForEach(Mode.allCases.filter { ($0 != .live || asset.isLivePhoto) && $0 != .cleanup }, id: \.self) { m in
                 Button { withAnimation(.snappy) { mode = m } } label: {
                     VStack(spacing: 3) {
                         Image(systemName: "arrowtriangle.down.fill").font(.system(size: 7))

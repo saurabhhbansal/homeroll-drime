@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @State private var backupConsent = false
+    @State private var index = PhotoIndex.shared
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @Namespace private var zoom
@@ -32,6 +33,7 @@ struct RootView: View {
         .sheet(isPresented: $app.showSettings) { SettingsView() }
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
         .task {
+            PhotoIndex.shared.start()
             if timeline.buckets.isEmpty { await timeline.showCached() }
             Task { await ImmichClient.shared.prepareVideo() }
             Task { await LockedFolder.lock() }   // falls die App mit offenem gesperrten Ordner beendet wurde
@@ -57,6 +59,11 @@ struct RootView: View {
             if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil { BackupEngine.shared.start() }
             if let d = ProcessInfo.processInfo.environment["FOTOS_BACKUP_DEMO"] { BackupEngine.shared.demo(d) }
             #endif
+        }
+        // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
+        .onChange(of: index.version) {
+            guard !app.userID.isEmpty else { return }
+            Task { await timeline.reload(); LocalPending.shared.refresh() }
         }
         .onChange(of: app.tab) { app.endSelection(); app.tabsExpanded = false }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }

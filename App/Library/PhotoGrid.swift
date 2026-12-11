@@ -229,7 +229,7 @@ final class AssetCell: UICollectionViewCell {
 
     /// Wolke/Ring für noch nicht gesicherte Fotos (LocalPending)
     func updateCloud() {
-        guard id.hasPrefix(LocalPending.prefix), let b = LocalPending.shared.badges[id] else {
+        guard let b = LocalPending.shared.badges[id] else {
             cloud.isHidden = true; ring.isHidden = true; ringTrack.isHidden = true; return
         }
         cloud.isHidden = false
@@ -257,9 +257,16 @@ final class AssetCell: UICollectionViewCell {
 
     /// Stumm in Schleife abspielen (Video bzw. Live-Teil eines Live Photos), Vorschau bleibt darunter.
     func startPlayback(videoID: String) {
-        guard !playing, let url = ImmichClient.shared.videoURL(videoID) else { return }
+        guard !playing else { return }
         playing = true
-        let av = ImmichClient.shared.avAsset(url)
+        let want = id
+        Task { [weak self] in
+            guard let av = await MediaSource.shared.playable(videoID), let self, self.playing, self.id == want,
+                  self.playerLayer == nil else { return }
+            self.attachPlayer(av)
+        }
+    }
+    private func attachPlayer(_ av: AVURLAsset) {
         let p = AVQueuePlayer(); p.isMuted = true; p.preventsDisplaySleepDuringVideoPlayback = false
         looper = AVPlayerLooper(player: p, templateItem: AVPlayerItem(asset: av))
         let l = AVPlayerLayer(player: p); l.videoGravity = .resizeAspectFill; l.frame = contentView.bounds
@@ -529,6 +536,7 @@ struct PhotoGrid: UIViewRepresentable {
             guard g === swipe, let pan = swipe, let v = view else { return true }
             // nur in der Auswahl und nur, wenn der Finger eher waagerecht startet (senkrecht = scrollen)
             guard parent.selection != nil, columns < GridZoom.dense else { return false }
+            if let s = scrubber, s.owns(pan.location(in: v)) { return false }
             let vel = pan.velocity(in: v)
             return abs(vel.x) > abs(vel.y) * 1.2
         }
@@ -605,6 +613,7 @@ struct PhotoGrid: UIViewRepresentable {
         // MARK: Kontextmenü (langes Drücken) – UIKit statt SwiftUI-.contextMenu an jeder Kachel
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt ips: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
+            if let s = scrubber, s.owns(point) { return nil }
             guard parent.selection == nil, columns < GridZoom.dense, let ip = ips.first, ip.item < parent.items.count,
                   case .asset(let a, _) = parent.items[ip.item], !a.isLocalOnly else { return nil }
             let menu = parent.menu
@@ -689,6 +698,7 @@ struct PhotoGrid: UIViewRepresentable {
         // MARK: Ziehen & Ablegen (in andere Apps, z. B. Nachrichten, Notizen, Mail)
 
         func collectionView(_ cv: UICollectionView, itemsForBeginning session: UIDragSession, at ip: IndexPath) -> [UIDragItem] {
+            if let s = scrubber, s.owns(session.location(in: cv)) { return [] }
             guard columns < GridZoom.dense, ip.item < parent.items.count, case .asset(let a, _) = parent.items[ip.item] else { return [] }
             // in der Auswahl: alle ausgewählten mitnehmen (wie Apple)
             if let sel = parent.selection, sel.contains(a.id) {

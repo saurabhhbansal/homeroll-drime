@@ -1,60 +1,57 @@
 import Foundation
 import UIKit
 
-/// Backup-Uploads über eine Hintergrund-Sitzung von iOS (wie iCloud-Fotos): Die Übertragung läuft im System weiter,
-/// auch wenn die App in den Hintergrund geht, gesperrt oder beendet wird. Ohne das brach ein 5,4-GB-Video bei jedem
-/// App-Wechsel ab (07.11.2026).
-/// - Läuft die App noch, wartet `upload(…)` ganz normal auf das Ergebnis.
-/// - Ist die App inzwischen weg, startet iOS sie im Hintergrund neu und meldet das Ende hier; das Ergebnis geht dann an
-///   `BackupEngine.adopt(…)` (die Angaben dazu stehen in `taskDescription`).
+/// Backup uploads (single-request Drime uploads) through an iOS background session, like iCloud Photos: the transfer
+/// continues in the system when the app goes to the background, is locked or suspended.
+/// - App open: a normal session (iOS schedules background sessions at its discretion – slower while you watch).
+/// - App in the background: the background session; if the app is gone when it finishes, iOS relaunches it in the
+///   background and the result goes to `BackupEngine.adopt` (the details travel in `taskDescription`).
 final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     static let shared = BackgroundUploader()
-    static let sessionID = "org.homeroll.app.backup-upload"
+    static let sessionID = "org.homeroll.drime.upload"
 
-    /// Was zu einem Upload gehört, falls die App das Ende nicht mehr selbst erlebt.
+    /// Request bodies (multipart form) waiting for the system; removed when the upload finished.
+    static let bodies: URL = {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("backup-uploads")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
     struct Meta: Codable {
-        var user: String            // Server-Nutzer (Backup-Gedächtnis je Konto)
-        var localID: String         // PHAsset.localIdentifier
+        var localID: String
+        var assetID: String
         var kind: String            // "main" | "live" | "edited"
-        var body: String            // Pfad des Multipart-Rumpfs (danach löschen)
-        var localDate: String?      // Videos/Bildschirmfotos: Aufnahmezeit mit Zeitzone (Immich zeigt sonst UTC)
-        var checksum: String?       // SHA1 – falls die Antwort leer ankommt, findet der Server das Objekt darüber
+        var body: String
+        var sha256: String
+        var size: Int64
+        var folder: String
+        var modified: Double
     }
 
     private let lock = NSLock()
-    private var waiting: [Int: CheckedContinuation<ImmichClient.UploadResult, Error>] = [:]
+    private var waiting: [Int: CheckedContinuation<DrimeEntry, Error>] = [:]
     private var received: [Int: Data] = [:]
-    /// Von iOS beim Neustart im Hintergrund übergeben; aufrufen, wenn alle Meldungen verarbeitet sind.
     var finishEvents: (() -> Void)?
 
     private lazy var session: URLSession = {
         let c = URLSessionConfiguration.background(withIdentifier: Self.sessionID)
-        c.isDiscretionary = false            // sofort, nicht „wenn es dem System passt“
-        c.sessionSendsLaunchEvents = true    // App nach dem Ende im Hintergrund wecken
+        c.isDiscretionary = false
+        c.sessionSendsLaunchEvents = true
         c.timeoutIntervalForResource = 3 * 24 * 3600
         return URLSession(configuration: c, delegate: self, delegateQueue: nil)
     }()
 
-    /// Beim App-Start einmal anlegen, damit Meldungen aus einer früheren Sitzung ankommen.
-    func reconnect() { _ = session }
-
-    /// Normale Sitzung für Uploads bei offener App. Grund: Die Hintergrund-Übertragung teilt iOS nach eigenem Ermessen
-    /// zu – über VPN aus dem Ausland kroch sie mit ~0,1 Mbit/s, während Safari über dieselbe Leitung ~11 Mbit/s schaffte
-    /// (gemessen 20.11.2026, Backup lief die ganze Nacht nicht durch).
     private lazy var foreground: URLSession = {
         let c = URLSessionConfiguration.default
-        c.timeoutIntervalForRequest = 120          // ohne Fortschritt so lange warten (lange Strecke, große Dateien)
+        c.timeoutIntervalForRequest = 120
         c.timeoutIntervalForResource = 24 * 3600
         c.waitsForConnectivity = true
-        return URLSession(configuration: c, delegate: ForegroundDelegate(), delegateQueue: nil)
+        return URLSession(configuration: c)
     }()
 
-    /// Hochladen und auf das Ergebnis warten.
-    /// - App offen: direkt über eine normale Verbindung (schnell). Geht die App dabei in den Hintergrund, bricht der
-    ///   Upload nach iOS' Gnadenfrist ab und das Objekt kommt beim nächsten Lauf dran.
-    /// - App im Hintergrund (Nachtlauf, kurzer Weckruf): über die Hintergrund-Sitzung. Wird die wartende Aufgabe
-    ///   abgebrochen, läuft die Übertragung trotzdem weiter – das Ergebnis kommt dann über `adopt`.
-    func upload(_ req: URLRequest, body: URL, meta: Meta) async throws -> ImmichClient.UploadResult {
+    func reconnect() { _ = session }
+
+    func upload(_ req: URLRequest, body: URL, meta: Meta) async throws -> DrimeEntry {
         if await UIApplication.shared.applicationState == .active {
             return try await uploadNow(req, body: body, meta: meta)
         }
@@ -67,43 +64,46 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
                 task.resume()
             }
         } onCancel: {
-            // nur nicht mehr warten – NICHT die Übertragung abbrechen
+            // stop waiting – the transfer itself continues and is adopted later
             if let c = lock.withLock({ waiting.removeValue(forKey: id) }) { c.resume(throwing: CancellationError()) }
         }
     }
 
-    private func uploadNow(_ req: URLRequest, body: URL, meta: Meta) async throws -> ImmichClient.UploadResult {
+    private func uploadNow(_ req: URLRequest, body: URL, meta: Meta) async throws -> DrimeEntry {
         defer { try? FileManager.default.removeItem(atPath: meta.body) }
         let progress = UploadProgress(localID: meta.localID)
-        let (data, resp) = try await foreground.upload(for: req, fromFile: body, delegate: progress)
-        do { return try ImmichClient.shared.uploadResult(data, resp) } catch {
-            // angekommen (2xx), aber Antwort leer → über die Prüfsumme beim Server nachfragen (wie bei der Hintergrund-Sitzung)
-            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if (200..<300).contains(status), let sum = meta.checksum,
-               let id = try? await ImmichClient.shared.bulkUploadCheck(id: meta.localID, checksum: sum) {
-                return ImmichClient.UploadResult(id: id, status: "created")
+        var attempt = 0
+        while true {
+            do {
+                let (data, resp) = try await foreground.upload(for: req, fromFile: body, delegate: progress)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if (status == 429 || status >= 500), attempt < 3 {
+                    attempt += 1; try await Task.sleep(for: .seconds(pow(2, Double(attempt)))); continue
+                }
+                return try await Self.result(data, resp, meta)
+            } catch let e as URLError where attempt < 3 && [.networkConnectionLost, .timedOut].contains(e.code) {
+                attempt += 1; try await Task.sleep(for: .seconds(pow(2, Double(attempt))))
             }
+        }
+    }
+
+    /// The entry Drime created; if the reply got lost after a successful upload, Drime finds it by its hash.
+    private static func result(_ data: Data, _ resp: URLResponse?, _ meta: Meta) async throws -> DrimeEntry {
+        do { return try DrimeAPI.uploadResult(data, resp) } catch {
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if (200..<300).contains(status), let e = try? await DrimeAPI.shared.existing(sha256: meta.sha256) { return e }
             throw error
         }
     }
 
-    /// Pausieren: alle laufenden Backup-Übertragungen wirklich stoppen.
-    func cancelAll() {
-        session.getAllTasks { $0.forEach { $0.cancel() } }
-    }
+    func cancelAll() { session.getAllTasks { $0.forEach { $0.cancel() } } }
 
-    /// Objekte, die gerade noch im System übertragen werden (z. B. aus einer früheren Sitzung).
-    func activeLocalIDs() async -> Set<String> {
+    private func metas() async -> [Meta] {
         let tasks = await session.allTasks.filter { $0.state == .running || $0.state == .suspended }
-        return Set(tasks.compactMap { $0.taskDescription.flatMap { try? JSONDecoder().decode(Meta.self, from: Data($0.utf8)) }?.localID })
+        return tasks.compactMap { $0.taskDescription.flatMap { try? JSONDecoder().decode(Meta.self, from: Data($0.utf8)) } }
     }
-
-    /// Dateinamen der Rümpfe, die das System gerade noch überträgt – alles andere im Rumpf-Ordner ist verwaist.
-    func activeBodies() async -> Set<String> {
-        let tasks = await session.allTasks.filter { $0.state == .running || $0.state == .suspended }
-        return Set(tasks.compactMap { $0.taskDescription.flatMap { try? JSONDecoder().decode(Meta.self, from: Data($0.utf8)) } }
-            .map { ($0.body as NSString).lastPathComponent })
-    }
+    func activeLocalIDs() async -> Set<String> { Set(await metas().map(\.localID)) }
+    func activeBodies() async -> Set<String> { Set(await metas().map { ($0.body as NSString).lastPathComponent }) }
 
     // MARK: URLSessionDataDelegate
 
@@ -112,9 +112,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         guard totalBytesExpectedToSend > 0,
               let meta = task.taskDescription.flatMap({ try? JSONDecoder().decode(Meta.self, from: Data($0.utf8)) }) else { return }
         let p = Double(totalBytesSent) / Double(totalBytesExpectedToSend)
-        Task { @MainActor in
-            BackupEngine.shared.setProgress(meta.localID, p)
-        }
+        Task { @MainActor in BackupEngine.shared.setProgress(meta.localID, p) }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -126,43 +124,28 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         let (c, data) = lock.withLock { (waiting.removeValue(forKey: id), received.removeValue(forKey: id) ?? Data()) }
         let meta = task.taskDescription.flatMap { try? JSONDecoder().decode(Meta.self, from: Data($0.utf8)) }
         if let meta { try? FileManager.default.removeItem(atPath: meta.body) }
-        let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        let response = task.response
         Task {
-            var result: Result<ImmichClient.UploadResult, Error>
+            var result: Result<DrimeEntry, Error>
             if let error { result = .failure(error) }
-            else {
-                do { result = .success(try ImmichClient.shared.uploadResult(data, task.response)) }
-                catch { result = .failure(error) }
-                // Angekommen (2xx), aber Antwort leer: kommt bei der Hintergrund-Übertragung vor, wenn die App gerade
-                // eingefroren war (07.11.2026, 3 Fotos). Dann die ID über die Prüfsumme beim Server erfragen.
-                if case .failure = result, (200..<300).contains(status), let m = meta, let sum = m.checksum,
-                   let id = try? await ImmichClient.shared.bulkUploadCheck(id: m.localID, checksum: sum) {
-                    result = .success(ImmichClient.UploadResult(id: id, status: "created"))
-                }
-            }
+            else if let meta {
+                do { result = .success(try await Self.result(data, response, meta)) } catch { result = .failure(error) }
+            } else { result = .failure(DrimeError.invalidResponse) }
             if let c { c.resume(with: result); return }
-            // Niemand wartet mehr (App war weg): Ergebnis ins Backup-Gedächtnis übernehmen
-            guard let meta, case .success(let r) = result else { return }
-            await BackupEngine.shared.adopt(r, meta: meta)
+            guard let meta, case .success(let e) = result else { return }
+            await BackupEngine.shared.adopt(e, meta: meta)
         }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         DispatchQueue.main.async { [weak self] in
-            // kurz Zeit lassen, damit `adopt` gespeichert hat, bevor iOS die App wieder einfriert
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.finishEvents?(); self?.finishEvents = nil }
         }
     }
-
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async
-        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        await ImmichClient.shared.urlSession(session, didReceive: challenge)
-    }
 }
 
-/// Nimmt iOS’ Weckruf für die Hintergrund-Übertragung entgegen.
+/// Receives iOS' wake-up for the background session and decides which orientations are allowed.
 final class HomeRollAppDelegate: NSObject, UIApplicationDelegate {
-    /// Hochformat überall, nur die Einzelansicht darf sich drehen (wie Fotos), siehe `Orientation`
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { Orientation.allowed }
     }
@@ -174,7 +157,7 @@ final class HomeRollAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Welche Ausrichtungen gerade erlaubt sind: Raster und Sammlungen im Hochformat, die Einzelansicht auch quer.
+/// Portrait everywhere, only the single-photo view may rotate (like Photos).
 @MainActor enum Orientation {
     static var allowed: UIInterfaceOrientationMask = .portrait
 
@@ -183,7 +166,6 @@ final class HomeRollAppDelegate: NSObject, UIApplicationDelegate {
         allowed = mask
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
-            // Zurück ins Hochformat drehen, wenn die Einzelansicht quer geschlossen wird
             if mask == .portrait, scene.interfaceOrientation != .portrait {
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
             }
@@ -191,15 +173,7 @@ final class HomeRollAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Anmeldung/Zertifikat für die normale Upload-Sitzung wie bei allen anderen Anfragen der App.
-private final class ForegroundDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async
-        -> (URLSession.AuthChallengeDisposition, URLCredential?) {
-        await ImmichClient.shared.urlSession(session, didReceive: challenge)
-    }
-}
-
-/// Fortschritt eines Uploads bei offener App für den Ring auf der Kachel.
+/// Upload progress with the app open, for the ring on the grid tile.
 private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let localID: String
     init(localID: String) { self.localID = localID }
@@ -207,8 +181,6 @@ private final class UploadProgress: NSObject, URLSessionTaskDelegate, @unchecked
                     totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         guard totalBytesExpectedToSend > 0 else { return }
         let p = Double(totalBytesSent) / Double(totalBytesExpectedToSend), id = localID
-        Task { @MainActor in
-            BackupEngine.shared.setProgress(id, p)
-        }
+        Task { @MainActor in BackupEngine.shared.setProgress(id, p) }
     }
 }

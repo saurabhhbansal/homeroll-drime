@@ -219,7 +219,9 @@ final class TimelineStore {
             let daily = Date().timeIntervalSince(UserDefaults.standard.object(forKey: "timeline.full.\(user)") as? Date ?? .distantPast) > 86_400
             let newest = Set(b.suffix(2).map(\.timeBucket))
             for t in b where data[t.timeBucket]?.assets != nil {
-                if daily || old[t.timeBucket] != t.count || data[t.timeBucket]?.assets?.count != t.count || newest.contains(t.timeBucket) {
+                // the library knows what changed inside a month (edit, favorite, freed) – reload just those
+                let changed = loadedSignature[t.timeBucket] != ImmichClient.shared.monthSignature(t.timeBucket)
+                if daily || changed || old[t.timeBucket] != t.count || data[t.timeBucket]?.assets?.count != t.count || newest.contains(t.timeBucket) {
                     inFlight.remove(t.timeBucket); await load(t.timeBucket, force: true)
                 }
             }
@@ -231,14 +233,18 @@ final class TimelineStore {
         } catch { if buckets.isEmpty { self.error = error.localizedDescription } }
     }
 
+    @ObservationIgnored private var loadedSignature: [String: Int] = [:]
+
     func load(_ b: String, force: Bool = false) async {
         bucket(b).touched = Date()
         guard force || bucket(b).assets == nil, !inFlight.contains(b) else { return }
         inFlight.insert(b); defer { inFlight.remove(b) }
         let gen = generation
+        let signature = ImmichClient.shared.monthSignature(b)
         guard let d = try? await ImmichClient.shared.bucketData(b) else { return }
         let r = await Task.detached(priority: .userInitiated) { ImmichClient.decodeBucket(d).map { ($0, BucketData.group($0)) } }.value
         guard let (a, days) = r, gen == generation else { return }
+        loadedSignature[b] = signature
         save(d, to: file(b))
         // Nur neue Vorschauen (thumbhash) → Kacheln melden sich selbst (.thumbChanged); das 80k-Raster nicht neu bauen
         if let old = bucket(b).assets, old == a { bucket(b).refreshMissing(); return }

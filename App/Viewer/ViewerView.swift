@@ -669,10 +669,11 @@ private struct LoopingVideo: UIViewRepresentable {
     var muted = false
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
-        if let url = ImmichClient.shared.videoURL(id) {
-            let item = AVPlayerItem(asset: ImmichClient.shared.avAsset(url))
+        let c = context.coordinator, muted = muted, id = id
+        c.task = Task { @MainActor [weak v] in
+            guard let av = await MediaSource.shared.playable(id), let v, !Task.isCancelled else { return }
             let p = AVQueuePlayer(); p.isMuted = muted
-            context.coordinator.looper = AVPlayerLooper(player: p, templateItem: item)
+            c.looper = AVPlayerLooper(player: p, templateItem: AVPlayerItem(asset: av))
             v.layer0.player = p; v.layer0.videoGravity = .resizeAspect
             p.play()
         }
@@ -680,7 +681,7 @@ private struct LoopingVideo: UIViewRepresentable {
     }
     func updateUIView(_ uiView: PlayerView, context: Context) {}
     func makeCoordinator() -> Coord { Coord() }
-    final class Coord { var looper: AVPlayerLooper? }
+    final class Coord { var looper: AVPlayerLooper?; var task: Task<Void, Never>?; deinit { task?.cancel() } }
     final class PlayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var layer0: AVPlayerLayer { layer as! AVPlayerLayer }

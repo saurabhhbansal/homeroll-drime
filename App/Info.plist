@@ -4,13 +4,13 @@
 <dict>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>org.homeroll.app.backup</string>
-		<string>org.homeroll.app.refresh</string>
+		<string>org.homeroll.drime.backup</string>
+		<string>org.homeroll.drime.refresh</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>HomeRoll</string>
+	<string>Photos</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -33,7 +33,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>org.homeroll.app</string>
+			<string>org.homeroll.drime</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>homeroll</string>
@@ -49,12 +49,10 @@
 	</dict>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Damit „Ausgeblendet“ und „Zuletzt gelöscht“ nur du öffnen kannst.</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Verbindung zu deinem Fotoserver im Heimnetz.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Damit Fotos vom Server auf dem iPhone gespeichert werden können.</string>
+	<string>Damit bearbeitete Fotos und Fotos aus Drime auf dem iPhone gespeichert werden können.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Damit deine Fotos auf deinem eigenen Server gesichert werden.</string>
+	<string>Damit deine Fotos angezeigt und in deinem Drime gesichert werden.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>

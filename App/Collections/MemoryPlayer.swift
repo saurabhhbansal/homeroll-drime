@@ -97,10 +97,15 @@ final class StoryVideos {
     private var players: [String: AVPlayer] = [:]
     func player(_ a: Asset) -> AVPlayer? {
         if let p = players[a.id] { return p }
-        guard let url = ImmichClient.shared.videoURL(a.id) else { return nil }
-        let p = AVPlayer(playerItem: AVPlayerItem(asset: ImmichClient.shared.avAsset(url)))
+        guard a.isVideo else { return nil }
+        let p = AVPlayer()
         p.isMuted = true; p.automaticallyWaitsToMinimizeStalling = false
         players[a.id] = p
+        let id = a.id
+        Task { @MainActor [weak p] in
+            guard let av = await MediaSource.shared.playable(id), let p else { return }
+            p.replaceCurrentItem(with: AVPlayerItem(asset: av))
+        }
         return p
     }
     /// Nur das Video der aktuellen Szene läuft, im Gleichschritt mit der Uhr.

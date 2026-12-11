@@ -224,8 +224,11 @@ final class OfflineSync {
         let all = t.allLoaded.reversed().map(\.id)
         for kind in OfflineStore.Kind.allCases {
             // 80 000 Prüfungen im Hintergrund (auf dem Hauptthread ≈ 1 s Hänger)
+            // Photos on the iPhone need nothing stored; freed ones got both sizes in Free Up Space; items only in
+            // Drime get the small one (Drime's thumbnail) – big ones load on demand instead of downloading originals.
+            if kind == .preview { continue }
             let todo = await Task.detached(priority: .utility) {
-                all.filter { ImageCache.shared.hash($0) != nil && !s.has(kind, $0) }
+                all.filter { MediaSource.shared.item($0)?.isLocal == false && ImageCache.shared.hash($0) != nil && !s.has(kind, $0) }
             }.value
             // „Keine“ große Vorschauen: nur die kleinen fürs Raster behalten (GitHub #51)
             if kind == .preview, previewLimitGB < 0 { s.evict(.preview, limit: 0); refreshStats(); continue }

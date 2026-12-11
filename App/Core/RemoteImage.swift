@@ -115,23 +115,18 @@ final class ImageCache: @unchecked Sendable {
             let t = Task<UIImage?, Never> { [weak self] in
                 // nur den eigenen Eintrag entfernen (nach einem Abbruch kann schon ein neuer Download laufen)
                 defer { self?.lock.withLock { if self?.inflight[key]?.token == token { self?.inflight.removeValue(forKey: key) } } }
-                if id.hasPrefix(LocalPending.prefix) {
-                    let img = await LocalPending.image(String(id.dropFirst(LocalPending.prefix.count)), size)
-                    if let img { self?.set(key, img) }
+                // iPhone library: straight from Photos (no copy, no network)
+                if MediaSource.shared.item(id)?.isLocal == true {
+                    let img = await MediaSource.shared.image(id, size)
+                    if let img, !Task.isCancelled { self?.set(key, img) }
                     return img
                 }
+                // Drime: preview saved on the iPhone, else Drime (saved for next time)
                 if let i = await self?.loadStored(id, size) { return i }
                 guard !Task.isCancelled, let self else { return nil }
-                if !self.isMissing(id), let url = ImmichClient.shared.thumbnailURL(id, size),
-                   let data = try? await ImmichClient.shared.data(url) {
-                    if let k = self.kind(size), OfflineSync.enabledFlag { OfflineStore.shared.store(k, id, data) }
-                    guard let ready = await Task.detached(priority: .userInitiated, operation: { Self.decode(data) }).value else { return nil }
-                    self.set(key, ready)
-                    return ready
-                }
-                guard !Task.isCancelled, size != .fullsize, let frame = await self.videoFrame(id, size) else { return nil }
-                self.set(key, frame)
-                return frame
+                guard let img = await MediaSource.shared.image(id, size), !Task.isCancelled else { return nil }
+                self.set(key, img)
+                return img
             }
             inflight[key] = (t, 1, token)
             return (t, token)
@@ -224,7 +219,7 @@ final class ImageCache: @unchecked Sendable {
 
     /// Hintergrund-Füllung des Offline-Speichers: nur laden und ablegen, nicht dekodieren.
     func fetchToStore(_ id: String, _ k: OfflineStore.Kind) async {
-        guard !OfflineStore.shared.has(k, id),
+        guard MediaSource.shared.item(id)?.isLocal == false, !OfflineStore.shared.has(k, id),
               let url = ImmichClient.shared.thumbnailURL(id, k == .thumbnail ? .thumbnail : .preview),
               let data = try? await ImmichClient.shared.data(url) else { return }
         OfflineStore.shared.store(k, id, data)

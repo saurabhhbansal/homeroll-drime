@@ -12,6 +12,7 @@ struct FotosApp: App {
         BackupEngine.registerBackgroundTask()
         AppGroup.saveTheme(AppTheme.saved.rawValue)   // Teilen-Erweiterung zeigt dasselbe Erscheinungsbild wie die App
         BackgroundUploader.shared.reconnect()   // Ergebnisse von Übertragungen aus früheren Sitzungen abholen
+        DrimeAPI.shared.allowsCellular = !(UserDefaults.standard.object(forKey: "backup.wifiOnly") as? Bool ?? true)
         PerfLog.start()
         Diagnostics.shared.start()   // Hänger-/Absturzberichte von iOS (MetricKit)
         #if DEBUG
@@ -169,7 +170,7 @@ final class AppModel {
     var selecting = false
     var selected: Set<String> = []
     /// Noch nicht gesicherte iPhone-Fotos lassen sich nicht auswählen (Aktionen laufen über den Server)
-    func toggle(_ id: String) { guard !id.hasPrefix(LocalPending.prefix) else { return }; if selected.contains(id) { selected.remove(id) } else { selected.insert(id) } }
+    func toggle(_ id: String) { if selected.contains(id) { selected.remove(id) } else { selected.insert(id) } }
     func endSelection() { selecting = false; selected = [] }
 
     /// Kurze Statusanzeige (z. B. „Wird vorbereitet …“ beim Teilen).

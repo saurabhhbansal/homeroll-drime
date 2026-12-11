@@ -34,27 +34,13 @@ struct BackupView: View {
                         Button(String(localized: "Jetzt sichern")) { engine.start() }.disabled(!engine.enabled)
                     }
                 }
+                DrimeSection()
                 Section {
                     Toggle(String(localized: "Fotos sichern"), isOn: $engine.enabled)
                     Toggle(String(localized: "Nur im WLAN"), isOn: $engine.wifiOnly)
+                    Toggle(String(localized: "Only While Charging"), isOn: $engine.chargingOnly)
                 } footer: {
-                    Text(String(localized: "Neue Fotos und Videos landen auf deinem eigenen Server – im Hintergrund, wenn das iPhone nachts am Strom hängt, und sobald du die App öffnest. Auf dem iPhone wird nur gelöscht, wenn du unten „Speicher freigeben“ wählst."))
-                }
-                Section {
-                    Toggle(String(localized: "Ältere Fotos sind schon auf dem Server"), isOn: Binding(
-                        get: { engine.importCutoff != nil },
-                        set: { engine.importCutoff = $0 ? Calendar.current.startOfDay(for: .now) : nil }))
-                    if let cutoff = engine.importCutoff {
-                        DatePicker(String(localized: "Übernommen bis"), selection: Binding(get: { cutoff }, set: { engine.importCutoff = $0 }),
-                                   in: ...Date.now, displayedComponents: .date)
-                        Toggle(String(localized: "Ganze Mediathek prüfen"), isOn: $engine.fullLibrary)
-                    }
-                } footer: {
-                    if let cutoff = engine.importCutoff {
-                        Text(String(localized: "Alles vor dem \(cutoff.formatted(.dateTime.day().month(.wide).year().locale(.autoupdatingCurrent))) ist schon aus iCloud übernommen. Eingeschaltet prüft die App auch ältere Fotos – aber nur die, die auf dem iPhone liegen, ohne sie aus iCloud zu laden."))
-                    } else {
-                        Text(String(localized: "Die App sichert die ganze Mediathek, auch Fotos, die nur in iCloud liegen (sie werden dafür geladen). Hast du ältere Fotos schon anders auf den Server gebracht, z. B. mit icloudpd, schalte das ein: Dann sichert die App nur, was danach dazukommt."))
-                    }
+                    Text(String(localized: "New photos and videos are backed up while the app is open, and by iOS in the background – best at night on Wi-Fi and power. Low Power Mode pauses background backup. Nothing is deleted from this iPhone unless you choose Free Up Space below."))
                 }
                 FreeUpSection()
                 OfflineSection()
@@ -77,7 +63,7 @@ struct BackupView: View {
             .navigationTitle(String(localized: "Backup & Offline"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Fertig")) { dismiss() } } }
-            .onChange(of: engine.enabled) { engine.schedule() }
+            .onChange(of: engine.enabled) { engine.schedule(); if engine.enabled { engine.start() } }
         }
     }
 
@@ -152,5 +138,59 @@ private struct OfflineSection: View {
             Text(String(localized: "\(n.formatted()) von \(sync.total.formatted()) · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))"))
                 .monospacedDigit()
         }
+    }
+}
+
+
+/// The Drime connection: account, the folder this iPhone backs up to, re-check, disconnect.
+private struct DrimeSection: View {
+    @State private var engine = BackupEngine.shared
+    @State private var connected = DrimeAPI.shared.isConnected
+    @State private var folders: [String] = []
+    @State private var confirmDisconnect = false
+    @State private var usage: String?
+    @Environment(AppModel.self) private var app
+    @Environment(TimelineStore.self) private var timeline
+
+    var body: some View {
+        @Bindable var engine = engine
+        Section {
+            if connected {
+                LabeledContent("Drime", value: DrimeAccountStore.account?.email ?? "")
+                if let usage { LabeledContent(String(localized: "Storage"), value: usage) }
+                Picker(String(localized: "Folder"), selection: $engine.deviceFolder) {
+                    let current = engine.deviceFolder.isEmpty ? Layout.defaultDeviceName : engine.deviceFolder
+                    ForEach(Array(Set(folders + [current])).sorted(), id: \.self) { Text(verbatim: "\(BackupEngine.cameraUploads)/\($0)").tag($0) }
+                }
+                Button(String(localized: "Check Drime Again")) {
+                    Task { try? await engine.reconcileIfDue(force: true); engine.start() }
+                }
+                .disabled(engine.running)
+                Button(String(localized: "Disconnect Drime"), role: .destructive) { confirmDisconnect = true }
+            } else {
+                DrimeConnectForm {
+                    connected = true
+                    if !engine.enabled { engine.enabled = true }
+                    engine.start()
+                }
+            }
+        } header: { Text("Drime") } footer: {
+            Text(String(localized: "Same layout as Drime’s own app (Camera uploads › iPhone › year › month). Photos it already uploaded are recognised by name, size and content hash and are not uploaded again."))
+        }
+        .task(id: connected) {
+            guard connected else { return }
+            folders = (try? await Layout.shared.deviceFolders()) ?? []
+            if let u = try? await DrimeAPI.shared.usage() {
+                usage = "\(ByteCountFormatter.string(fromByteCount: u.used, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: u.used + u.available, countStyle: .file))"
+            }
+        }
+        .confirmationDialog(String(localized: "Disconnect Drime?"), isPresented: $confirmDisconnect, titleVisibility: .visible) {
+            Button(String(localized: "Disconnect"), role: .destructive) {
+                engine.cancel()
+                ImmichClient.shared.logout()
+                Layout.shared.reset()
+                connected = false
+            }
+        } message: { Text(String(localized: "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again.")) }
     }
 }

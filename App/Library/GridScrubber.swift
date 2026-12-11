@@ -86,10 +86,10 @@ final class GridScrubber: UIView {
             guard let self, !self.dragging, !(self.scrollView?.isDragging ?? false), !(self.scrollView?.isDecelerating ?? false) else {
                 self?.show(); return
             }
-            UIView.animate(withDuration: 0.3) { self.alpha = 0 }
+            UIView.animate(withDuration: 0.6, delay: 0, options: [.allowUserInteraction]) { self.alpha = 0 }
         }
         hideWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: w)
     }
 
     private func layoutBubble() {
@@ -104,8 +104,16 @@ final class GridScrubber: UIView {
 
     /// Nur der Griff selbst nimmt Berührungen an – sonst scrollt und tippt das Raster ganz normal.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard alpha > 0.5 else { return false }
-        return thumb.frame.insetBy(dx: -(hitWidth - thumbSize.width) / 2 - 4, dy: -14).contains(point)
+        // grabbable as soon as it shows and while it fades out (it hid under the finger before)
+        guard alpha > 0.05 || dragging else { return false }
+        return thumb.frame.insetBy(dx: -(hitWidth - thumbSize.width) / 2 - 4, dy: -28).contains(point)
+    }
+
+    /// The edge strip belongs to the scrubber while it is on screen: no photo lifts (drag, menu) under the finger
+    /// when grabbing it. `p` in scroll-view coordinates.
+    func owns(_ p: CGPoint) -> Bool {
+        guard let sv = scrollView, alpha > 0.05 || dragging, useful else { return false }
+        return p.x >= sv.bounds.width - hitWidth - 8
     }
 
     @objc private func press(_ g: UILongPressGestureRecognizer) {

@@ -6,6 +6,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import Vision
 import AVFoundation
+import Photos
 
 /// Regler aus „Anpassen“ – Werte jeweils −1 … +1 (0 = unverändert).
 /// Die 15 Regler von Fotos (iOS 26) in Apples Reihenfolge. Rohwerte nie umbenennen – stehen in gesicherten Bearbeitungen.
@@ -974,6 +975,8 @@ final class EditSession {
     private(set) var isCopy = false
     private var stackID: String?
     private var hadServerEdits = false
+    /// On this iPhone: Photos' own editing input (original + our earlier settings)
+    private var photoInput: PhotoEdits.Input?
     let renderer = EditRenderer()
 
     init(asset: Asset) { self.asset = asset; originalID = asset.id }
@@ -983,6 +986,25 @@ final class EditSession {
 
     func load() async {
         let api = ImmichClient.shared
+        // In the iPhone's library: edit through Photos (like Apple's editor), continuing from our earlier sliders.
+        if let a = MediaSource.shared.phAsset(asset.id) {
+            guard let input = await PhotoEdits.input(a), let url = input.url, let ci = PhotoEdits.preview(url) else {
+                error = String(localized: "Bild konnte nicht geladen werden"); loading = false; return
+            }
+            photoInput = input
+            hadServerEdits = PhotoEdits.hasEdits(a)
+            if let st = input.state { state = st }
+            base = ci; sourceBase = ci
+            if state.auto && state.autoValues.isEmpty { state.autoValues = renderer.autoValues(for: ci) }
+            initial = state
+            loading = false
+            await render()
+            await renderFilterThumbs()
+            await renderStyleThumbs()
+            await loadDepth()
+            await loadLive()
+            return
+        }
         if let meta = await api.metadata(asset.id, key: "fotos.edit"), let orig = meta["originalId"] as? String {
             originalID = orig; isCopy = true
             if let js = meta["state"] as? String, let d = js.data(using: .utf8), let s = try? JSONDecoder().decode(EditState.self, from: d) { state = s }
@@ -1132,6 +1154,9 @@ final class EditSession {
     func save() async throws -> Asset {
         saving = true; defer { saving = false }
         let api = ImmichClient.shared
+        if let input = photoInput, let a = MediaSource.shared.phAsset(asset.id) { return try await saveToPhotos(a, input) }
+        // Only in Drime (freed or from another phone): the edit becomes a new photo in the library.
+        if MediaSource.shared.item(asset.id)?.isLocal == false { return try await saveAsDuplicate() }
         if !state.hasColor && !isCopy {
             // Nur Geometrie → der Server bearbeitet nicht-destruktiv (gleiche ID).
             let oldHash = try? await api.asset(asset.id).thumbhash
@@ -1235,8 +1260,40 @@ final class EditSession {
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: "copiedEdits")
     }
 
+    /// Saves into Photos: same item, new rendition; Live Photos keep their motion.
+    private func saveToPhotos(_ a: PHAsset, _ input: PhotoEdits.Input) async throws -> Asset {
+        if state.isIdentity { return try await restore() }
+        let s = state, r = renderer
+        let depthData = try? Data(contentsOf: input.url!)
+        let depth = await Task.detached(priority: .utility) { s.hasPortrait ? depthData.flatMap { DepthMaps(data: $0) } : nil }.value
+        if a.mediaSubtypes.contains(.photoLive), s.keyFrame == nil {
+            try await PhotoEdits.saveLive(a, input, state: s) { r.apply($0, s, disparity: depth) }
+        } else {
+            guard let url = input.url, let data = depthData else { throw APIError.badURL }
+            let key = s.keyFrame == nil ? nil : await liveFrame(at: s.keyFrame!, preview: false)
+            let jpeg = await Task.detached(priority: .userInitiated) { () -> Data? in
+                guard let full = key ?? CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else { return nil }
+                return r.jpeg(r.apply(full, s, disparity: depth), originalData: data)
+            }.value
+            guard let jpeg else { throw APIError.http(0, String(localized: "Bild konnte nicht berechnet werden")) }
+            try await PhotoEdits.save(a, input, state: s, jpeg: jpeg)
+        }
+        try? await ImmichClient.shared.tag([asset.id], with: "Kategorie/Bearbeitet")
+        ImageCache.shared.bump(asset.id)
+        let r0 = base.map { $0.extent.width / $0.extent.height } ?? asset.ratio
+        let cropped = r0 * state.crop.width / state.crop.height
+        let ratio = state.angle % 180 == 0 ? cropped : 1 / cropped
+        return Asset(id: asset.id, isImage: true, isFavorite: asset.isFavorite, date: asset.date, ratio: ratio,
+                     durationMs: nil, livePhotoVideoId: asset.livePhotoVideoId, city: asset.city, country: asset.country)
+    }
+
     /// „Original wiederherstellen“
     func restore() async throws -> Asset {
+        if let a = MediaSource.shared.phAsset(asset.id) {
+            try await PhotoEdits.revert(a)
+            ImageCache.shared.bump(asset.id)
+            return asset
+        }
         let api = ImmichClient.shared
         if isCopy { try await dropCopy() }
         if hadServerEdits || !isCopy {

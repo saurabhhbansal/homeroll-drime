@@ -21,11 +21,14 @@ This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an 
 | **Free Up Space** | Like *Optimize iPhone Storage*: Drime hashes its stored copy and it must equal the file on the iPhone; then the iPhone keeps a small and a screen-size preview and iOS removes the original (after asking; *Recently Deleted* keeps it 30 days). The photo stays in the grid; zooming, sharing or editing downloads the original. |
 | **Editing** | HomeRoll's editor saves into Photos like Apple's editor: non-destructive, *Revert to Original* works, Live Photos stay live, video trims are saved in place. The new version is backed up automatically. |
 | **Albums, favorites, hidden** | Real Photos albums and flags (they show in Apple's Photos too). Items freed from the iPhone keep their albums. |
+| **Search** | On the iPhone, like Photos: Apple's Vision framework recognises things and scenes (≈ 1 300 kinds), reads text in pictures (Live Text) and sorts out *Receipts*, *Documents*, *Handwriting*, *Illustrations*, *QR Codes* and *Pets*. Sentences such as "kids playing in the snow" are matched with Apple's MobileCLIP-S0. |
+| **People** | Faces are found by Vision and recognised with SFace (a MobileFaceNet from OpenCV Zoo) on the Neural Engine, then grouped into people. Name, merge, hide and favourite people, "Is this …?" suggestions and "Not this person" work as in Photos; what you set by hand is never undone. |
+| **Analysis** | Runs at night on the charger (only the latest photos while the app is open on battery; never in Low Power Mode or when the iPhone is hot). The results – labels, text, faces, people and names – are also kept in Drime (`HomeRoll Drime/analysis-v1.lzfse`, keyed by file hash), so another iPhone or a reinstall knows everything at once. Switch it off under *Settings → On-Device Search*. |
 | **Battery** | Two uploads at a time while the app is open, one in the background. Small photos are handed to iOS' background transfer service, which sends them when it suits the system – also after the app is closed. The long run happens at night when iOS schedules it (optionally only while charging); Low Power Mode pauses background backup. |
 
 Deleting a photo works like iCloud Photos: it goes to *Recently Deleted* on the iPhone and its Drime copy to the Drime trash.
 
-Not available without HomeRoll's server: people and faces, image-content search (search covers albums, file names, captions and categories), Clean Up, shared links and shared albums, the locked folder.
+Not available without HomeRoll's server: Clean Up, shared links and shared albums, the locked folder.
 
 ## Install
 
@@ -40,12 +43,13 @@ brew install xcodegen
 ./build-ipa.sh            # → build-ipa/HomeRollDrime.ipa
 ```
 
-Or open the project in Xcode after `xcodegen generate` and run the `HomeRoll` scheme. Every push builds an unsigned IPA in GitHub Actions; pushing a `v*` tag attaches it to a release.
+Or open the project in Xcode after `xcodegen generate` and run the `HomeRoll` scheme. The on-device models are not in the repository: `scripts/face-model.sh` converts SFace to Core ML and `scripts/clip-model.sh` fetches MobileCLIP-S0 (both run in CI; without them the app builds and People / sentence search stay off). Every push builds an unsigned IPA in GitHub Actions; pushing a `v*` tag attaches it to a release.
 
 ## Project layout
 
 ```
 App/Drime/    Drime API, backup ledger, library catalog, media access, PhotoKit actions and edits
+App/Intelligence/  on-device analysis: Vision labels and text, faces and people, MobileCLIP search, sync to Drime
 App/          HomeRoll's interface (upstream), API facade in App/API/ImmichClient.swift
 Share/        "Save to Drime" share extension
 Widget/       Memories and featured photo widgets
@@ -53,4 +57,4 @@ Widget/       Memories and featured photo widgets
 
 ## License
 
-[GPL-3.0](LICENSE), like HomeRoll. Not affiliated with Apple, Immich or Drime.
+[GPL-3.0](LICENSE), like HomeRoll. Models: SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), CLIP tokenizer merges (OpenAI, MIT). Not affiliated with Apple, Immich or Drime.

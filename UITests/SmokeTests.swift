@@ -39,8 +39,15 @@ final class SmokeTests: XCTestCase {
             if tapFirst([app.buttons["Edit"], app.buttons["Bearbeiten"]], timeout: 5) {
                 sleep(4)
                 shot("5-editor")
-                _ = tapFirst([app.buttons["Cancel"], app.buttons["Abbrechen"], app.buttons["xmark"]], timeout: 3)
+                // Auto (magic wand), then Done (✓): saved into Photos as an edit of the same photo
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.775)).tap()
                 sleep(2)
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.105)).tap()
+                sleep(3)
+                shot("5b-saving")
+                _ = tapFirst(["Modify", "Allow", "Ändern"].map { springboard.buttons[$0] }, timeout: 4)
+                sleep(4)
+                shot("5c-saved")
             }
             app.swipeDown(velocity: .fast)
             usleep(150_000)

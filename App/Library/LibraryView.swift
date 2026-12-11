@@ -1,39 +1,73 @@
 import SwiftUI
+import CoreImage
 
 struct LibraryView: View {
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
-    @State private var monthsSubtitle = ""
     @State private var gridSubtitle = ""
     /// Monate/Jahre werden beim ersten Öffnen gebaut und danach wie das Raster nur ausgeblendet (GitHub #44)
     @State private var monthsBuilt = false
     @State private var yearsBuilt = false
+    /// Photo behind Months / Years (blurred and darkened), following the month or year in view
+    @State private var monthsBackdrop: String?
+    @State private var yearsBackdrop: String?
+    /// The scale on screen and the one leaving it: the switch is animated here with Photos' timings,
+    /// whatever animation the button that changed `app.scale` used
+    @State private var shown: LibraryScale?
+    @State private var leaving: LibraryScale?
+    @State private var settle = 0
+
+    private var current: LibraryScale { shown ?? app.scale }
 
     var body: some View {
+        let current = self.current
         ZStack(alignment: .top) {
+            ScaleBackdrop(id: current == .years ? yearsBackdrop : monthsBackdrop)
+                .opacity(current == .all ? 0 : 1)
             // Das Raster bleibt bestehen und wird nur ausgeblendet: es jedes Mal neu aufzubauen (80 000 Kacheln) ließ
             // das Umschalten Jahre/Monate/Alle ruckeln (GitHub #37) – und so bleibt auch die Scrollposition erhalten
             AllGrid(subtitle: $gridSubtitle)
-                .opacity(app.scale == .all ? 1 : 0)
-                .allowsHitTesting(app.scale == .all)
-                .accessibilityHidden(app.scale != .all)
-            if monthsBuilt || app.scale == .months {
-                MonthsList(subtitle: $monthsSubtitle)
-                    .opacity(app.scale == .months ? 1 : 0)
-                    .allowsHitTesting(app.scale == .months)
-                    .accessibilityHidden(app.scale != .months)
+                .modifier(look(.all))
+                .allowsHitTesting(current == .all)
+                .accessibilityHidden(current != .all)
+            if monthsBuilt || current == .months {
+                MonthsList(backdrop: $monthsBackdrop)
+                    .modifier(look(.months))
+                    .allowsHitTesting(current == .months)
+                    .accessibilityHidden(current != .months)
+                    .transition(AnyTransition.scale(scale: 1.08).combined(with: .opacity))
                     .onAppear { monthsBuilt = true }
             }
-            if yearsBuilt || app.scale == .years {
-                YearsList()
-                    .opacity(app.scale == .years ? 1 : 0)
-                    .allowsHitTesting(app.scale == .years)
-                    .accessibilityHidden(app.scale != .years)
+            if yearsBuilt || current == .years {
+                YearsList(backdrop: $yearsBackdrop)
+                    .modifier(look(.years))
+                    .allowsHitTesting(current == .years)
+                    .accessibilityHidden(current != .years)
+                    .transition(AnyTransition.scale(scale: 1.08).combined(with: .opacity))
                     .onAppear { yearsBuilt = true }
             }
-            // Photos shows no header over Months and Years
-            if app.scale == .all {
-                LibraryHeader(subtitle: gridSubtitle).transition(.opacity)
+            // Photos shows no header over Months and Years; leaving "All" it is gone in ≈ 50 ms
+            if current == .all {
+                LibraryHeader(subtitle: gridSubtitle)
+                    .transition(AnyTransition.asymmetric(insertion: AnyTransition.opacity.animation(.easeOut(duration: 0.2)),
+                                                         removal: AnyTransition.opacity.animation(.linear(duration: 0.05))))
+            }
+        }
+        // from here on the layers follow `shown`, so that a change of `app.scale` is animated only below
+        .onAppear { if shown == nil { shown = app.scale } }
+        .onChange(of: app.scale) { old, new in
+            let from = shown ?? old
+            guard from != new else { return }
+            withAnimation(ScaleLook.animation(from: from, to: new)) { leaving = from; shown = new }
+            // once the old scale is out of sight, park it where it will next come in from
+            settle += 1
+            let token = settle
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                guard settle == token else { return }
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { leaving = nil }
             }
         }
         .overlay {
@@ -54,6 +88,51 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: Binding(get: { app.showBackup }, set: { app.showBackup = $0 })) { BackupView() }
+    }
+}
+
+extension LibraryView {
+    /// How a scale layer looks: on screen, leaving toward `current`, or waiting to come in from it.
+    private func look(_ layer: LibraryScale) -> ScaleLook {
+        let current = self.current
+        if layer == current { return ScaleLook() }
+        if layer == leaving {
+            switch (layer, current) {
+            case (.all, _): return ScaleLook(opacity: 0, scale: 0.95)          // cross-zoom out of the grid
+            case (_, .all): return ScaleLook(opacity: 0, scale: 0.92)          // the cards shrink toward their place
+            default: return ScaleLook(opacity: 0)                              // Months ↔ Years: cross-fade
+            }
+        }
+        switch (layer, current) {
+        case (.all, _): return ScaleLook(opacity: 0)                           // the grid only fades in
+        case (_, .all): return ScaleLook(opacity: 0, scale: 1.08)              // zooms in from the grid
+        case (.months, _): return ScaleLook(opacity: 0, y: 45)                 // springs ≈ 45 pt into place
+        default: return ScaleLook(opacity: 0, y: -45)
+        }
+    }
+}
+
+/// Scale layer state, measured from Photos (iOS 26): All → Months/Years header gone in ≈ 50 ms and a ≈ 200 ms
+/// cross-zoom; Months ↔ Years a cross-fade with a ≈ 45 pt spring (≈ 350 ms); back to All the cards shrink toward
+/// their place while the grid fades in (≈ 300 ms).
+struct ScaleLook: ViewModifier {
+    var opacity: Double = 1
+    var scale: CGFloat = 1
+    var y: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(scale)
+            .offset(y: y)
+            .opacity(opacity)
+    }
+
+    static func animation(from: LibraryScale, to: LibraryScale) -> Animation {
+        switch (from, to) {
+        case (.all, _): return .easeOut(duration: 0.2)
+        case (_, .all): return .easeInOut(duration: 0.3)
+        default: return .spring(duration: 0.35, bounce: 0.15)
+        }
     }
 }
 
@@ -529,21 +608,28 @@ extension View {
 // MARK: - Monate
 
 struct MonthsList: View {
-    @Binding var subtitle: String
+    /// Photo behind the list (see ScaleBackdrop): the key photo of the month in view
+    @Binding var backdrop: String?
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
+    /// List rows on screen (not observed: only the month they add up to is state)
+    @State private var onScreen = MonthRowsOnScreen()
+    @State private var monthInView: String?
 
     /// List (UICollectionView darunter) statt LazyVStack: springt auch bei 116 unterschiedlich hohen Monaten genau
-    /// (LazyVStack verschätzte sich → schwarzer Schirm nach „Jahr antippen“). Jeder Tag ist eine eigene Zeile.
+    /// (LazyVStack verschätzte sich → schwarzer Schirm nach „Jahr antippen“). Jede Kachelreihe ist eine eigene Zeile.
     var body: some View {
+        let wanted = monthInView.flatMap { MonthMosaic.keyDay(timeline.days(in: $0))?.keyAsset.id }
         ScrollViewReader { proxy in
             List {
-                Color.clear.frame(height: 110).plainRow()
+                Color.clear.frame(height: 60).plainRow()
                 ForEach(timeline.buckets) { b in
                     MonthHeader(bucket: b).id(b.timeBucket).plainRow()
-                    MonthDays(bucket: b, subtitle: $subtitle)
+                        .onAppear { track("h", of: b.timeBucket, true) }
+                        .onDisappear { track("h", of: b.timeBucket, false) }
+                    MonthDays(bucket: b) { row, on in track(row, of: b.timeBucket, on) }
                 }
-                Color.clear.frame(height: 100).id("ende").plainRow()
+                Color.clear.frame(height: 50).id("ende").plainRow()
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -556,8 +642,24 @@ struct MonthsList: View {
                 guard s == .months, app.scrollTarget != nil else { return }
                 Task { await arrive(proxy, first: false) }
             }
+            .onChange(of: wanted, initial: true) { _, id in if let id, id != backdrop { backdrop = id } }
         }
     }
+
+    /// A row of `bucket` came on screen or left it; the month in the middle of the visible ones is "in view".
+    private func track(_ row: String, of bucket: String, _ on: Bool) {
+        let key = MonthRowsOnScreen.Row(bucket: bucket, row: row)
+        if on { onScreen.rows.insert(key); timeline.touch(bucket) } else { onScreen.rows.remove(key) }
+        let months = Set(onScreen.rows.map(\.bucket)).sorted()   // "2024-12-01": sorts by date
+        guard !months.isEmpty else { return }
+        let mid = months[(months.count - 1) / 2]
+        if mid != monthInView { monthInView = mid }
+    }
+}
+
+final class MonthRowsOnScreen {
+    struct Row: Hashable { let bucket: String; let row: String }
+    var rows = Set<Row>()
 }
 
 extension MonthsList {
@@ -567,9 +669,6 @@ extension MonthsList {
             await timeline.load(t)
             try? await Task.sleep(for: .milliseconds(50))
             proxy.scrollTo(t, anchor: .top)
-            if let b = timeline.buckets.first(where: { $0.timeBucket == t }) {
-                subtitle = String(Calendar.wall.component(.year, from: b.monthDate))
-            }
             return
         }
         guard first, !timeline.buckets.isEmpty else { return }
@@ -583,164 +682,297 @@ private extension View {
     func plainRow() -> some View {
         listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
     }
-}
-
-struct MonthHeader: View {
-    let bucket: TimeBucket
-    var body: some View {
-        Text(Fmt.monthYear.string(from: bucket.monthDate))
-            .font(.system(size: 24, weight: .bold))
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    /// A row of the month mosaic: 20 pt margins, 6 pt between rows (like Photos)
+    func mosaicRow() -> some View {
+        padding(.horizontal, 20).padding(.vertical, 3).plainRow()
     }
 }
 
-/// Die Tageskarten eines Monats als einzelne Zeilen (Platzhalter, bis der Monat geladen ist).
+/// "Nov 2026" over each month, 22 pt bold at x 20 (Photos, iOS 26).
+struct MonthHeader: View {
+    let bucket: TimeBucket
+    var body: some View {
+        Text(Fmt.monthShortYear.string(from: bucket.monthDate))
+            .font(.system(size: 22, weight: .bold))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 20)
+            .padding(.top, 26)
+            .padding(.bottom, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// How Photos lays out a month: the day with the most photos as one wide key tile, the other days in rows of three
+/// (or two, so that no tile stands alone). A month of two days is one row of two tall tiles.
+struct MonthMosaic {
+    let key: DayGroup?
+    let rows: [[DayGroup]]
+    let perRow: Int
+
+    init(days: [DayGroup], perRow: Int) {
+        self.perRow = perRow
+        if days.count == 2 && perRow == 3 {
+            key = nil; rows = [days]
+        } else if let k = Self.keyDay(days) {
+            key = k
+            rows = Self.rows(days.filter { $0.id != k.id }, perRow: perRow)
+        } else {
+            key = nil; rows = []
+        }
+    }
+
+    /// The day with the most photos (the earliest of equals).
+    static func keyDay(_ days: [DayGroup]) -> DayGroup? {
+        days.max { $0.assets.count < $1.assets.count }
+    }
+
+    static func rows(_ days: [DayGroup], perRow: Int) -> [[DayGroup]] {
+        var sizes: [Int] = []
+        var left = days.count
+        while left > 0 {
+            let n: Int
+            if perRow == 3 { n = left == 4 || left == 2 ? 2 : min(3, left) }   // 4 → 2 + 2: never a lone tile
+            else { n = min(perRow, left) }
+            sizes.append(n); left -= n
+        }
+        var out: [[DayGroup]] = []
+        var i = 0
+        for n in sizes { out.append(Array(days[i..<i + n])); i += n }
+        return out
+    }
+}
+
+/// Die Tage eines Monats als Mosaik, jede Kachelreihe eine eigene Zeile (Platzhalter, bis der Monat geladen ist).
 struct MonthDays: View {
     let bucket: TimeBucket
-    @Binding var subtitle: String
+    /// A row of this month came on screen (true) or left it (false)
+    var onScreen: (String, Bool) -> Void = { _, _ in }
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var wide: Bool { sizeClass == .regular }
+    private var keyHeight: CGFloat { wide ? 360 : 240 }
 
-    private func dayButton(_ d: DayGroup) -> some View {
+    private func height(of row: [DayGroup], hasKey: Bool) -> CGFloat {
+        if wide { return 170 }
+        if !hasKey || row.count == 1 { return keyHeight }   // a month of two days: two tall tiles
+        return row.count == 3 ? 116 : 140
+    }
+
+    private func tile(_ d: DayGroup, size: ImmichClient.Size) -> some View {
         Button {
             app.scrollTarget = bucket.timeBucket
             withAnimation(.snappy) { app.scale = .all }
-        } label: { DayCard(group: d) }
+        } label: { DayTile(group: d, size: size) }
         .buttonStyle(.plain)
+        .accessibilityLabel(Fmt.dayLongMonthYear.string(from: d.day))
     }
 
     var body: some View {
         let days = timeline.days(in: bucket.timeBucket)
         if days.isEmpty {
-            RoundedRectangle(cornerRadius: 24).fill(Color.appFill)
-                .frame(height: 230).padding(.horizontal, 16).padding(.vertical, 5)
-                .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
+            RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.appFill.opacity(0.6))
+                .frame(height: keyHeight)
+                .mosaicRow()
+                .onAppear { onScreen("p", true) }
+                .onDisappear { onScreen("p", false) }
                 .task { await timeline.load(bucket.timeBucket) }
-        } else if wide {
-            // iPad: zwei Tage nebeneinander statt bildschirmbreiter Karten (GitHub #47)
-            ForEach(Array(stride(from: 0, to: days.count, by: 2)), id: \.self) { i in
-                HStack(spacing: 12) {
-                    ForEach(days[i..<min(i + 2, days.count)]) { d in dayButton(d) }
-                    if i + 1 >= days.count { Color.clear.frame(maxWidth: .infinity) }
-                }
-                .padding(.horizontal, 16).padding(.vertical, 5)
-                .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                .onAppear { timeline.touch(bucket.timeBucket); subtitle = String(Calendar.wall.component(.year, from: days[i].day)) }
-            }
         } else {
-            ForEach(days) { d in
-                dayButton(d)
-                .padding(.horizontal, 16).padding(.vertical, 5)
-                .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear)
-                .onAppear { timeline.touch(bucket.timeBucket); subtitle = String(Calendar.wall.component(.year, from: d.day)) }
+            let m = MonthMosaic(days: days, perRow: wide ? 5 : 3)
+            if let k = m.key {
+                tile(k, size: .preview)
+                    .frame(height: keyHeight)
+                    .mosaicRow()
+                    .onAppear { onScreen("k", true) }
+                    .onDisappear { onScreen("k", false) }
+            }
+            ForEach(Array(m.rows.enumerated()), id: \.offset) { i, row in
+                HStack(spacing: 6) {
+                    ForEach(row) { d in tile(d, size: m.key == nil || row.count < 3 ? .preview : .thumbnail) }
+                    // iPad: a short last row keeps the tile width
+                    if wide && row.count < m.perRow {
+                        ForEach(row.count..<m.perRow, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                    }
+                }
+                .frame(height: height(of: row, hasKey: m.key != nil))
+                .mosaicRow()
+                .onAppear { onScreen("r\(i)", true) }
+                .onDisappear { onScreen("r\(i)", false) }
             }
         }
     }
 }
 
-struct DayCard: View {
+/// One day of the month mosaic: its key photo with only the day number at the top left (Photos, iOS 26).
+struct DayTile: View {
     let group: DayGroup
+    var size: ImmichClient.Size = .thumbnail
     var body: some View {
-        let others = Array(group.assets.filter { $0.id != group.keyAsset.id }.prefix(2))
-        HStack(spacing: 2) {
-            AssetThumb(id: group.keyAsset.id, size: .preview)
-            if others.count == 2 {
-                VStack(spacing: 2) {
-                    ForEach(others) { a in AssetThumb(id: a.id) }
-                }
-                .frame(width: 118)
-            }
-        }
-        .frame(height: 230)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(alignment: .bottomLeading) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(group.title).font(.system(size: 22, weight: .bold))
-                Text(group.subtitle)
-                    .font(.system(size: 13, weight: .semibold)).opacity(0.85)
-            }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.5), radius: 8)
-            .padding(18)
-        }
-        .overlay(alignment: .topTrailing) {
-            if group.assets.count > 3 {
-                Text("\(group.assets.count)")
-                    .font(.system(size: 13, weight: .semibold))
+        Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay { AssetThumb(id: group.keyAsset.id, size: size) }
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(alignment: .topLeading) {
+                Text(verbatim: String(Calendar.wall.component(.day, from: group.day)))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .glassEffect(.regular, in: .capsule)
-                    .padding(12)
+                    .shadow(color: .black.opacity(0.45), radius: 4)
+                    .padding(.leading, 12)
+                    .padding(.top, 9)
             }
-        }
+            .contentShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+}
+
+/// Behind Months and Years, as in Photos: the photo in view, heavily blurred and darkened (not black),
+/// cross-fading when it changes. A small, pre-blurred copy of the thumbnail is scaled up – nothing is blurred per frame.
+struct ScaleBackdrop: View {
+    let id: String?
+    @State private var image: UIImage?
+    @State private var imageID: String?
+
+    var body: some View {
+        Color.appBackground
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                        .id(imageID)
+                        .transition(.opacity)
+                }
+            }
+            .overlay { Color.appBackground.opacity(0.45) }
+            .clipped()
+            .animation(.easeInOut(duration: 0.6), value: imageID)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(id: id) {
+                guard let id, id != imageID else { return }
+                let c = ImageCache.shared
+                var source = c.get("\(id)-\(ImmichClient.Size.thumbnail.rawValue)")
+                if source == nil { source = await c.loadStored(id, .thumbnail) }
+                if source == nil, c.canLoad(id) { source = await c.load(id, .thumbnail) }
+                if source == nil { source = c.placeholder(id) }
+                guard let source else { return }
+                let blurred = await Task.detached(priority: .utility) { BackdropBlur.make(source) }.value
+                guard let blurred, !Task.isCancelled else { return }
+                image = blurred
+                imageID = id
+            }
+    }
+}
+
+enum BackdropBlur {
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// Shrinks the photo to ≈ 72 px and blurs it; scaled up to the screen this reads as a very large blur.
+    static func make(_ img: UIImage) -> UIImage? {
+        guard let input = img.cgImage.map({ CIImage(cgImage: $0) }) ?? img.ciImage else { return nil }
+        let side = max(input.extent.width, input.extent.height)
+        guard side > 0 else { return nil }
+        let f = min(1, 72 / side)
+        let small = input.transformed(by: CGAffineTransform(scaleX: f, y: f))
+        let rect = small.extent.integral
+        let out = small.clampedToExtent().applyingGaussianBlur(sigma: 5).cropped(to: rect)
+        guard let cg = context.createCGImage(out, from: rect) else { return nil }
+        return UIImage(cgImage: cg, scale: 1, orientation: img.imageOrientation)
     }
 }
 
 // MARK: - Jahre
 
 struct YearsList: View {
+    /// Photo behind the list (see ScaleBackdrop): the title photo of the year in view
+    @Binding var backdrop: String?
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var width: CGFloat = 390
+    /// Row of cards in the middle of the screen (nil: the newest, where the list opens)
+    @State private var rowInView: Int?
+
+    /// Like Photos: 20 pt margins, ≈ 32 pt between the cards
+    private static let spacing: CGFloat = 32
+    private static let top: CGFloat = 40
 
     var body: some View {
         // iPad: zwei Spalten statt bildschirmbreiter Karten (GitHub #47); Reihen von oben, das neueste Jahr unten rechts
         let n = width > 700 ? 2 : 1
+        let cardHeight: CGFloat = n == 2 ? 340 : 270
         let years = timeline.years
         let rows = stride(from: 0, to: years.count, by: n).map { Array(years[$0..<min($0 + n, years.count)]) }
+        let inView = rows.isEmpty ? nil : rows[max(0, min(rows.count - 1, rowInView ?? rows.count - 1))].last
+        let wanted = inView.flatMap { timeline.yearKey($0)?.id }
         ScrollView {
             // nur ~12 Karten → normaler VStack: LazyVStack + Anker unten landete hinter dem Inhalt (schwarzer Schirm)
-            VStack(spacing: 16) {
-                Color.clear.frame(height: 100)
+            VStack(spacing: Self.spacing) {
+                Color.clear.frame(height: Self.top)
                 ForEach(rows, id: \.self) { row in
-                    HStack(spacing: 16) {
+                    HStack(spacing: 20) {
                         ForEach(row, id: \.self) { y in
                             Button {
                                 app.scrollTarget = timeline.buckets(inYear: y).first?.timeBucket
                                 withAnimation(.snappy) { app.scale = .months }
-                            } label: { YearCard(year: y) }
+                            } label: { YearCard(year: y, height: cardHeight) }
                             .buttonStyle(.plain)
                         }
                         if row.count < n { Color.clear.frame(maxWidth: .infinity) }
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 100)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 60)
         }
         .defaultScrollAnchor(.bottom)
         .scrollIndicators(.hidden)
         .ignoresSafeArea(edges: .top)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        // the card rows have fixed heights: the row in the middle of the screen follows from the offset
+        .onScrollGeometryChange(for: Int.self) { g in
+            let mid = g.contentOffset.y + g.containerSize.height / 2
+            return Int(((mid - Self.top - Self.spacing / 2) / (cardHeight + Self.spacing)).rounded(.down))
+        } action: { _, row in
+            rowInView = row
+        }
+        .onChange(of: wanted, initial: true) { _, id in if let id, id != backdrop { backdrop = id } }
     }
 }
 
+extension TimelineStore {
+    /// Titelbild eines Jahres: neuestes Foto mit Vorschau (fehlt sie noch auf dem Server oder offline, wäre die Karte grau)
+    func yearKey(_ year: Int) -> Asset? {
+        let months = buckets(inYear: year)
+        return months.reversed().lazy.compactMap { self.assets($0.timeBucket)?.last(where: { $0.isImage && ImageCache.shared.hash($0.id) != nil }) }.first
+            ?? months.reversed().lazy.compactMap { self.assets($0.timeBucket)?.last(where: \.isImage) }.first
+    }
+}
+
+/// A year as in Photos: a 270 pt card, radius ≈ 14, the year 23 pt bold inset 20 at the top left.
 struct YearCard: View {
     let year: Int
+    var height: CGFloat = 270
     @Environment(TimelineStore.self) private var timeline
 
     var body: some View {
         let months = timeline.buckets(inYear: year)
-        // Titelbild: neuestes Foto mit Vorschau (fehlt sie noch auf dem Server oder offline, wäre die Karte grau)
-        let key = months.reversed().lazy.compactMap { timeline.assets($0.timeBucket)?.last(where: { $0.isImage && ImageCache.shared.hash($0.id) != nil }) }.first
-            ?? months.reversed().lazy.compactMap { timeline.assets($0.timeBucket)?.last(where: \.isImage) }.first
+        let key = timeline.yearKey(year)
         ZStack {
             if let key { AssetThumb(id: key.id, size: .preview) } else { Color.appFill }
         }
-        .frame(height: 300)
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(alignment: .topLeading) {
             Text(String(year))
-                .font(.system(size: 30, weight: .bold))
+                .font(.system(size: 23, weight: .bold))
                 .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.5), radius: 8)
-                .padding(20)
+                .shadow(color: .black.opacity(0.45), radius: 6)
+                .padding(.leading, 20)
+                .padding(.top, 18)
         }
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .task {
             for m in months.reversed() {
                 await timeline.load(m.timeBucket)

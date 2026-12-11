@@ -20,7 +20,7 @@ final class MediaSource: @unchecked Sendable {
         return d
     }()
 
-    init() { manager.allowsCachingHighQualityImages = false }
+    init() {}
 
     func update(_ items: [String: CatalogItem]) { lock.withLock { self.items = items } }
     func item(_ id: String) -> CatalogItem? { lock.withLock { items[id] } }

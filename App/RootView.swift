@@ -124,6 +124,9 @@ struct RootView: View {
                     // war schon ein Foto offen: erst schließen lassen, sonst bleibt die alte Einzelansicht stehen
                     try? await Task.sleep(for: .milliseconds(450))
                     let all = timeline.allLoaded
+                    #if DEBUG
+                    if id == "latest", !all.isEmpty { app.open(all, at: all.count - 1); return }   // simulator smoke test
+                    #endif
                     if let i = all.firstIndex(where: { $0.id == id }) { app.open(all, at: i) }
                     else if let dto = try? await ImmichClient.shared.asset(id) { app.open([dto.asset], at: 0) }
                 }

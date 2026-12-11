@@ -149,6 +149,9 @@ final class DrimeAPI: @unchecked Sendable {
     }
     var isConnected: Bool { token != nil }
 
+    /// Token for this process only (tests, tools) – not stored.
+    func useToken(_ token: String) { lock.withLock { cachedToken = token } }
+
     func setToken(_ token: String?) {
         lock.withLock { cachedToken = token }
         if let token { DrimeToken.save(token) } else { DrimeToken.remove() }

@@ -1,0 +1,26 @@
+name: Drime live check
+on:
+  push:
+    branches-ignore: [main]
+    paths: ["App/Drime/DrimeAPI.swift", "LiveCheck/**", ".github/workflows/drime-live.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build the check with the app's Drime client
+        run: swiftc -O -o livecheck App/Drime/DrimeAPI.swift Shared/AppGroup.swift Shared/FileChunks.swift LiveCheck/main.swift 2>&1 | grep -E "error" || true; test -x livecheck
+      - name: Run against Drime
+        env:
+          DRIME_TOKEN: ${{ secrets.TEST_TOKEN_DRIME || secrets.DRIME_TOKEN || secrets.DRIME_API_TOKEN || secrets.DRIME_API_KEY }}
+        run: ./livecheck

@@ -728,35 +728,40 @@ final class Synth: @unchecked Sendable {
 
 // MARK: - Karten & Liste
 
-/// Große Rückblick-Karte (Sammlungen, Rückblicke-Liste).
+/// Große Rückblick-Karte der Rückblicke-Seite – like Photos: radius ≈ 20, title ≈ 28 pt heavy, subtitle 12 pt
+/// uppercase semibold.
 struct MemoryCard: View {
     let memory: Memory
     var height: CGFloat = 270
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         AssetThumb(id: memory.key.id, size: .preview).scaledToFill()
             .frame(maxWidth: .infinity).frame(height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .clipShape(shape)
             .overlay {
-                LinearGradient(colors: [.clear, .clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom)
-                    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                LinearGradient(colors: [.clear, .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+                    .clipShape(shape)
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(memory.title).font(.system(size: 24, weight: .bold)).lineLimit(2)
-                    Text(memory.subtitle).font(.system(size: 13, weight: .semibold)).opacity(0.85)
+                    Text(memory.title).font(.system(size: 28, weight: .heavy)).lineLimit(2)
+                    if !memory.subtitle.isEmpty {
+                        Text(memory.subtitle.uppercased()).font(.system(size: 12, weight: .semibold)).lineLimit(1).opacity(0.9)
+                    }
                 }
-                .foregroundStyle(.white).shadow(radius: 6).padding(18)
+                .foregroundStyle(.white).shadow(color: .black.opacity(0.3), radius: 6).padding(20)
             }
             .overlay(alignment: .topTrailing) {
                 if MemoryPrefs.shared.favorites.contains(memory.id) {
                     Image(systemName: "heart.fill").foregroundStyle(.white).shadow(radius: 4).padding(16)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .contentShape(shape)
     }
 }
 
-/// Tippen auf „Rückblicke >“: alle Rückblicke groß, Filter Alle/Favoriten, „Rückblick erstellen“.
+/// Tippen auf „Rückblicke >“: alle Rückblicke groß – like Photos an inline title and a glass "Create" capsule at the
+/// top right; filter (All/Favourites) and the notification switch sit in the "…" menu next to it.
 struct MemoriesScreen: View {
     @Environment(AppModel.self) private var app
     @State private var center = MemoryCenter.shared
@@ -770,17 +775,9 @@ struct MemoriesScreen: View {
         let favs = MemoryPrefs.shared.favorites
         let list = center.items.filter { !onlyFavs || favs.contains($0.id) }
         ScrollView {
-            VStack(spacing: 16) {
-                Button { create = true } label: {
-                    Label(String(localized: "Rückblick erstellen"), systemImage: "sparkles")
-                        .font(.system(size: 17, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 52)
-                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.appFill))
-                }
-                .buttonStyle(.plain)
-                Picker("", selection: $onlyFavs) { Text(String(localized: "Alle")).tag(false); Text(String(localized: "Favoriten")).tag(true) }
-                    .pickerStyle(.segmented)
+            LazyVStack(spacing: 16) {
                 ForEach(list) { m in
-                    Button { app.memory = m } label: { MemoryCard(memory: m, height: 420) }
+                    Button { app.memory = m } label: { MemoryCard(memory: m, height: 460) }
                         .buttonStyle(.plain)
                         .contextMenu { MemoryMenuItems(memory: m) }
                 }
@@ -788,20 +785,36 @@ struct MemoriesScreen: View {
                     ContentUnavailableView(onlyFavs ? String(localized: "Keine Favoriten") : String(localized: "Keine Rückblicke verfügbar"), systemImage: "clock.arrow.circlepath",
                                            description: Text(onlyFavs ? String(localized: "Markiere einen Rückblick mit dem Herz, um ihn hier zu sehen.")
                                                              : String(localized: "Rückblicke erscheinen hier, wenn mehr Fotos zur Mediathek hinzugefügt werden.")))
+                        .padding(.top, 60)
                 }
             }
-            .padding(20).padding(.bottom, 90)
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 90)
         }
         .background(Color.appBackground)
         .navigationTitle(String(localized: "Rückblicke"))
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Toggle(isOn: Binding(get: { notify }, set: { on in
-                        Task { notify = await MemoryNotifications.set(on, timeline: timeline); planned = await MemoryNotifications.pendingCount() }
-                    })) { Label(String(localized: "Mitteilung „Heute vor … Jahren“"), systemImage: "bell") }
-                    if notify { Text(planned == 1 ? String(localized: "1 Mitteilung geplant") : String(localized: "\(planned) Mitteilungen geplant")) }
-                } label: { Image(systemName: notify ? "bell.fill" : "bell") }
+                    Picker(String(localized: "Filter"), selection: $onlyFavs) {
+                        Label(String(localized: "Alle"), systemImage: "square.stack").tag(false)
+                        Label(String(localized: "Favoriten"), systemImage: "heart").tag(true)
+                    }
+                    .pickerStyle(.inline)
+                    Section {
+                        Toggle(isOn: Binding(get: { notify }, set: { on in
+                            Task { notify = await MemoryNotifications.set(on, timeline: timeline); planned = await MemoryNotifications.pendingCount() }
+                        })) { Label(String(localized: "Mitteilung „Heute vor … Jahren“"), systemImage: "bell") }
+                        if notify { Text(planned == 1 ? String(localized: "1 Mitteilung geplant") : String(localized: "\(planned) Mitteilungen geplant")) }
+                    }
+                } label: {
+                    Image(systemName: onlyFavs ? "line.3.horizontal.decrease" : "ellipsis")
+                }
+                .accessibilityLabel(String(localized: "More"))
+            }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(String(localized: "Erstellen")) { create = true }
             }
         }
         .task { planned = await MemoryNotifications.pendingCount() }

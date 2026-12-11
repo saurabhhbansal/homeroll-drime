@@ -558,6 +558,11 @@ enum DrimeAccountStore {
 
 /// Natural-language search over the MobileCLIP picture vectors.
 enum ClipSearch {
+    static func warm() async {
+        guard let encoder = CLIPEncoder.shared else { return }
+        await Task.detached(priority: .userInitiated) { _ = encoder.embed(text: "a photo") }.value
+    }
+
     /// Photo ID → relevance (0.5 … 1, comparable with the label score) for the photos that match the sentence.
     static func matches(_ text: String) async -> [String: Float] {
         guard let encoder = CLIPEncoder.shared, SearchText.words(text).count > 0 else { return [:] }

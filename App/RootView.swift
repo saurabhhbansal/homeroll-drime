@@ -63,19 +63,18 @@ struct RootView: View {
         }
         // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
         .onChange(of: index.version) {
+            VisionIndexer.shared.kick()   // also without a Drime account
             guard !app.userID.isEmpty else { return }
             Task { await timeline.reload(); LocalPending.shared.refresh() }
-            VisionIndexer.shared.kick()
         }
         .onChange(of: app.tab) { app.endSelection(); app.tabsExpanded = false }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
         .onChange(of: phase) { _, p in
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
-            if p == .active { PhotoIndex.shared.start() }
+            if p == .active { PhotoIndex.shared.start(); VisionIndexer.shared.kick() }
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
-                VisionIndexer.shared.kick()
             }
             // wie Fotos: geschützte Alben sperren sich wieder, sobald die App in den Hintergrund geht
             guard p == .background else { return }

@@ -94,6 +94,7 @@ struct SearchView: View {
         .actionSheets($sheet)
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
+        .task { await ClipSearch.warm() }   // load the sentence model while the person starts typing
         .task {
             focused = true
             async let c = try? ImmichClient.shared.cities()

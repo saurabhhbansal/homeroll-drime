@@ -71,11 +71,11 @@ final class SmokeTests: XCTestCase {
                 field.tap()
                 _ = tapFirst([app.buttons["Continue"]], timeout: 2)   // keyboard tip
                 field.typeText("grand total")
-                sleep(4)
+                sleep(15)
                 shot("9-search-text")
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
                 field.typeText("receipt")
-                sleep(4)
+                sleep(10)
                 shot("9b-search-receipt")
             }
         }

@@ -184,15 +184,15 @@ struct CategoryRows: View {
     let items: [Category]
     var body: some View {
         ScrollView(.horizontal) {
-            LazyHGrid(rows: Array(repeating: GridItem(.fixed(42), spacing: 7), count: 3), spacing: 12) {
+            LazyHGrid(rows: Array(repeating: GridItem(.fixed(38), spacing: 5), count: 3), spacing: 9) {
                 ForEach(items) { c in
                     NavigationLink(value: CollectionRoute.category(c)) { CategoryTile(category: c) }
                         .buttonStyle(.plain)
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, 22)
         }
+        .contentMargins(.horizontal, 16, for: .scrollContent)
         .scrollTargetBehavior(.viewAligned)
         .scrollIndicators(.hidden)
     }

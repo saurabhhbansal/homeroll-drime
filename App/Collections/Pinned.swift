@@ -97,7 +97,7 @@ struct PinCard: View {
         case .category(.map):
             MapCard(markers: model.markers)
         case .category(let c) where c.locked:
-            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.appFill2)
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.appFill2)
                 .frame(width: side, height: side)
                 .overlay { Image(systemName: "lock.fill").font(.system(size: 26)).foregroundStyle(.secondary) }
                 .overlay(alignment: .bottomLeading) {
@@ -257,7 +257,7 @@ struct EmptyCard: View {
 struct NewAlbumCard: View {
     @Environment(\.cardSide) private var side
     var body: some View {
-        RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.appFill)
+        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.appFill)
             .frame(width: side, height: side)
             .overlay { Image(systemName: "plus").font(.system(size: 30, weight: .medium)).foregroundStyle(.blue) }
             .overlay(alignment: .bottomLeading) {

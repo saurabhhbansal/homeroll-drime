@@ -100,7 +100,14 @@ struct CollectionsView: View {
     @State private var model = CollectionsModel()
     @State private var memories = MemoryCenter.shared
     @State private var path = NavigationPath()
-    private var side: CGFloat { [100, 128, 160][min(2, max(0, cardSize))] }
+    /// Like Photos: tile width from the screen width so the next tile peeks in – 3 across (≈ 118 pt) or 2 across
+    /// (≈ 181 pt); 16 pt margins and 8 pt gaps. cardSize: 2 = big Memories + 3 across, 1 = 3 across, 0 = 2 across.
+    private var side: CGFloat { Self.side(cardSize) }
+    static func side(_ size: Int) -> CGFloat {
+        let w = min(UIScreen.main.bounds.width, 500), n: CGFloat = size == 0 ? 2 : 3
+        return ((w - 32 - (n - 1) * 8) / n).rounded(.down)
+    }
+    private var memorySide: CGFloat { cardSize == 2 ? side * 2 + 8 : side }
     @AppStorage("collapsedSections") private var collapsedRaw = ""
     @AppStorage("sectionOrder") private var orderRaw = ""
     @AppStorage("pinned") private var pinnedRaw = PinItem.defaults
@@ -145,7 +152,7 @@ struct CollectionsView: View {
             .navigationDestination(for: Trip.self) { t in AssetGridScreen(title: t.title, subtitle: tripRange(t), assets: t.assets) }
             .navigationDestination(for: DayGroup.self) { d in AssetGridScreen(title: d.title, subtitle: Fmt.weekdayDay.string(from: d.day), assets: d.assets) }
         }
-        .environment(\.cardSide, [100, 128, 160][min(2, max(0, cardSize))])
+        .environment(\.cardSide, Self.side(cardSize))
         .task {
             model.restore(account: timeline.account)
             memories.restore(account: timeline.account)
@@ -202,16 +209,15 @@ struct CollectionsView: View {
             HStack(spacing: 12) {
                 Menu {
                     Section {
-                        ControlGroup {
-                            ForEach([2, 1, 0], id: \.self) { i in
-                                Button { withAnimation(.snappy) { cardSize = i } } label: {
-                                    Label([String(localized: "Klein"), String(localized: "Mittel"), String(localized: "Groß")][i],
-                                          systemImage: [cardSize == 0 ? "square.grid.4x3.fill" : "square.grid.4x3.fill",
-                                                        "square.grid.3x3.fill", "square.grid.2x2.fill"][i])
-                                }
-                            }
+                        // like Photos: a palette that shows the current layout and keeps the menu open
+                        Picker(String(localized: "Layout"), selection: Binding(get: { cardSize },
+                                                                               set: { v in withAnimation(.spring(duration: 0.4, bounce: 0.1)) { cardSize = v } })) {
+                            Label(String(localized: "Memories Large"), systemImage: "rectangle.grid.1x2.fill").tag(2)
+                            Label(String(localized: "Compact"), systemImage: "square.grid.3x3.fill").tag(1)
+                            Label(String(localized: "Large"), systemImage: "square.grid.2x2.fill").tag(0)
                         }
-                        .controlGroupStyle(.compactMenu)
+                        .pickerStyle(.palette)
+                        .menuActionDismissBehavior(.disabled)
                     }
                     Button(String(localized: "Alle einblenden")) { withAnimation(.snappy) { collapsedRaw = "" } }
                     Button(String(localized: "Alle reduzieren")) {
@@ -220,8 +226,8 @@ struct CollectionsView: View {
                     Divider()
                     Button(String(localized: "Neu anordnen")) { reorder = true }
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.primary).frame(width: 46, height: 46).contentShape(.rect)
+                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
                 Menu {
@@ -244,8 +250,8 @@ struct CollectionsView: View {
                     }
                 } label: {
                     Circle().fill(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 46, height: 46)
-                        .overlay { Text(String(model.userName.prefix(1))).font(.system(size: 20, weight: .semibold)).foregroundStyle(.white) }
+                        .frame(width: 44, height: 44)
+                        .overlay { Text(String(model.userName.prefix(1))).font(.system(size: 19, weight: .semibold)).foregroundStyle(.white) }
                 }
                 .confirmationDialog(String(localized: "Abmelden"), isPresented: $confirmSignOut, titleVisibility: .visible) {
                     Button(String(localized: "Abmelden"), role: .destructive) { app.signOut(timeline) }
@@ -253,7 +259,7 @@ struct CollectionsView: View {
                 }
             }
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, 16)
         .padding(.top, 8)
     }
 
@@ -262,14 +268,18 @@ struct CollectionsView: View {
     private func section<C: View>(_ title: String, route: CollectionRoute? = nil, edit: Bool = false,
                                   @ViewBuilder content: () -> C) -> some View {
         let collapsed = collapsedRaw.split(separator: "|").contains(Substring(title))
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Button {
                     if let route { path.append(route) }
                 } label: {
                     HStack(spacing: 6) {
-                        Text(title).font(.system(size: 26, weight: .bold))
-                        if route != nil { Image(systemName: "chevron.right").font(.system(size: 20, weight: .bold)).foregroundStyle(.secondary) }
+                        Text(title).font(.system(size: 22, weight: .bold))
+                        // Photos shows the chevron only while the section is open
+                        if route != nil && !collapsed {
+                            Image(systemName: "chevron.right").font(.system(size: 17, weight: .semibold)).foregroundStyle(.secondary)
+                                .transition(.opacity)
+                        }
                     }
                     .foregroundStyle(.primary)
                 }
@@ -277,8 +287,8 @@ struct CollectionsView: View {
                 Spacer()
                 if edit {
                     Button { editPinned = true } label: {
-                        Text(String(localized: "Bearbeiten")).font(.system(size: 16, weight: .semibold)).foregroundStyle(.blue)
-                            .padding(.horizontal, 14).frame(height: 34)
+                        Text(String(localized: "Bearbeiten")).font(.system(size: 15, weight: .semibold)).foregroundStyle(.blue)
+                            .padding(.horizontal, 12).frame(height: 28)
                             .background(Capsule().fill(Color.appFill2))
                     }
                     .buttonStyle(.plain)
@@ -287,15 +297,15 @@ struct CollectionsView: View {
                     withAnimation(.snappy) { toggle(title) }
                 } label: {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .rotationEffect(.degrees(collapsed ? -90 : 0))
                         .foregroundStyle(.blue)
-                        .frame(width: 34, height: 34)
+                        .frame(width: 28, height: 28)
                         .background(Circle().fill(Color.appFill2))
                 }
                 .buttonStyle(.plain)
             }
-            .padding(.horizontal, 22)
+            .padding(.horizontal, 16)
             if !collapsed { content() }
         }
     }
@@ -308,9 +318,11 @@ struct CollectionsView: View {
 
     private func row<C: View>(@ViewBuilder _ c: () -> C) -> some View {
         ScrollView(.horizontal) {
-            LazyHStack(spacing: 12) { c() }
-                .padding(.horizontal, 22)
+            LazyHStack(spacing: 8) { c() }
+                .scrollTargetLayout()
         }
+        .contentMargins(.horizontal, 16, for: .scrollContent)
+        .scrollTargetBehavior(.viewAligned)   // rows snap to a tile edge, like Photos
         .scrollIndicators(.hidden)
     }
 
@@ -321,14 +333,14 @@ struct CollectionsView: View {
             if memories.items.isEmpty && !memories.settled {
                 // wie Fotos: graue Karten, solange die Rückblicke noch berechnet werden
                 ForEach(0..<2, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color.appFill)
-                        .frame(width: side * 2.1, height: side * 2.1)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.appFill)
+                        .frame(width: memorySide, height: memorySide)
                 }
             }
             ForEach(memories.items.prefix(12)) { m in
                 Button { app.memory = m } label: {
                     BigCard(assetID: m.key.id, title: m.title, subtitle: m.subtitle, play: true)
-                        .frame(width: side * 2.1, height: side * 2.1)
+                        .frame(width: memorySide, height: memorySide)
                 }
                 .buttonStyle(.plain)
                 .contextMenu { MemoryMenuItems(memory: m) }
@@ -401,7 +413,7 @@ struct CollectionsView: View {
                 NavigationLink(value: CollectionRoute.person(PersonRef(id: p.id, name: p.name))) {
                     PersonThumb(id: p.id)
                         .frame(width: side, height: side)
-                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(alignment: .bottomLeading) {
                             Text(p.name.isEmpty ? String(localized: "Unbenannt") : p.name).font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(.white).shadow(radius: 6).padding(12)
@@ -418,7 +430,7 @@ struct CollectionsView: View {
                 Button { app.open(model.featured, at: i) } label: {
                     AssetThumb(id: a.id, size: .preview)
                         .frame(width: side, height: side)
-                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 // wie Fotos: von überall ziehen – auf ein Album (AlbumDropTarget) oder in andere Apps
@@ -539,10 +551,10 @@ struct BigCard: View {
         ZStack {
             if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.appFill }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay {
             LinearGradient(colors: [.clear, .clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .overlay(alignment: .bottomLeading) {
             VStack(alignment: .leading, spacing: 4) {
@@ -570,10 +582,10 @@ struct SmallCard: View {
             if let assetID { AssetThumb(id: assetID, size: .preview) } else { Color.appFill }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .center, endPoint: .bottom)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .overlay(alignment: .bottomLeading) {
             Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
@@ -598,10 +610,10 @@ struct MosaicCard: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay {
             LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .overlay(alignment: .bottomLeading) {
             Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).lineLimit(2).padding(12)
@@ -621,7 +633,7 @@ struct MapCard: View {
             if let image { Image(uiImage: image).resizable().frame(width: side, height: side * 1.375) } else { Color.appFill }
         }
         .frame(width: side, height: side, alignment: .top)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(alignment: .bottomLeading) {
             Text(String(localized: "Karte")).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).shadow(radius: 4).padding(12)
         }

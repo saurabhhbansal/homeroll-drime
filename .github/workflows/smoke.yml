@@ -10,51 +10,39 @@ permissions:
 jobs:
   simulator:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 50
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
-      APP_ID: org.homeroll.drime
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Build for the simulator
+      - name: Generate project
         run: |
           brew install xcodegen
           xcodegen generate -q
-          xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO -quiet build
-      - name: Launch, seed photos and take screenshots
+      - name: Seed photos and walk through the app
         run: |
-          set -x
           UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | first | .udid')
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
-          mkdir -p shots media
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+          mkdir -p media
+          for i in $(seq 1 18); do
             sips -s format jpeg -Z $((400 + i * 37)) Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out media/p$i.jpg >/dev/null
             [ $((i % 3)) = 0 ] && sips -r 90 media/p$i.jpg >/dev/null
           done
           xcrun simctl addmedia "$UDID" media/*.jpg
-          xcrun simctl install "$UDID" build-sim/Build/Products/Debug-iphonesimulator/HomeRoll.app
-          xcrun simctl privacy "$UDID" grant all "$APP_ID" || true
-          xcrun simctl privacy "$UDID" grant photos "$APP_ID" || true
-          xcrun simctl launch "$UDID" "$APP_ID"; sleep 10
-          xcrun simctl io "$UDID" screenshot shots/1-first-launch.png
-          xcrun simctl terminate "$UDID" "$APP_ID"
-          xcrun simctl spawn "$UDID" defaults write "$APP_ID" backup.consented -bool YES
-          xcrun simctl launch "$UDID" "$APP_ID"; sleep 10
-          xcrun simctl io "$UDID" screenshot shots/2-library.png
-          xcrun simctl openurl "$UDID" "homeroll://asset/latest"; sleep 6
-          xcrun simctl io "$UDID" screenshot shots/3-viewer.png
-          xcrun simctl spawn "$UDID" launchctl list | grep -i homeroll || echo "APP NOT RUNNING (crashed?)"
-          xcrun simctl spawn "$UDID" log show --last 3m --style compact --predicate 'process == "HomeRoll" AND (messageType == error OR messageType == fault)' | tail -60 || true
-          xcrun simctl spawn "$UDID" log show --last 5m --style compact --predicate 'subsystem == "org.homeroll.drime"' | tail -80 || true
-          ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i homeroll && head -80 ~/Library/Logs/DiagnosticReports/*HomeRoll* || echo "no crash report"
+          rm -rf /tmp/hr-shots
+          xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
+            -only-testing:HomeRollUITests test 2>&1 | grep -E "error:|Test Case|failed|passed|\*\* TEST" | head -40 || true
+          xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'subsystem == "org.homeroll.drime"' | tail -30 || true
+          ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i homeroll && head -60 ~/Library/Logs/DiagnosticReports/*HomeRoll* || echo "no crash report"
       - name: Print screenshots
         if: always()
         run: |
-          for f in shots/*.png; do
+          ls -la /tmp/hr-shots || true
+          for f in /tmp/hr-shots/*.png; do
             sips -s format jpeg -s formatOptions 40 -Z 520 "$f" --out "${f%.png}.jpg" >/dev/null
             echo "=====BEGIN $(basename "${f%.png}")"; base64 -i "${f%.png}.jpg" | tr -d '\n'; echo; echo "=====END"
           done

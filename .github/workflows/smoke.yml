@@ -50,7 +50,7 @@ jobs:
             sips -s format jpeg -Z $((400 + i * 37)) Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out media/p$i.jpg >/dev/null
             [ $((i % 3)) = 0 ] && sips -r 90 media/p$i.jpg >/dev/null
           done
-          swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift App/Intelligence/CLIPEncoder.swift App/Intelligence/CLIPTokenizer.swift VisionCheck/*.swift -lsqlite3
+          swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift App/Intelligence/CLIPEncoder.swift App/Intelligence/CLIPTokenizer.swift App/Intelligence/VisionStore.swift VisionCheck/*.swift -lsqlite3
           ./vision-check --samples media
           xcrun simctl addmedia "$UDID" media/*.jpg media/receipt.png
           rm -rf /tmp/hr-shots

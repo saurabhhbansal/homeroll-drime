@@ -118,5 +118,8 @@ func arg(_ name: String) -> String? { args.firstIndex(of: name).map { args[$0 + 
 try clipChecks(merges: arg("--merges") ?? "Resources/clip-merges.txt", image: arg("--clip-image"), text: arg("--clip-text"),
                pictures: arg("--pictures"))
 
+// 9. Pipeline (no models): search scores, faces across a new analysis, people from the library
+pipelineChecks()
+
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

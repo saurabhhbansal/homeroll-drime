@@ -316,7 +316,7 @@ final class BackupEngine {
         let lid = a.localIdentifier
         let assetID = Ledger.shared.record(local: lid)?.assetID ?? PhotoIndex.assetID(forLocal: lid)
         let taken = a.creationDate ?? a.modificationDate ?? Date()
-        let folder = try await DrimeLayout.shared.monthFolder(taken)
+        let folder = try await DrimeLayout.shared.folder(for: lid)
 
         let photo = try await send(main, of: a, folder: folder, network: network, kind: "main", assetID: assetID)
         var live: Sent?
@@ -353,7 +353,8 @@ final class BackupEngine {
             Ledger.shared.save(r)
             return false
         }
-        let folder = try await DrimeLayout.shared.monthFolder(a.creationDate ?? Date())
+        // Next to the original, wherever that is (it may have been found in an older layout).
+        let folder = try await DrimeLayout.shared.folder(beside: r.entryID) ?? DrimeLayout.shared.folder(for: a.localIdentifier)
         let main = res.first { $0.type == (a.mediaType == .video ? .video : .photo) }
         let sent = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: r.assetID,
                                   name: Self.editedName(main?.originalFilename ?? r.name, full.originalFilename))
@@ -542,7 +543,8 @@ final class BackupEngine {
     }
 }
 
-/// Where backups go in Drime: "Camera uploads/<iPhone>/YYYY/MM", like Drime's app with "Organize by month".
+/// Where backups go in Drime, the way the library is already laid out there:
+/// a photo in one of the iPhone's albums goes to "Camera uploads/<iPhone>/<Album>/", everything else to "Camera uploads/<iPhone>/".
 @MainActor
 final class DrimeLayout {
     static let shared = DrimeLayout()
@@ -551,15 +553,48 @@ final class DrimeLayout {
     private(set) var root: DrimeEntry?
     private(set) var device = ""
     private var folders: [String: DrimeEntry] = [:]
+    /// Asset localIdentifier → folder name of the album it is filed under (rebuilt every run).
+    private var albumOf: [String: String] = [:]
 
     /// Finds "Camera uploads" and this iPhone's folder (an existing one from Drime's app if there is exactly one).
     func prepare(device preferred: String?) async throws {
         let api = DrimeAPI.shared
         if root == nil { root = try await api.folder(named: BackupEngine.cameraUploads, in: nil) }
         guard let root else { throw DrimeError.invalidResponse }
+        albumOf = await Task.detached(priority: .utility) { Self.albumFolders() }.value
         if let preferred, !preferred.isEmpty { device = preferred; return }
         let existing = try await api.children(of: root, type: "folder")
         device = existing.count == 1 ? existing[0].name : Self.defaultDeviceName
+    }
+
+    /// Which album folder each photo is filed under. A photo in several albums goes to the smallest
+    /// (the most specific one, e.g. "Paris 2024" rather than "Travel"); ties go alphabetically.
+    nonisolated static func albumFolders() -> [String: String] {
+        var albums: [(name: String, members: [String])] = []
+        let o = PHFetchOptions()
+        o.includeHiddenAssets = true
+        for sub in [PHAssetCollectionSubtype.albumRegular, .albumSyncedAlbum, .albumImported] {
+            PHAssetCollection.fetchAssetCollections(with: .album, subtype: sub, options: nil).enumerateObjects { c, _, _ in
+                let name = folderName(c.localizedTitle ?? "")
+                guard !name.isEmpty else { return }
+                var ids: [String] = []
+                PHAsset.fetchAssets(in: c, options: o).enumerateObjects { a, _, _ in ids.append(a.localIdentifier) }
+                if !ids.isEmpty { albums.append((name, ids)) }
+            }
+        }
+        albums.sort { $0.members.count != $1.members.count ? $0.members.count < $1.members.count
+                                                           : $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        var out: [String: String] = [:]
+        for a in albums { for id in a.members where out[id] == nil { out[id] = a.name } }
+        return out
+    }
+
+    /// An album title as a Drime folder name.
+    nonisolated static func folderName(_ title: String) -> String {
+        var n = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: "\\", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while n.hasPrefix(".") { n.removeFirst() }
+        return String(n.prefix(120))
     }
 
     static var defaultDeviceName: String {
@@ -575,10 +610,18 @@ final class DrimeLayout {
         return try await api.children(of: root, type: "folder").map(\.name).sorted()
     }
 
-    func monthFolder(_ date: Date) async throws -> Folder {
-        let c = Calendar.current.dateComponents([.year, .month], from: date)
-        let parts = [device, String(format: "%04d", c.year ?? 1970), String(format: "%02d", c.month ?? 1)]
+    /// "<iPhone>/<Album>" for a photo in an album, "<iPhone>" otherwise.
+    func folder(for localID: String) async throws -> Folder {
+        let parts = [device] + (albumOf[localID].map { [$0] } ?? [])
         return Folder(entry: try await folder(parts), path: parts.joined(separator: "/"))
+    }
+
+    /// The folder a file already backed up lives in (nil when it isn't known yet).
+    func folder(beside entryID: Int64) async throws -> Folder? {
+        guard let item = Ledger.shared.cloud[entryID] else { return nil }
+        let parts = item.folder.split(separator: "/").map(String.init)
+        guard !parts.isEmpty else { return nil }
+        return Folder(entry: try await folder(parts), path: item.folder)
     }
 
     private func folder(_ parts: [String]) async throws -> DrimeEntry {
@@ -636,5 +679,5 @@ final class DrimeLayout {
         return out
     }
 
-    func reset() { root = nil; device = ""; folders = [:] }
+    func reset() { root = nil; device = ""; folders = [:]; albumOf = [:] }
 }

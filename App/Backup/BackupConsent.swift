@@ -14,8 +14,8 @@ struct BackupConsentView: View {
                     .padding(.top, 24)
                 Text(String(localized: "Back up your photos to Drime?")).font(.title2.bold()).multilineTextAlignment(.center)
                 VStack(spacing: 8) {
-                    Text(String(localized: "Originals go to your Drime, organised like Drime’s own app:")).foregroundStyle(.secondary)
-                    Text(verbatim: "\(BackupEngine.cameraUploads) / \(DrimeLayout.defaultDeviceName) / 2026 / 09").font(.headline)
+                    Text(String(localized: "Originals go to your Drime, one folder per album:")).foregroundStyle(.secondary)
+                    Text(verbatim: "\(BackupEngine.cameraUploads) / \(DrimeLayout.defaultDeviceName) / \(String(localized: "Album"))").font(.headline)
                     if let count { Text(String(localized: "\(count.formatted()) photos and videos on this iPhone")).font(.subheadline).foregroundStyle(.secondary) }
                     Text(String(localized: "Photos Drime’s app already uploaded are recognised and not uploaded again."))
                         .font(.footnote).foregroundStyle(.secondary)

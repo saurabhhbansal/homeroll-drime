@@ -175,7 +175,7 @@ private struct DrimeSection: View {
                 }
             }
         } header: { Text("Drime") } footer: {
-            Text(String(localized: "Same layout as Drime’s own app (Camera uploads › iPhone › year › month). Photos it already uploaded are recognised by name, size and content hash and are not uploaded again."))
+            Text(String(localized: "Photos in an album go to Camera uploads › iPhone › album, everything else to Camera uploads › iPhone. Photos already in Drime are recognised by name, size and content hash and are not uploaded again."))
         }
         .task(id: connected) {
             guard connected else { return }

@@ -31,10 +31,6 @@ jobs:
           simulator="$(xcrun simctl list devices available -j | jq -er '
             .devices["com.apple.CoreSimulator.SimRuntime.iOS-26-4"]
             | map(select(.name | startswith("iPhone"))) | first | .udid')"
-          xcrun simctl bootstatus "$simulator" -b
-          sips -s format jpeg DrimeApp/Assets.xcassets/AppIcon.appiconset/CloudRoll.png \
-            --out "$RUNNER_TEMP/cloudroll-photo-fixture.jpg"
-          xcrun simctl addmedia "$simulator" "$RUNNER_TEMP/cloudroll-photo-fixture.jpg"
           xcodebuild -project CloudRoll.xcodeproj -scheme CloudRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$simulator" -parallel-testing-enabled NO \
             -resultBundlePath artifacts/CloudRoll.xcresult CODE_SIGNING_ALLOWED=NO test \

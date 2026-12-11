@@ -3,7 +3,9 @@ import XCTest
 final class CloudRollUITests: XCTestCase {
     @MainActor
     func testFullPhotosAccessLoadsSeededLibrary() {
+        continueAfterFailure = false
         let app = XCUIApplication()
+        app.launchArguments = ["--seed-permission-test-photo"]
         app.launch()
         app.resetAuthorizationStatus(for: .photos)
         if app.state != .notRunning { app.terminate() }
@@ -21,9 +23,7 @@ final class CloudRollUITests: XCTestCase {
         XCTAssertTrue(allow.waitForExistence(timeout: 15))
         allow.tap()
 
-        let grid = app.collectionViews["libraryGrid"]
-        XCTAssertTrue(grid.waitForExistence(timeout: 30))
-        XCTAssertTrue(grid.cells.firstMatch.waitForExistence(timeout: 10))
+        assertPhotoSelectionAvailable(in: app)
         let backup = app.tabBars.buttons["Backup"]
         XCTAssertTrue(backup.isHittable)
         backup.tap()
@@ -32,8 +32,18 @@ final class CloudRollUITests: XCTestCase {
         // Exercise the first launch with permission already granted, too.
         app.terminate()
         app.launch()
-        XCTAssertTrue(grid.waitForExistence(timeout: 30))
-        XCTAssertTrue(grid.cells.firstMatch.waitForExistence(timeout: 10))
+        assertPhotoSelectionAvailable(in: app)
+    }
+
+    @MainActor
+    private func assertPhotoSelectionAvailable(in app: XCUIApplication) {
+        let select = app.buttons["Select"]
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: select)
+        let result = XCTWaiter.wait(for: [enabled], timeout: 25)
+        XCTAssertEqual(result, .completed, app.debugDescription)
+        select.tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
     }
 
     @MainActor

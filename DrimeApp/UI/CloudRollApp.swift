@@ -41,6 +41,13 @@ struct CloudRollApp: App {
                 #endif
                 store.start()
             }
+            #if DEBUG && targetEnvironment(simulator)
+            .task(id: store.authorization) {
+                guard ProcessInfo.processInfo.arguments.contains("--seed-permission-test-photo"),
+                      store.authorization == .authorized else { return }
+                await seedPermissionTestPhoto()
+            }
+            #endif
             .onReceive(timer) { _ in store.checkTimeout(seconds: timeout) }
             .onChange(of: phase) { _, state in
                 #if DEBUG
@@ -73,6 +80,29 @@ struct CloudRollApp: App {
             }
         }
     }
+    #if DEBUG && targetEnvironment(simulator)
+    private func seedPermissionTestPhoto() async {
+        let defaults = UserDefaults.standard
+        let key = "simulator-permission-test-fixture"
+        if let id = defaults.string(forKey: key), PhotoLibrary.asset(id) != nil { return }
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 96)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 128, height: 96))
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let request = PHAssetChangeRequest.creationRequestForAsset(from: sample)
+                if let id = request.placeholderForCreatedAsset?.localIdentifier {
+                    defaults.set(id, forKey: key)
+                }
+            }
+            store.refreshLibrary()
+        } catch {
+            store.status = "Could not insert the simulator Photos fixture."
+        }
+    }
+    #endif
+
 }
 
 private struct ActivitySheet: UIViewControllerRepresentable {

@@ -160,15 +160,25 @@ final class FaceStore: @unchecked Sendable {
         }
     }
 
-    /// People with enough photos to be shown (and everyone named).
-    func shown(withHidden: Bool) -> [PersonRecord] {
-        allPeople().filter { (withHidden || !$0.hidden) && (!$0.name.isEmpty || assets(of: $0.id).count >= Self.minPhotos) }
+    /// Photos of a person that are still in the library. `visible`: the library's (not hidden) photos;
+    /// nil counts every photo with a face of theirs.
+    func count(of person: String, visible: Set<String>? = nil) -> Int {
+        let all = assets(of: person)
+        guard let visible else { return all.count }
+        return all.count <= visible.count ? all.filter(visible.contains).count : visible.intersection(all).count
+    }
+
+    /// People with enough photos to be shown (and everyone named). Deleted and hidden photos do not count
+    /// when `visible` is given.
+    func shown(withHidden: Bool, visible: Set<String>? = nil) -> [PersonRecord] {
+        allPeople().filter { (withHidden || !$0.hidden) && (!$0.name.isEmpty || count(of: $0.id, visible: visible) >= Self.minPhotos) }
     }
 
     /// People in a photo (shown ones only).
-    func people(in asset: String) -> [PersonRecord] {
+    func people(in asset: String, visible: Set<String>? = nil) -> [PersonRecord] {
         let ids = Set(faces(of: asset).compactMap(\.person))
-        return ids.compactMap { person($0) }.filter { !$0.name.isEmpty || assets(of: $0.id).count >= Self.minPhotos }
+        return ids.compactMap { person($0) }.filter { !$0.name.isEmpty || count(of: $0.id, visible: visible) >= Self.minPhotos }
+            .sorted { $0.name.isEmpty != $1.name.isEmpty ? !$0.name.isEmpty : $0.id < $1.id }
     }
 
     @discardableResult
@@ -221,10 +231,11 @@ final class FaceStore: @unchecked Sendable {
         update([f])
     }
 
-    /// The face to show for a person: the chosen key photo, else the biggest, most frontal one.
-    func coverFace(_ person: String) -> FaceRecord? {
+    /// The face to show for a person: the chosen key photo, else the biggest, most frontal one
+    /// (from the photos in `visible`, when given).
+    func coverFace(_ person: String, visible: Set<String>? = nil) -> FaceRecord? {
         let p = self.person(person)
-        let mine = allFaces().filter { $0.person == person }
+        let mine = allFaces().filter { $0.person == person && (visible?.contains($0.asset) ?? true) }
         if let c = p?.coverAsset, let f = mine.first(where: { $0.asset == c }) { return f }
         return mine.max { ($0.face.w * $0.face.quality) < ($1.face.w * $1.face.quality) }
     }

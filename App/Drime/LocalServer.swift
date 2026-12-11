@@ -87,18 +87,21 @@ final class LocalServer {
         case "map": return try json(markers(index.months.values.flatMap { $0 }))
         case "people":
             let faces = FaceStore.shared
+            let visible = visibleIDs
             if p.count == 1 {
+                // photos deleted from the library or hidden do not count towards a person
                 let withHidden = q["withHidden"] == "true"
-                let list = faces.shown(withHidden: withHidden).sorted(by: personOrder)
-                return try json(["people": list.map(personJSON), "total": list.count,
-                                 "hidden": faces.shown(withHidden: true).filter(\.hidden).count])
+                let all = faces.shown(withHidden: true, visible: visible)
+                let counts = Dictionary(all.map { ($0.id, faces.count(of: $0.id, visible: visible)) }, uniquingKeysWith: { a, _ in a })
+                let list = all.filter { withHidden || !$0.hidden }.sorted { personOrder($0, $1, counts) }
+                return try json(["people": list.map(personJSON), "total": list.count, "hidden": all.filter(\.hidden).count])
             }
             guard let person = faces.person(p[1]) else { throw Failure.notFound }
             if p.count == 2 { return try json(personJSON(person)) }
             switch p[2] {
-            case "statistics": return try json(["assets": visibleCount(faces.assets(of: person.id))])
+            case "statistics": return try json(["assets": faces.count(of: person.id, visible: visible)])
             case "thumbnail":
-                guard let d = await PersonThumbs.jpeg(person.id) else { throw Failure.notFound }
+                guard let d = await PersonThumbs.jpeg(person.id, visible: visible) else { throw Failure.notFound }
                 return d
             default: throw Failure.notFound
             }
@@ -306,7 +309,7 @@ final class LocalServer {
             "createdAt": f.string(from: it.taken) + ".000Z", "updatedAt": f.string(from: it.taken) + ".000Z",
             "thumbhash": it.token, "visibility": it.asset.isHidden ? "archive" : "timeline", "isTrashed": false,
             "exifInfo": exif, "ownerId": owner,
-            "people": FaceStore.shared.people(in: it.asset.id).filter { !$0.hidden }.map(personJSON)
+            "people": FaceStore.shared.people(in: it.asset.id, visible: visibleIDs).filter { !$0.hidden }.map(personJSON)
         ]
         if it.width > 0 { d["width"] = it.width; d["height"] = it.height }
         if let ms = it.asset.durationMs { d["duration"] = ms }
@@ -393,17 +396,21 @@ final class LocalServer {
         return d
     }
 
-    /// Favorites, then named people, then by number of photos (like Photos).
-    private func personOrder(_ a: PersonRecord, _ b: PersonRecord) -> Bool {
+    /// Favorites, then named people, then by number of photos (like Photos); stable for equal ones.
+    private func personOrder(_ a: PersonRecord, _ b: PersonRecord, _ counts: [String: Int]) -> Bool {
         if a.favorite != b.favorite { return a.favorite }
         if a.name.isEmpty != b.name.isEmpty { return !a.name.isEmpty }
-        let na = FaceStore.shared.assets(of: a.id).count, nb = FaceStore.shared.assets(of: b.id).count
-        return na != nb ? na > nb : a.name.localizedStandardCompare(b.name) == .orderedAscending
+        let na = counts[a.id] ?? 0, nb = counts[b.id] ?? 0
+        if na != nb { return na > nb }
+        let byName = a.name.localizedStandardCompare(b.name)
+        return byName != .orderedSame ? byName == .orderedAscending : a.id < b.id
     }
 
-    private func visibleCount(_ ids: Set<String>) -> Int {
-        let hidden = Set(index.hiddenIDs)
-        return ids.filter { index.items[$0] != nil && !hidden.contains($0) }.count
+    /// The photos People counts: in the library and not hidden (kept until the library changes).
+    private var visibleCache: (version: Int, ids: Set<String>) = (-1, [])
+    var visibleIDs: Set<String> {
+        if visibleCache.version != index.version { visibleCache = (index.version, VisionIndexer.library()) }
+        return visibleCache.ids
     }
 
     private func markers(_ ids: [String]) -> [[String: Any]] {

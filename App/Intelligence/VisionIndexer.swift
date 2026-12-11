@@ -149,11 +149,17 @@ final class VisionIndexer {
             .sorted { $0.taken > $1.taken }
     }
 
-    /// Group new faces into people (off the main thread).
+    /// Group new faces into people (off the main thread). Faces of deleted or hidden photos take no part.
     private func cluster() async {
         clusteredOnce = true
-        let r = await Task.detached(priority: .utility) { PeopleClusterer.run() }.value
+        let library = Self.library()
+        let r = await Task.detached(priority: .utility) { PeopleClusterer.run(library: library) }.value
         Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged")
+    }
+
+    /// The photos People counts: in the library and not hidden.
+    static func library() -> Set<String> {
+        Set(PhotoIndex.shared.items.keys).subtracting(PhotoIndex.shared.hiddenIDs)
     }
 
     /// Not analyzed with the current analyzer, or analyzed before the face model (or the picture model) was there.

@@ -121,6 +121,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             self.tagged = built.tags
             self.builtLedger = revision
             self.ready = true
+            Log.note("index built: auth=\(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue) canRead=\(canRead) items=\(built.items.count) months=\(built.months.count) hidden=\(built.hidden.count)")
             self.version += 1
         }
     }

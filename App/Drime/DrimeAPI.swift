@@ -496,3 +496,10 @@ struct AnyDecodable: Decodable {
         init?(intValue: Int) { self.intValue = intValue; stringValue = String(intValue) }
     }
 }
+
+import os
+/// Diagnostics in the system log (Console.app, subsystem org.homeroll.drime) – no personal data.
+enum Log {
+    static let logger = Logger(subsystem: "org.homeroll.drime", category: "library")
+    static func note(_ s: String) { logger.notice("\(s, privacy: .public)") }
+}

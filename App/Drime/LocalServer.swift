@@ -25,6 +25,7 @@ final class LocalServer {
 
     func handle(_ path: String, query: [String: String], method: String, body: Data?) async throws -> Data {
         await index.settled()
+        if path.hasPrefix("timeline") || path == "users/me" { Log.note("\(method) \(path) \(query) months=\(index.months.count)") }
         let f = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         let p = path.split(separator: "/").map(String.init)
         switch method {

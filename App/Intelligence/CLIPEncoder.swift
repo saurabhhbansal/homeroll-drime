@@ -20,7 +20,9 @@ final class CLIPEncoder: @unchecked Sendable {
     }()
 
     private let imageURL: URL, textURL: URL, mergesURL: URL
-    private let lock = NSLock()
+    // separate locks: a search must not wait for the picture being analyzed
+    private let imageLock = NSLock()
+    private let textLock = NSLock()
     private var imageModel: MLModel?
     private var textModel: MLModel?
     private var tokenizer: CLIPTokenizer?
@@ -36,12 +38,12 @@ final class CLIPEncoder: @unchecked Sendable {
     }
 
     /// The text model is big: loaded on the first search, released when the app is in the background.
-    func unloadText() { lock.withLock { textModel = nil } }
+    func unloadText() { textLock.withLock { textModel = nil } }
 
     // MARK: Pictures
 
     func embed(image cg: CGImage) -> [Float]? {
-        lock.withLock {
+        imageLock.withLock {
             if imageModel == nil { imageModel = Self.load(imageURL) }
             guard let model = imageModel,
                   let input = model.modelDescription.inputDescriptionsByName.first(where: { $0.value.imageConstraint != nil }),
@@ -57,7 +59,7 @@ final class CLIPEncoder: @unchecked Sendable {
     // MARK: Text
 
     func embed(text: String) -> [Float]? {
-        lock.withLock {
+        textLock.withLock {
             if tokenizer == nil { tokenizer = try? CLIPTokenizer(merges: mergesURL) }
             if textModel == nil { textModel = Self.load(textURL) }
             guard let tokenizer, let model = textModel,

@@ -123,7 +123,7 @@ final class VisionIndexer {
             FaceStore.shared.put(asset: id, faces)
             if faces.contains(where: \.usable) { newFaces += 1 }
             done += 1; sinceExport += 1
-            if done % 25 == 0 { refreshCounts(); revision += 1 }
+            if done % 25 == 0 { refreshCounts(); revision += 1; Log.note("analysis: \(done) of \(todo.count)") }
             if done % 500 == 0 { await cluster(); if await VisionSync.export() { sinceExport = 0 } }
         }
         // after an expired night run the rest waits for the next start (iOS wants the task to end quickly)
@@ -202,10 +202,8 @@ final class VisionIndexer {
         let size = CGSize(width: VisionAnalyzer.edge, height: VisionAnalyzer.edge)
         return await withCheckedContinuation { c in
             let once = Once()
-            PHImageManager.default().requestImage(for: a, targetSize: size, contentMode: .aspectFit, options: o) { img, info in
-                // fastFormat may call twice; take the first final answer
-                let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
-                if degraded && mode == .highQualityFormat { return }
+            // synchronous = false with these modes calls back once; `once` guards against a second call anyway
+            PHImageManager.default().requestImage(for: a, targetSize: size, contentMode: .aspectFit, options: o) { img, _ in
                 if once.take() { c.resume(returning: img) }
             }
         }

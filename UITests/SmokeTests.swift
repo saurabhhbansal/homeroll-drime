@@ -63,16 +63,17 @@ final class SmokeTests: XCTestCase {
         shot("8-years")
 
         // On-device search: the seeded receipt is found by the text in it, and under Receipts
-        sleep(20)   // analysis of the sample photos (foreground, recent photos)
+        sleep(100)  // analysis of the sample photos (the simulator has no Neural Engine: a few seconds per photo)
         if tapFirst([app.buttons["Search"], app.buttons["Suche"], app.buttons["Suchen"]], timeout: 5) {
             sleep(2)
             let field = app.searchFields.firstMatch.exists ? app.searchFields.firstMatch : app.textFields.firstMatch
             if field.waitForExistence(timeout: 5) {
                 field.tap()
+                _ = tapFirst([app.buttons["Continue"]], timeout: 2)   // keyboard tip
                 field.typeText("grand total")
                 sleep(4)
                 shot("9-search-text")
-                if let clear = [app.buttons["Clear text"], app.buttons["Text löschen"]].first(where: { $0.exists }) { clear.tap() }
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
                 field.typeText("receipt")
                 sleep(4)
                 shot("9b-search-receipt")

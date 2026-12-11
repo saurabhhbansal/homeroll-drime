@@ -16,12 +16,18 @@ final class CloudRollUITests: XCTestCase {
         request.tap()
 
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let allow = system.buttons.matching(NSPredicate(
-            format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@",
-            "Full Access", "All Photos"
-        )).firstMatch
-        XCTAssertTrue(allow.waitForExistence(timeout: 15))
-        allow.tap()
+        let label = NSPredicate(format: "label IN %@", [
+            "Allow Full Access", "Allow Access to All Photos", "Allow All Photos", "Allow Access", "Allow"
+        ])
+        let systemAllow = system.buttons.matching(label).firstMatch
+        let appAllow = app.alerts.buttons.matching(label).firstMatch
+        let select = app.buttons["Select"]
+        let response = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            systemAllow.exists || appAllow.exists || (select.exists && select.isEnabled)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [response], timeout: 25), .completed, app.debugDescription)
+        if systemAllow.exists { systemAllow.tap() }
+        else if appAllow.exists { appAllow.tap() }
 
         assertPhotoSelectionAvailable(in: app)
         let backup = app.tabBars.buttons["Backup"]

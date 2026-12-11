@@ -42,7 +42,7 @@ final class SmokeTests: XCTestCase {
                 // Auto (magic wand), then Done (✓): saved into Photos as an edit of the same photo
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.775)).tap()
                 sleep(1)
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.775)).tap()   // second tap switches Auto on
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.775)).tap()   // selected tool is centred; tapping it switches Auto on
                 sleep(2)
                 shot("5a-auto")
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.105)).tap()

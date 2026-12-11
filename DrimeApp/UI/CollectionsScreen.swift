@@ -96,7 +96,11 @@ struct BackupScreen: View {
                             store.connect(token, root: root)
                             token = ""
                         }
-                        .disabled(token.isEmpty || store.progress != nil)
+                        .disabled(!store.hasSecureStorage || token.isEmpty || store.progress != nil)
+                        if !store.hasSecureStorage {
+                            Text("Drime and Hidden require access to the iOS Keychain. If you sideloaded CloudRoll, check the signing setup.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                         Text("Create a personal token in Drime Settings › Developers with file and folder access for your own account.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }

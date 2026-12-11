@@ -48,8 +48,12 @@ enum Secrets {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw RollError.locked }
     }
 
-    static func localQuarantineKey() throws -> SymmetricKey {
-        if let bytes = try read(quarantineKey) { return SymmetricKey(data: bytes) }
+    static func localQuarantineKey(createIfMissing: Bool) throws -> SymmetricKey {
+        if let bytes = try read(quarantineKey) {
+            guard bytes.count == 32 else { throw RollError.integrity }
+            return SymmetricKey(data: bytes)
+        }
+        guard createIfMissing else { throw RollError.locked }
         let key = SymmetricKey(size: .bits256)
         try save(key.withUnsafeBytes { Data($0) }, name: quarantineKey)
         return key

@@ -42,6 +42,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     private(set) var isLoadingLibrary = false
     private(set) var galleryRevision = UUID()
+    private(set) var hasSecureStorage = false
     var email: String?
     var quota: CloudQuota?
     var status: String?
@@ -120,15 +121,17 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             try files.createDirectory(at: work, withIntermediateDirectories: true,
                                       attributes: [.protectionKey: FileProtectionType.complete])
             workBase = work
-            ledger = try AssetLedger(file: app.appendingPathComponent("library.sqlite"),
-                                     privacyKey: Secrets.localQuarantineKey())
+            let opened = try AssetLedger(file: app.appendingPathComponent("library.sqlite"))
+            ledger = opened
+            hasSecureStorage = opened.privacyKey != nil
             refreshLibrary()
-            if let bytes = try Secrets.read(Secrets.token), let token = String(data: bytes, encoding: .utf8) {
+            if hasSecureStorage, let bytes = try? Secrets.read(Secrets.token),
+               let token = String(data: bytes, encoding: .utf8) {
                 connect(token, root: rootName)
             }
         } catch {
             initialized = false
-            status = RollError.message(error)
+            status = "Could not open the protected library. Reopen CloudRoll while the iPhone is unlocked."
         }
     }
 
@@ -226,6 +229,10 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     func connect(_ input: String, root name: String) {
+        guard hasSecureStorage else {
+            status = "Drime and Hidden require access to the iOS Keychain."
+            return
+        }
         let token = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty, !token.contains(where: { $0.isWhitespace }),
@@ -296,7 +303,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         let folders = try await normal.cloud.children(of: normal.root)
         let withheld = Set(folders.compactMap { folder -> UUID? in
             guard let id = UUID(uuidString: folder.name),
-                  quarantined.contains(ledger.fingerprint(id.uuidString)) else { return nil }
+                  ledger.isQuarantined(id.uuidString, in: quarantined) else { return nil }
             return id
         })
         for record in try await normal.records(work: work, excluding: withheld) {
@@ -304,7 +311,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         }
         try Task.checkCancellation()
         let latestQuarantine = try ledger.quarantined()
-        records = result.filter { !latestQuarantine.contains(ledger.fingerprint($0.key.uuidString)) }
+        records = result.filter { !ledger.isQuarantined($0.key.uuidString, in: latestQuarantine) }
         refreshLibrary()
     }
 
@@ -439,7 +446,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     private func tryIsQuarantined(_ id: String, ledger: AssetLedger) throws -> Bool {
-        try ledger.quarantined().contains(ledger.fingerprint(id))
+        try ledger.isQuarantined(id, in: ledger.quarantined())
     }
 
     func prepareProxy(_ item: GalleryItem, edge: Int, quality: Double) {
@@ -834,7 +841,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         guard unlocked, let ledger, let withheld = try? ledger.quarantined() else { return [] }
         let archived = Set(vaultItems.compactMap(\.localSource))
         return PhotoLibrary.assets().filter {
-            withheld.contains(ledger.fingerprint($0.localIdentifier))
+            ledger.isQuarantined($0.localIdentifier, in: withheld)
                 && !archived.contains($0.localIdentifier) && !PhotoLibrary.isProxy($0)
         }
     }

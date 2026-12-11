@@ -6,7 +6,7 @@ import CryptoKit
 /// checks cancellation while enumerating and cannot replace a newer snapshot.
 actor GalleryLoader {
     func load(canReadPhotos: Bool, mappings: [LocalMapping], quarantined: Set<String>,
-              records: [UUID: NormalRecord], accountId: Int64?, key: SymmetricKey) throws -> [GalleryItem] {
+              records: [UUID: NormalRecord], accountId: Int64?, key: SymmetricKey?) throws -> [GalleryItem] {
         try Task.checkCancellation()
         let accountMappings = mappings.filter { $0.account == accountId }
         let mapped = Set(accountMappings.flatMap { [$0.source, $0.replacement, $0.restored].compactMap { $0 } })
@@ -21,8 +21,7 @@ actor GalleryLoader {
                 autoreleasepool {
                     let asset = assets.object(at: index)
                     let id = asset.localIdentifier
-                    guard quarantined.isEmpty ||
-                          !quarantined.contains(AssetLedger.fingerprint(id, using: key)) else { return }
+                    guard !AssetLedger.isQuarantined(id, in: quarantined, using: key) else { return }
                     if mapped.contains(id) {
                         byId[id] = asset
                     } else if !PhotoLibrary.isProxy(asset) {
@@ -42,7 +41,7 @@ actor GalleryLoader {
         }
         for (id, record) in records where !logical.contains(id) {
             try Task.checkCancellation()
-            if !quarantined.contains(AssetLedger.fingerprint(id.uuidString, using: key)) {
+            if !AssetLedger.isQuarantined(id.uuidString, in: quarantined, using: key) {
                 result.append(GalleryItem(id: id.uuidString, local: nil, record: record, mapping: nil))
             }
         }

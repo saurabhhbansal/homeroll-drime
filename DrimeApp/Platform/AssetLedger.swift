@@ -22,10 +22,9 @@ struct LocalMapping: Codable {
 @MainActor
 final class AssetLedger {
     private let db: OpaquePointer
-    let privacyKey: SymmetricKey
+    private(set) var privacyKey: SymmetricKey?
 
-    init(file: URL, privacyKey: SymmetricKey) throws {
-        self.privacyKey = privacyKey
+    init(file: URL) throws {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(file.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK,
               let handle else {
@@ -33,21 +32,20 @@ final class AssetLedger {
             throw RollError.invalidResponse
         }
         db = handle
-        do {
-            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
-            try execute("""
-                PRAGMA synchronous=FULL;
-                PRAGMA secure_delete=ON;
-                CREATE TABLE IF NOT EXISTS local_mapping (
-                  account INTEGER NOT NULL, id TEXT NOT NULL, value BLOB NOT NULL,
-                  PRIMARY KEY (account, id)
-                );
-                CREATE TABLE IF NOT EXISTS quarantine (subject TEXT PRIMARY KEY);
-                """)
-        } catch {
-            sqlite3_close(handle)
-            throw error
-        }
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+        try execute("""
+            PRAGMA synchronous=FULL;
+            PRAGMA secure_delete=ON;
+            CREATE TABLE IF NOT EXISTS local_mapping (
+              account INTEGER NOT NULL, id TEXT NOT NULL, value BLOB NOT NULL,
+              PRIMARY KEY (account, id)
+            );
+            CREATE TABLE IF NOT EXISTS quarantine (subject TEXT PRIMARY KEY);
+            """)
+        let emptyQuarantine = try quarantined().isEmpty
+        privacyKey = try? Secrets.localQuarantineKey(createIfMissing: emptyQuarantine)
+        // If a protected catalog already exists, losing access to its key must not reveal its assets.
+        guard privacyKey != nil || emptyQuarantine else { throw RollError.locked }
     }
 
     deinit { sqlite3_close(db) }
@@ -92,11 +90,17 @@ final class AssetLedger {
         }
     }
 
-    func fingerprint(_ label: String) -> String {
-        Self.fingerprint(label, using: privacyKey)
+    func isQuarantined(_ label: String, in subjects: Set<String>) -> Bool {
+        Self.isQuarantined(label, in: subjects, using: privacyKey)
     }
 
-    nonisolated static func fingerprint(_ label: String, using key: SymmetricKey) -> String {
+    nonisolated static func isQuarantined(_ label: String, in subjects: Set<String>, using key: SymmetricKey?) -> Bool {
+        guard !subjects.isEmpty else { return false }
+        guard let key else { return true }
+        return subjects.contains(fingerprint(label, using: key))
+    }
+
+    private nonisolated static func fingerprint(_ label: String, using key: SymmetricKey) -> String {
         FileDigest.hex(HMAC<SHA256>.authenticationCode(for: Data(label.utf8), using: key))
     }
 
@@ -116,13 +120,14 @@ final class AssetLedger {
     }
 
     func quarantine(local: String, related: [LocalMapping]) throws {
+        guard let privacyKey else { throw RollError.locked }
         try execute("BEGIN IMMEDIATE")
         do {
             let subjects = [local] + related.flatMap { [$0.source, $0.replacement, $0.restored, $0.asset.uuidString].compactMap { $0 } }
             let statement = try prepare("INSERT OR IGNORE INTO quarantine VALUES (?)")
             defer { sqlite3_finalize(statement) }
             for subject in subjects {
-                guard sqlite3_bind_text(statement, 1, fingerprint(subject), -1, transient) == SQLITE_OK,
+                guard sqlite3_bind_text(statement, 1, Self.fingerprint(subject, using: privacyKey), -1, transient) == SQLITE_OK,
                       sqlite3_step(statement) == SQLITE_DONE,
                       sqlite3_reset(statement) == SQLITE_OK else { throw RollError.invalidResponse }
             }

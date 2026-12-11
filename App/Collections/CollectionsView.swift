@@ -114,7 +114,7 @@ struct CollectionsView: View {
     @AppStorage("cardSize") private var cardSize = 1
     @AppStorage("albumSort") private var albumSortRaw = AlbumSort.modified.rawValue
     @State private var editPinned = false
-    @State private var reorder = false
+    @State private var reordering = false
     @State private var newAlbum = false
     @State private var showAccount = false
     @State private var createMemory = false
@@ -131,14 +131,10 @@ struct CollectionsView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
-                    Color.clear.frame(height: 64)
-                    ForEach(order, id: \.self) { sec in sectionView(sec) }
-                }
-                .padding(.bottom, 120)
+            Group {
+                // Photos reorders in place: the page turns into a list of the section names
+                if reordering { reorderList.transition(.opacity) } else { sectionsScroll.transition(.opacity) }
             }
-            .scrollIndicators(.hidden)
             .background(Color.appBackground)
             .overlay(alignment: .top) {
                 header.padding(.bottom, 26).background(alignment: .top) { TopBlur() }
@@ -166,21 +162,72 @@ struct CollectionsView: View {
         .onChange(of: app.pendingRoute) { _, r in
             guard let r else { return }
             app.pendingRoute = nil
+            if reordering { endReorder() }
             path = NavigationPath(); path.append(r)
         }
         .onChange(of: timeline.totalCount) { Task { await memories.rebuild(timeline: timeline, server: model.memories) } }
         .task(id: timeline.version) { await rebuildDerived() }
         .sheet(isPresented: $editPinned) { PinnedEditor(raw: $pinnedRaw) }
-        .sheet(isPresented: $reorder) { SectionOrderEditor(raw: $orderRaw) }
         .sheet(isPresented: $newAlbum) { NewAlbumSheet() }
         .sheet(isPresented: $createMemory) { CreateMemorySheet() }
         .sheet(isPresented: $showAccount) {
             AccountSheet(name: model.userName) { await model.load(); await timeline.reload(); await timeline.loadAll() }
         }
+        .onDisappear { if reordering { endReorder() } }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
         .onReceive(NotificationCenter.default.publisher(for: .notFeaturedChanged)) { _ in
             Task { await model.load(); await memories.rebuild(timeline: timeline, server: model.memories, force: true) }
         }
+    }
+
+    private var sectionsScroll: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 30) {
+                Color.clear.frame(height: 64)
+                ForEach(order, id: \.self) { sec in sectionView(sec) }
+                // like Photos: a blue "Reorder" at the end of the page
+                Button(String(localized: "Neu anordnen")) { startReorder() }
+                    .font(.system(size: 17)).foregroundStyle(.blue)
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16).padding(.top, -8)
+            }
+            .padding(.bottom, 120)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    // MARK: Neu anordnen (in place, like Photos)
+
+    /// The section names (≈ 21 pt bold, 55 pt rows) with drag handles; "…" and the avatar become one blue ✓,
+    /// the tab bar hides (RootView honours `AppModel.hideTabBar`).
+    private var reorderList: some View {
+        List {
+            ForEach(order, id: \.self) { s in
+                Text(s.title).font(.system(size: 21, weight: .bold))
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+                    .listRowBackground(Color.appBackground)
+            }
+            .onMove { from, to in
+                var l = order; l.move(fromOffsets: from, toOffset: to)
+                orderRaw = l.map(\.rawValue).joined(separator: ",")
+            }
+        }
+        .listStyle(.plain)
+        .environment(\.editMode, .constant(.active))
+        .environment(\.defaultMinListRowHeight, 55)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.top, 72, for: .scrollContent)
+        .contentMargins(.bottom, 40, for: .scrollContent)
+    }
+
+    private func startReorder() {
+        app.hideTabBar = true
+        withAnimation(.snappy(duration: 0.3)) { reordering = true }
+    }
+
+    private func endReorder() {
+        app.hideTabBar = false
+        withAnimation(.snappy(duration: 0.3)) { reordering = false }
     }
 
     @ViewBuilder private func sectionView(_ sec: Sec) -> some View {
@@ -207,34 +254,47 @@ struct CollectionsView: View {
         HStack(alignment: .top) {
             Text(String(localized: "Sammlungen")).font(.system(size: 34, weight: .bold))
             Spacer()
-            HStack(spacing: 12) {
-                Menu {
-                    Section {
-                        // like Photos: a palette that shows the current layout and keeps the menu open
-                        Picker(String(localized: "Layout"), selection: Binding(get: { cardSize },
-                                                                               set: { v in withAnimation(.spring(duration: 0.4, bounce: 0.1)) { cardSize = v } })) {
-                            Label(String(localized: "Memories Large"), systemImage: "rectangle.grid.1x2.fill").tag(2)
-                            Label(String(localized: "Compact"), systemImage: "square.grid.3x3.fill").tag(1)
-                            Label(String(localized: "Large"), systemImage: "square.grid.2x2.fill").tag(0)
-                        }
-                        .pickerStyle(.palette)
-                        .menuActionDismissBehavior(.disabled)
-                    }
-                    Button(String(localized: "Alle einblenden")) { withAnimation(.snappy) { collapsedRaw = "" } }
-                    Button(String(localized: "Alle reduzieren")) {
-                        withAnimation(.snappy) { collapsedRaw = Sec.allCases.map(\.title).joined(separator: "|") }
-                    }
-                    Divider()
-                    Button(String(localized: "Neu anordnen")) { reorder = true }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(.rect)
+            if reordering {
+                // "…" and the avatar merge into one blue ✓ that ends reordering
+                Button { endReorder() } label: {
+                    Image(systemName: "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 44, height: 44).contentShape(.circle)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
-                // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
-                Button { showAccount = true } label: { AccountAvatar(name: model.userName, size: 44) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Account"))
+                .buttonStyle(.plain)
+                .glassEffect(.regular.tint(.blue).interactive(), in: .circle)
+                .accessibilityLabel(String(localized: "Fertig"))
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            } else {
+                HStack(spacing: 12) {
+                    Menu {
+                        Section {
+                            // like Photos: a palette that shows the current layout and keeps the menu open
+                            Picker(String(localized: "Layout"), selection: Binding(get: { cardSize },
+                                                                                   set: { v in withAnimation(.spring(duration: 0.4, bounce: 0.1)) { cardSize = v } })) {
+                                Label(String(localized: "Memories Large"), systemImage: "rectangle.grid.1x2.fill").tag(2)
+                                Label(String(localized: "Compact"), systemImage: "square.grid.3x3.fill").tag(1)
+                                Label(String(localized: "Large"), systemImage: "square.grid.2x2.fill").tag(0)
+                            }
+                            .pickerStyle(.palette)
+                            .menuActionDismissBehavior(.disabled)
+                        }
+                        Button(String(localized: "Alle einblenden")) { withAnimation(.snappy) { collapsedRaw = "" } }
+                        Button(String(localized: "Alle reduzieren")) {
+                            withAnimation(.snappy) { collapsedRaw = Sec.allCases.map(\.title).joined(separator: "|") }
+                        }
+                        Divider()
+                        Button(String(localized: "Neu anordnen")) { startReorder() }
+                    } label: {
+                        Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(.rect)
+                    }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
+                    Button { showAccount = true } label: { AccountAvatar(name: model.userName, size: 44) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Account"))
+                }
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
         .padding(.horizontal, 16)

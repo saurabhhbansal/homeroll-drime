@@ -175,33 +175,6 @@ struct PinnedEditor: View {
     }
 }
 
-/// „Neu anordnen“ der Abschnitte.
-struct SectionOrderEditor: View {
-    @Binding var raw: String
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let saved = raw.split(separator: ",").compactMap { Sec(rawValue: String($0)) }
-        let order = saved + Sec.allCases.filter { !saved.contains($0) }
-        NavigationStack {
-            List {
-                ForEach(order, id: \.self) { s in Text(s.title).font(.system(size: 19, weight: .semibold)) }
-                    .onMove { from, to in
-                        var l = order; l.move(fromOffsets: from, toOffset: to)
-                        raw = l.map(\.rawValue).joined(separator: ",")
-                    }
-            }
-            .environment(\.editMode, .constant(.active))
-            .navigationTitle(String(localized: "Neu anordnen"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button(String(localized: "Standard")) { raw = "" } }
-                ToolbarItem(placement: .topBarTrailing) { Button(String(localized: "Fertig")) { dismiss() }.bold() }
-            }
-        }
-    }
-}
-
 /// Tippen auf „Angepinnt >“: alle angepinnten Einträge groß.
 struct PinnedScreen: View {
     let items: [PinItem]

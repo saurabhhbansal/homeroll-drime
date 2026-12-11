@@ -189,6 +189,8 @@ final class AppModel {
     var tabsExpanded = false
     /// The "All" grid rests at its newest end: Apple shows the full tab bar and "N Items" only there.
     var libraryAtBottom = true
+    /// Collections is being reordered in place: Photos hides the bottom tab bar meanwhile (RootView honours this).
+    var hideTabBar = false
 
     /// Kachel, in die die Einzelansicht beim Schließen zurückzoomt.
     var zoomID = ""

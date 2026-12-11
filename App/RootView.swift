@@ -195,7 +195,8 @@ private struct SpringLoad: ViewModifier {
                         try? await Task.sleep(for: .milliseconds(600))
                         guard hovering == t, app.tab != t else { return }
                         UISelectionFeedbackGenerator().selectionChanged()
-                        withAnimation(.snappy) { app.tab = t; app.tabsExpanded = false }
+                        // like Photos: the content cuts over; only the selection lens slides (TabSwitcher)
+                        app.tab = t; app.tabsExpanded = false
                     }
                 }
             }
@@ -347,17 +348,30 @@ extension Color {
 private struct TabSwitcher: View {
     @Environment(AppModel.self) private var app
     @Namespace private var sel
+    /// Where the selection lens sits. Photos cuts the content over in one frame and animates only the lens,
+    /// so the tab itself changes without animation and the lens follows it on its own.
+    @State private var lens: Tab?
+    private static let slide = Animation.snappy(duration: 0.3)
+
     var body: some View {
         HStack(spacing: 0) {
             item(.library, "photo.on.rectangle.angled", String(localized: "Mediathek"))
             item(.collections, "square.stack.fill", String(localized: "Sammlungen"))
         }
         .padding(.horizontal, 1).padding(.vertical, 3.75)   // 192 × 61.5 pt like Photos
+        .onAppear { lens = app.tab }
+        // tab changed elsewhere (spring-loading, links): the lens slides after it
+        .onChange(of: app.tab) { _, t in
+            if lens != t { withAnimation(Self.slide) { lens = t } }
+        }
     }
 
     private func item(_ t: Tab, _ icon: String, _ title: String) -> some View {
-        let on = app.tab == t
-        return Button { withAnimation(.snappy) { app.tab = t; app.tabsExpanded = false } } label: {
+        let on = (lens ?? app.tab) == t
+        return Button {
+            withAnimation(Self.slide) { lens = t }
+            app.tab = t; app.tabsExpanded = false   // no animation: the content cuts over
+        } label: {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 21, weight: .medium))
                 Text(title).font(.system(size: 11, weight: .medium))

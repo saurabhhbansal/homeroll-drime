@@ -86,7 +86,8 @@ final class VisionIndexer {
 
     private var charging: Bool {
         let s = UIDevice.current.batteryState
-        return s == .charging || s == .full
+        // the simulator reports .unknown; a real iPhone never does once monitoring is on
+        return s == .charging || s == .full || s == .unknown
     }
 
     /// Never in Low Power Mode or when the iPhone is hot.
@@ -102,6 +103,7 @@ final class VisionIndexer {
         defer { running = false; refreshCounts() }
         let everything = background || charging
         var todo = candidates()
+        Log.note("analysis: \(todo.count) due, \(everything ? "all" : "recent only")")
         if !everything {
             // On battery with the app open: only what was taken lately (it is what people search for first).
             let recent = Date().addingTimeInterval(-30 * 86_400)
@@ -115,6 +117,7 @@ final class VisionIndexer {
             guard let picture = await Self.picture(it) else { failed.insert(id); continue }
             let (image, orientation) = picture
             let priority: TaskPriority = everything ? .utility : .background
+            let started = Date()
             let result = await Task.detached(priority: priority) { try? VisionAnalyzer.analyze(image, orientation: orientation) }.value
             guard let result else { failed.insert(id); continue }
             let faces = result.faces
@@ -123,6 +126,7 @@ final class VisionIndexer {
             FaceStore.shared.put(asset: id, faces)
             if faces.contains(where: \.usable) { newFaces += 1 }
             done += 1; sinceExport += 1
+            if done <= 3 { Log.note("analysis: photo \(done) of \(todo.count) took \(Int(Date().timeIntervalSince(started) * 1000)) ms") }
             if done % 25 == 0 { refreshCounts(); revision += 1; Log.note("analysis: \(done) of \(todo.count)") }
             if done % 500 == 0 { await cluster(); if await VisionSync.export() { sinceExport = 0 } }
         }

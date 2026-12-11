@@ -72,13 +72,25 @@ final class FaceStore: @unchecked Sendable {
     func allFaces() -> [FaceRecord] { lock.withLock { Array(faces.values) } }
     var faceCount: Int { lock.withLock { faces.count } }
 
-    /// Faces found in a photo by the analysis (replaces earlier ones; assignments made by hand are kept by position).
+    /// Faces found in a photo by the analysis (replaces earlier ones). Who a face was – given by hand or grouped
+    /// automatically – stays with the face at the same place, so analyzing again (a newer analyzer, the face
+    /// model arriving later) never empties a named person.
     func put(asset: String, _ found: [DetectedFace]) {
         let old = faces(of: asset)
+        var taken = Set<String>()
         var new: [FaceRecord] = []
         for (i, f) in found.enumerated() {
             var r = FaceRecord(id: "\(asset)#\(i)", asset: asset, face: f)
-            if let o = old.first(where: { $0.id == r.id }), o.manual { r.person = o.person; r.manual = true; r.rejected = o.rejected }
+            let match = old.filter { !taken.contains($0.id) }
+                .map { ($0, Self.overlap($0.face, f)) }
+                .filter { $0.1 >= 0.5 }
+                .max { $0.1 < $1.1 }?.0
+            if let o = match {
+                taken.insert(o.id)
+                r.person = o.person; r.manual = o.manual; r.rejected = o.rejected
+                // a vector the model could not make this time (landmarks missed) is not thrown away
+                if r.face.embedding == nil, let e = o.face.embedding { r.face.embedding = e }
+            }
             new.append(r)
         }
         lock.withLock {

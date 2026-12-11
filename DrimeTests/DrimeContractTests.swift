@@ -100,7 +100,7 @@ final class DrimeContractTests: XCTestCase, @unchecked Sendable {
             }
             throw XCTSkip("Opt-in Drime test token is absent")
         }
-        let provider = DrimeProvider(token: token)
+        let provider = DrimeProvider(token: token, transport: SmokeTransport())
         var step = "check the test account"
         do {
             _ = try await provider.account()
@@ -124,6 +124,51 @@ final class DrimeContractTests: XCTestCase, @unchecked Sendable {
         } catch {
             // Transport errors can contain signed URLs. Keep public Actions diagnostics redacted.
             XCTFail("Could not \(step). \(RollError.message(error))")
+        }
+    }
+}
+
+/// Prints only known endpoint names, HTTP status and expected JSON field types.
+private struct SmokeTransport: HTTPTransport {
+    private let network = SessionTransport(cellular: false)
+
+    func data(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (bytes, response) = try await network.data(request)
+        switch request.url?.path {
+        case "/api/v1/s3/multipart/create":
+            report("multipart create", bytes, response, ["uploadId", "key", "acl", "status"])
+        case "/api/v1/s3/multipart/batch-sign-part-urls":
+            report("multipart sign", bytes, response, ["urls", "status"])
+        case "/api/v1/s3/multipart/complete":
+            report("multipart complete", bytes, response, ["location", "status"])
+        case "/api/v1/s3/entries":
+            report("multipart entry", bytes, response, ["fileEntry", "status"])
+        default:
+            if request.httpMethod == "PUT" {
+                let etag = response.value(forHTTPHeaderField: "ETag")
+                let representation = etag.map { $0.first == "\"" && $0.last == "\"" ? "quoted" : "unquoted" }
+                print("Drime storage PUT HTTP \(response.statusCode); ETag \(representation ?? "missing").")
+            }
+        }
+        return (bytes, response)
+    }
+
+    func download(_ request: URLRequest, to file: URL) async throws -> HTTPURLResponse {
+        try await network.download(request, to: file)
+    }
+
+    private func report(_ endpoint: String, _ bytes: Data, _ response: HTTPURLResponse, _ fields: [String]) {
+        let payload = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
+        let shape = fields.map { field in
+            let value = payload?[field]
+            return "\(field)=\(value.map { String(describing: type(of: $0)) } ?? "missing")"
+        }.joined(separator: ", ")
+        print("Drime \(endpoint) HTTP \(response.statusCode); \(shape).")
+        if endpoint == "multipart create", let acl = payload?["acl"] as? String {
+            print("Drime multipart create declares private ACL: \(acl.lowercased() == "private").")
+        }
+        if endpoint == "multipart sign", let row = (payload?["urls"] as? [[String: Any]])?.first {
+            print("Drime multipart sign includes a string URL: \(row["url"] is String); numeric part number: \(row["partNumber"] is NSNumber).")
         }
     }
 }

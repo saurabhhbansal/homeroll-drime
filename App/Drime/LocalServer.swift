@@ -87,21 +87,20 @@ final class LocalServer {
         case "map": return try json(markers(index.months.values.flatMap { $0 }))
         case "people":
             let faces = FaceStore.shared
-            let visible = visibleIDs
+            // photos deleted from the library or hidden do not count towards a person
+            let counts = personCounts
             if p.count == 1 {
-                // photos deleted from the library or hidden do not count towards a person
                 let withHidden = q["withHidden"] == "true"
-                let all = faces.shown(withHidden: true, visible: visible)
-                let counts = Dictionary(all.map { ($0.id, faces.count(of: $0.id, visible: visible)) }, uniquingKeysWith: { a, _ in a })
+                let all = faces.shown(withHidden: true, counts: counts)
                 let list = all.filter { withHidden || !$0.hidden }.sorted { personOrder($0, $1, counts) }
                 return try json(["people": list.map(personJSON), "total": list.count, "hidden": all.filter(\.hidden).count])
             }
             guard let person = faces.person(p[1]) else { throw Failure.notFound }
             if p.count == 2 { return try json(personJSON(person)) }
             switch p[2] {
-            case "statistics": return try json(["assets": faces.count(of: person.id, visible: visible)])
+            case "statistics": return try json(["assets": counts[person.id] ?? 0])
             case "thumbnail":
-                guard let d = await PersonThumbs.jpeg(person.id, visible: visible) else { throw Failure.notFound }
+                guard let d = await PersonThumbs.jpeg(person.id, visible: visibleIDs) else { throw Failure.notFound }
                 return d
             default: throw Failure.notFound
             }
@@ -309,7 +308,7 @@ final class LocalServer {
             "createdAt": f.string(from: it.taken) + ".000Z", "updatedAt": f.string(from: it.taken) + ".000Z",
             "thumbhash": it.token, "visibility": it.asset.isHidden ? "archive" : "timeline", "isTrashed": false,
             "exifInfo": exif, "ownerId": owner,
-            "people": FaceStore.shared.people(in: it.asset.id, visible: visibleIDs).filter { !$0.hidden }.map(personJSON)
+            "people": FaceStore.shared.people(in: it.asset.id, counts: personCounts).filter { !$0.hidden }.map(personJSON)
         ]
         if it.width > 0 { d["width"] = it.width; d["height"] = it.height }
         if let ms = it.asset.durationMs { d["duration"] = ms }
@@ -411,6 +410,15 @@ final class LocalServer {
     var visibleIDs: Set<String> {
         if visibleCache.version != index.version { visibleCache = (index.version, VisionIndexer.library()) }
         return visibleCache.ids
+    }
+
+    /// Photos per person among them (one pass over the faces), kept until the library or the faces change –
+    /// the asset lists ask for every photo's people.
+    private var countsCache: (key: String, counts: [String: Int]) = ("", [:])
+    private var personCounts: [String: Int] {
+        let key = "\(index.version)-\(FaceStore.shared.revision)"
+        if countsCache.key != key { countsCache = (key, FaceStore.shared.photoCounts(visible: visibleIDs)) }
+        return countsCache.counts
     }
 
     private func markers(_ ids: [String]) -> [[String: Any]] {

@@ -168,16 +168,35 @@ final class FaceStore: @unchecked Sendable {
         return all.count <= visible.count ? all.filter(visible.contains).count : visible.intersection(all).count
     }
 
+    /// Number of photos of every person in one pass over the faces, counting only `visible` photos when given.
+    func photoCounts(visible: Set<String>? = nil) -> [String: Int] {
+        lock.withLock {
+            var m: [String: Set<String>] = [:]
+            for f in faces.values {
+                guard let p = f.person, visible?.contains(f.asset) ?? true else { continue }
+                m[p, default: []].insert(f.asset)
+            }
+            return m.mapValues(\.count)
+        }
+    }
+
     /// People with enough photos to be shown (and everyone named). Deleted and hidden photos do not count
     /// when `visible` is given.
     func shown(withHidden: Bool, visible: Set<String>? = nil) -> [PersonRecord] {
-        allPeople().filter { (withHidden || !$0.hidden) && (!$0.name.isEmpty || count(of: $0.id, visible: visible) >= Self.minPhotos) }
+        shown(withHidden: withHidden, counts: photoCounts(visible: visible))
     }
 
-    /// People in a photo (shown ones only).
-    func people(in asset: String, visible: Set<String>? = nil) -> [PersonRecord] {
+    /// Same, with the photo counts already at hand (`photoCounts`).
+    func shown(withHidden: Bool, counts: [String: Int]) -> [PersonRecord] {
+        allPeople().filter { (withHidden || !$0.hidden) && (!$0.name.isEmpty || (counts[$0.id] ?? 0) >= Self.minPhotos) }
+    }
+
+    /// People in a photo (shown ones only, named first). `counts`: photos per person (`photoCounts`); nil counts
+    /// every photo.
+    func people(in asset: String, counts: [String: Int]? = nil) -> [PersonRecord] {
         let ids = Set(faces(of: asset).compactMap(\.person))
-        return ids.compactMap { person($0) }.filter { !$0.name.isEmpty || count(of: $0.id, visible: visible) >= Self.minPhotos }
+        return ids.compactMap { person($0) }
+            .filter { !$0.name.isEmpty || (counts?[$0.id] ?? assets(of: $0.id).count) >= Self.minPhotos }
             .sorted { $0.name.isEmpty != $1.name.isEmpty ? !$0.name.isEmpty : $0.id < $1.id }
     }
 

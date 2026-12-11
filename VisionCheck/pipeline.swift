@@ -60,6 +60,10 @@ func pipelineChecks() {
     check("deleted photo does not count", faces.count(of: q.id, visible: library) == 2
           && !faces.shown(withHidden: false, visible: library).contains { $0.id == q.id })
     check("named person stays with fewer photos", faces.shown(withHidden: false, visible: library).contains { $0.id == p.id })
+    let counts = faces.photoCounts(visible: library)
+    check("photo counts in one pass", counts[q.id] == 2 && counts[p.id] == 1 && faces.photoCounts()[q.id] == 3, "\(counts)")
+    check("people in a photo by the library's counts", faces.people(in: "q0").map(\.id) == [q.id]
+          && faces.people(in: "q0", counts: counts).isEmpty)
     check("cover face from a photo in the library", faces.coverFace(q.id, visible: library).map { library.contains($0.asset) } ?? false)
     faces.reset()
 

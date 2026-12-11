@@ -7,6 +7,7 @@ struct LibraryScreen: View {
     let store: LibraryStore
     let favoriteOnly: Bool
     let album: String?
+    let albumMembers: Set<String>
     let mediaFilter: PHAssetMediaType?
     @State private var newest = true
     @State private var columns = 3
@@ -24,10 +25,12 @@ struct LibraryScreen: View {
         var id: Self { self }
     }
 
-    init(store: LibraryStore, favoriteOnly: Bool = false, album: String? = nil, mediaFilter: PHAssetMediaType? = nil) {
+    init(store: LibraryStore, favoriteOnly: Bool = false, album: String? = nil,
+         albumMembers: Set<String> = [], mediaFilter: PHAssetMediaType? = nil) {
         self.store = store
         self.favoriteOnly = favoriteOnly
         self.album = album
+        self.albumMembers = albumMembers
         self.mediaFilter = mediaFilter
     }
 
@@ -45,8 +48,11 @@ struct LibraryScreen: View {
             if favoriteOnly && !item.favorite { return false }
             if let mediaFilter, item.mediaType != mediaFilter { return false }
             if let album {
-                let albums = item.local.map { PhotoLibrary.info($0).albums } ?? item.record?.manifest.info.albums ?? []
-                if !albums.contains(where: { $0.title == album }) { return false }
+                if let local = item.local {
+                    if !albumMembers.contains(local.localIdentifier) { return false }
+                } else if item.record?.manifest.info.albums.contains(where: { $0.title == album }) != true {
+                    return false
+                }
             }
             if dateScope == .month && !calendar.isDate(item.date, equalTo: .now, toGranularity: .month) { return false }
             if dateScope == .year && calendar.component(.year, from: item.date) != datedYear { return false }
@@ -80,7 +86,11 @@ struct LibraryScreen: View {
                             value: $datedYear, in: 1900...2200)
                         .padding(.horizontal)
                 }
-                if filtered.isEmpty {
+                if filtered.isEmpty && store.isLoadingLibrary {
+                    ProgressView("Loading Photos…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier("loadingPhotos")
+                } else if filtered.isEmpty {
                     ContentUnavailableView {
                         Label("No Photos to Show", systemImage: "photo.on.rectangle")
                     } description: {

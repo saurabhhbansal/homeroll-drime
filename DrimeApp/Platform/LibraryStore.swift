@@ -40,6 +40,8 @@ struct ShareFiles: Identifiable {
 final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     var items: [GalleryItem] = []
     var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    private(set) var isLoadingLibrary = false
+    private(set) var galleryRevision = UUID()
     var email: String?
     var quota: CloudQuota?
     var status: String?
@@ -71,6 +73,10 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     @ObservationIgnored private var shareDirectory: URL?
     @ObservationIgnored private var initialized = false
     @ObservationIgnored private var autoJob: Task<Void, Never>?
+    @ObservationIgnored private var galleryJob: Task<Void, Never>?
+    @ObservationIgnored private var observingPhotos = false
+    @ObservationIgnored private var autoAfterRefresh = false
+    private let galleryLoader = GalleryLoader()
     @ObservationIgnored private var foreground = true
     @ObservationIgnored private var paused = false
 
@@ -116,7 +122,6 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             workBase = work
             ledger = try AssetLedger(file: app.appendingPathComponent("library.sqlite"),
                                      privacyKey: Secrets.localQuarantineKey())
-            PHPhotoLibrary.shared().register(self)
             refreshLibrary()
             if let bytes = try Secrets.read(Secrets.token), let token = String(data: bytes, encoding: .utf8) {
                 connect(token, root: rootName)
@@ -129,15 +134,14 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
 
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
         Task { @MainActor [weak self] in
-            self?.refreshLibrary()
-            self?.scheduleAutoBackup()
+            self?.refreshLibrary(scheduleBackup: true)
         }
     }
 
     func requestPhotos() {
         Task {
-            authorization = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-            refreshLibrary()
+            _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            refreshLibrary(scheduleBackup: true)
         }
     }
 
@@ -187,9 +191,10 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     func foregroundChanged(_ active: Bool) {
         foreground = active
         if active {
-            refreshLibrary()
-            scheduleAutoBackup()
+            refreshLibrary(scheduleBackup: true)
         } else {
+            galleryJob?.cancel()
+            isLoadingLibrary = false
             autoJob?.cancel()
             lock()
             operation?.cancel()
@@ -246,9 +251,12 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             self.proxy = nil
             self.email = account.email
             self.connected = true
+            self.items.removeAll { $0.record != nil || $0.mapping != nil }
+            self.galleryRevision = UUID()
+            self.refreshLibrary()
             self.quota = try? await provider.quota()
+            self.autoAfterRefresh = true
             try await self.reloadCloud()
-            self.scheduleAutoBackup()
         }
     }
 
@@ -267,6 +275,8 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             proxy = nil
             dismissShare()
             connected = false
+            items.removeAll { $0.record != nil || $0.mapping != nil }
+            galleryRevision = UUID()
             refreshLibrary()
         } catch { status = RollError.message(error) }
     }
@@ -298,48 +308,63 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         refreshLibrary()
     }
 
-    func refreshLibrary() {
-        authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    func refreshLibrary(scheduleBackup: Bool = false) {
+        let current = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let permissionChanged = current != authorization
+        authorization = current
+        galleryJob?.cancel()
+        autoAfterRefresh = autoAfterRefresh || scheduleBackup
+        guard foreground else { return }
         guard let ledger else { items = []; return }
+
+        let canReadPhotos = current == .authorized || current == .limited
+        if canReadPhotos && !observingPhotos {
+            PHPhotoLibrary.shared().register(self)
+            observingPhotos = true
+        }
+        if permissionChanged && current != .authorized {
+            items.removeAll { $0.local != nil }
+            galleryRevision = UUID()
+        }
+
         do {
             let mappings = try ledger.mappings()
             let quarantined = try ledger.quarantined()
-            let local = (authorization == .authorized || authorization == .limited) ? PhotoLibrary.assets() : []
-            let assets = local.filter {
-                !quarantined.contains(ledger.fingerprint($0.localIdentifier))
-            }
-            let byId = Dictionary(uniqueKeysWithValues: assets.map { ($0.localIdentifier, $0) })
-            var mapped = Set<String>()
-            var logical = Set<UUID>()
-            var result: [GalleryItem] = []
-            for row in mappings where row.account == account?.id {
-                let record = records[row.asset]
-                // An unverified second version stays linked to the earlier archive.
-                let local = byId[row.restored ?? ""] ?? byId[row.source] ?? byId[row.replacement ?? ""]
-                if local != nil || record != nil {
-                    result.append(GalleryItem(id: row.asset.uuidString, local: local, record: record, mapping: row))
-                    mapped.formUnion([row.source, row.replacement, row.restored].compactMap { $0 })
-                    logical.insert(row.asset)
+            let records = records
+            let accountId = account?.id
+            let key = ledger.privacyKey
+            isLoadingLibrary = true
+            galleryJob = Task {
+                do {
+                    let result = try await galleryLoader.load(
+                        canReadPhotos: canReadPhotos, mappings: mappings, quarantined: quarantined,
+                        records: records, accountId: accountId, key: key
+                    )
+                    try Task.checkCancellation()
+                    guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == current else {
+                        refreshLibrary()
+                        return
+                    }
+                    items = result
+                    galleryRevision = UUID()
+                    isLoadingLibrary = false
+                    if autoAfterRefresh {
+                        autoAfterRefresh = false
+                        scheduleAutoBackup()
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    isLoadingLibrary = false
+                    items = []
+                    galleryRevision = UUID()
+                    status = RollError.message(error)
                 }
             }
-            for asset in assets where !mapped.contains(asset.localIdentifier) {
-                if Self.isProxy(asset) { continue }
-                result.append(GalleryItem(id: asset.localIdentifier, local: asset, record: nil, mapping: nil))
-            }
-            for (id, record) in records where !logical.contains(id) &&
-                !quarantined.contains(ledger.fingerprint(id.uuidString)) {
-                result.append(GalleryItem(id: id.uuidString, local: nil, record: record, mapping: nil))
-            }
-            items = result.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
         } catch {
+            isLoadingLibrary = false
             items = []
+            galleryRevision = UUID()
             status = RollError.message(error)
-        }
-    }
-
-    private static func isProxy(_ asset: PHAsset) -> Bool {
-        PHAssetResource.assetResources(for: asset).contains {
-            $0.originalFilename.hasPrefix("CloudRollProxy-v1-")
         }
     }
 
@@ -351,7 +376,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             var lastError: String?
             for (index, item) in selected.enumerated() {
                 try Task.checkCancellation()
-                guard let local = item.local, !Self.isProxy(local) else { continue }
+                guard let local = item.local, !PhotoLibrary.isProxy(local) else { continue }
                 self.progress = "Backing up \(index + 1) of \(selected.count)"
                 do {
                     try await self.backUpOne(local, archive: normal, account: account.id)
@@ -456,7 +481,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     private func validateProxy(_ row: LocalMapping, work: URL) async throws {
-        guard let id = row.replacement, let proxy = PhotoLibrary.asset(id), Self.isProxy(proxy),
+        guard let id = row.replacement, let proxy = PhotoLibrary.asset(id), PhotoLibrary.isProxy(proxy),
               let digest = row.proxyDigest else { throw RollError.integrity }
         let info = PhotoLibrary.info(proxy)
         guard info.creation == row.info.creation, info.latitude == row.info.latitude,
@@ -755,6 +780,11 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             try ledger.quarantine(local: id, related: related)
             for row in related { records.removeValue(forKey: row.asset) }
             if let record = item.record { records.removeValue(forKey: record.manifest.asset) }
+            let withheld = Set([id, item.id] + related.flatMap { row in
+                [row.source, row.replacement, row.restored, row.asset.uuidString].compactMap { $0 }
+            })
+            items.removeAll { withheld.contains($0.id) || withheld.contains($0.local?.localIdentifier ?? "") }
+            galleryRevision = UUID()
             refreshLibrary()
             Task {
                 await task?.value
@@ -805,7 +835,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         let archived = Set(vaultItems.compactMap(\.localSource))
         return PhotoLibrary.assets().filter {
             withheld.contains(ledger.fingerprint($0.localIdentifier))
-                && !archived.contains($0.localIdentifier) && !Self.isProxy($0)
+                && !archived.contains($0.localIdentifier) && !PhotoLibrary.isProxy($0)
         }
     }
 

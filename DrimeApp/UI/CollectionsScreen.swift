@@ -6,11 +6,16 @@ import PhotosUI
 struct CollectionsScreen: View {
     let store: LibraryStore
 
+    @State private var membership: [String: Set<String>] = [:]
+    @State private var membershipRevision: UUID?
+    private let albumLoader = GalleryLoader()
+
     private var albums: [String] {
-        Set(store.items.flatMap { item in
-            let entries = item.local.map { PhotoLibrary.info($0).albums } ?? item.record?.manifest.info.albums ?? []
-            return entries.map(\.title)
-        }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let local = membershipRevision == store.galleryRevision ? Set(membership.keys) : []
+        let remote = store.items.filter { $0.local == nil }.flatMap { item in
+            item.record?.manifest.info.albums.map(\.title) ?? []
+        }
+        return local.union(remote).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     var body: some View {
@@ -31,7 +36,7 @@ struct CollectionsScreen: View {
                     Section("Albums") {
                         ForEach(albums, id: \.self) { album in
                             NavigationLink {
-                                LibraryScreen(store: store, album: album)
+                                LibraryScreen(store: store, album: album, albumMembers: membership[album] ?? [])
                             } label: { Label(album, systemImage: "rectangle.stack") }
                         }
                     }
@@ -43,6 +48,14 @@ struct CollectionsScreen: View {
                 }
             }
             .navigationTitle("Collections")
+        }
+        .task(id: store.galleryRevision) {
+            let revision = store.galleryRevision
+            let visible = Set(store.items.compactMap { $0.local?.localIdentifier })
+            guard let loaded = try? await albumLoader.albumMembership(visible: visible),
+                  !Task.isCancelled, revision == store.galleryRevision else { return }
+            membership = loaded
+            membershipRevision = revision
         }
     }
 }

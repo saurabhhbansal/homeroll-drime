@@ -12,14 +12,23 @@ enum PhotoLibrary {
         return PHAsset.fetchAssets(withLocalIdentifiers: [id], options: options).firstObject
     }
 
-    static func assets() -> [PHAsset] {
+    static func assetResults() -> PHFetchResult<PHAsset> {
         let options = PHFetchOptions()
         options.includeHiddenAssets = false
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        let result = PHAsset.fetchAssets(with: options)
+        return PHAsset.fetchAssets(with: options)
+    }
+
+    static func assets() -> [PHAsset] {
         var assets: [PHAsset] = []
-        result.enumerateObjects { asset, _, _ in assets.append(asset) }
+        assetResults().enumerateObjects { asset, _, _ in assets.append(asset) }
         return assets
+    }
+
+    static func isProxy(_ asset: PHAsset) -> Bool {
+        PHAssetResource.assetResources(for: asset).contains {
+            $0.originalFilename.hasPrefix("CloudRollProxy-v1-")
+        }
     }
 
     static func info(_ asset: PHAsset) -> AssetInfo {

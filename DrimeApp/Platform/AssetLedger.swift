@@ -22,7 +22,7 @@ struct LocalMapping: Codable {
 @MainActor
 final class AssetLedger {
     private let db: OpaquePointer
-    private let privacyKey: SymmetricKey
+    let privacyKey: SymmetricKey
 
     init(file: URL, privacyKey: SymmetricKey) throws {
         self.privacyKey = privacyKey
@@ -93,7 +93,11 @@ final class AssetLedger {
     }
 
     func fingerprint(_ label: String) -> String {
-        FileDigest.hex(HMAC<SHA256>.authenticationCode(for: Data(label.utf8), using: privacyKey))
+        Self.fingerprint(label, using: privacyKey)
+    }
+
+    nonisolated static func fingerprint(_ label: String, using key: SymmetricKey) -> String {
+        FileDigest.hex(HMAC<SHA256>.authenticationCode(for: Data(label.utf8), using: key))
     }
 
     func quarantined() throws -> Set<String> {

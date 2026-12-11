@@ -50,7 +50,7 @@ struct CloudRollApp: App {
                 if state == .active { store.foregroundChanged(true) }
             }
             .overlay {
-                if phase != .active {
+                if phase == .background || (phase == .inactive && (store.unlocked || store.vaultSetupCode != nil)) {
                     Rectangle()
                         .fill(.background)
                         .ignoresSafeArea()

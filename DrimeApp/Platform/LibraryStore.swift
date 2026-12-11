@@ -337,7 +337,8 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     func disconnect() {
-        guard operation == nil else { status = RollError.busy.localizedDescription; return }
+        operation?.cancel()
+        autoJob?.cancel()
         do {
             try Secrets.remove(Secrets.token)
             AppGroup.saveAccess(nil)
@@ -684,6 +685,13 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             try ledger.save(row)
             self.status = "Photos accepted removal. Recently Deleted may still retain the original."
         }
+    }
+
+    func stageVerifiedOriginals(_ record: NormalRecord, to directory: URL) async throws -> [URL] {
+        guard let normal, records[record.manifest.asset] == record else { throw RollError.missing }
+        let resources = try await normal.restore(record, to: directory)
+        guard records[record.manifest.asset] == record else { throw RollError.changed }
+        return resources.map(\.file)
     }
 
     func originalFiles(for item: GalleryItem, restore: Bool) {

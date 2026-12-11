@@ -191,7 +191,7 @@ struct ViewerView: View {
     /// Foto steht (nicht nur vorbeigewischt): merken, Video starten (wie Apple sofort), sonst anhalten.
     private func settled(_ id: String) {
         guard !id.isEmpty else { return }
-        if !id.hasPrefix(MediaClient.privatePrefix) { RecentStore.add(id, to: .recentlyViewed) }
+        RecentStore.add(id, to: .recentlyViewed)
         if let a = current, a.isVideo, !Connectivity.shared.serverOffline { video.attach(a); video.play() } else { video.stop() }
     }
 

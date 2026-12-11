@@ -46,7 +46,9 @@ enum SearchToken: Hashable, Identifiable {
 /// Freitext geht an die Texterkennung und die KI-Suche des Servers (mehrsprachiges Bild-Text-Modell).
 struct SearchView: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
+    /// The bar appears a moment after the content, growing out of the search circle's place.
+    @State private var barShown = false
+    private func dismiss() { focused = false; app.showSearch = false }
     @Environment(TimelineStore.self) private var timeline
     @State private var query = ""
     @State private var tokens: [SearchToken] = []
@@ -84,9 +86,11 @@ struct SearchView: View {
                 ScrollView {
                     if active { activeView } else { start }
                 }
-                .scrollDismissesKeyboard(.immediately)
+                .scrollDismissesKeyboard(.interactively)
                 .safeAreaPadding(.bottom, 90)
-                if selecting { selectionBar } else { searchBar }
+                if selecting { selectionBar } else if barShown {
+                    searchBar.transition(.scale(scale: 0.25, anchor: .trailing).combined(with: .opacity))
+                }
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model) }
@@ -95,6 +99,7 @@ struct SearchView: View {
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
         .task { await ClipSearch.warm() }   // load the sentence model while the person starts typing
+        .onAppear { withAnimation(.snappy(duration: 0.25)) { barShown = true } }
         .task {
             focused = true
             async let c = try? ImmichClient.shared.cities()
@@ -122,11 +127,16 @@ struct SearchView: View {
     // MARK: Suchleiste
 
     private var searchBar: some View {
-        HStack(spacing: 12) {
-            Button { app.tab = .collections; dismiss() } label: {
-                Image(systemName: "square.stack.fill").font(.system(size: 20)).foregroundStyle(.primary).frame(width: 54, height: 54).contentShape(.rect)
+        HStack(spacing: focused ? 9 : 12) {
+            // back to the tab Search was opened from (hidden while typing, like Photos)
+            if !focused {
+                Button { dismiss() } label: {
+                    Image(systemName: app.tab == .library ? "photo.on.rectangle.angled" : "square.stack.fill")
+                        .font(.system(size: 19)).foregroundStyle(.primary).frame(width: 48, height: 48).contentShape(.rect)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .transition(.scale.combined(with: .opacity))
             }
-            .glassEffect(.regular.interactive(), in: .circle)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 ForEach(tokens) { t in
@@ -142,7 +152,7 @@ struct SearchView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                TextField(tokens.isEmpty ? String(localized: "Mediathek durchsuchen …") : "", text: $query)
+                TextField(tokens.isEmpty ? String(localized: "Search your library…") : "", text: $query)
                     .focused($focused)
                     .submitLabel(.search)
                     .autocorrectionDisabled()
@@ -158,21 +168,23 @@ struct SearchView: View {
                     // iPhone die Glasfläche drumherum den Fingertipp
                     Button { query = ""; tokens = []; focused = true } label: {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            .frame(width: 44, height: 54).contentShape(.rect)
+                            .frame(width: 44, height: 48).contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                     .padding(.trailing, -12)
                     .accessibilityLabel(String(localized: "Löschen"))
                 }
             }
-            .padding(.horizontal, 16).frame(height: 54)
+            .padding(.horizontal, 16).frame(height: 48)
             .glassEffect(.regular.interactive(), in: .capsule)
             Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.primary).frame(width: 54, height: 54).contentShape(.rect)
+                Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary).frame(width: 48, height: 48).contentShape(.rect)
             }
             .glassEffect(.regular.interactive(), in: .circle)
         }
-        .padding(.horizontal, 20).padding(.bottom, 6)
+        // Photos: 8 pt from the sides above the keyboard, 28 pt when it is down
+        .padding(.horizontal, focused ? 8 : 28).padding(.bottom, focused ? 8 : 0)
+        .animation(.snappy(duration: 0.25), value: focused)
     }
 
     // MARK: Startseite (leeres Feld)

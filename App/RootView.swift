@@ -22,6 +22,8 @@ struct RootView: View {
                 }
             }
             .environment(\.zoomNamespace, zoom)
+            // Search works like a tab in Photos: the content cuts over, only the bottom bar morphs
+            if app.showSearch { SearchView().transition(.identity).zIndex(1) }
             // Photos has no blur band at the bottom of the library: photos stay sharp under the glass bar
             VStack(spacing: 10) {
                 // Free Up Space, prepared in the background, offered here (Settings → Optimize Automatically)
@@ -29,7 +31,9 @@ struct RootView: View {
                     OptimizeCard().frame(maxWidth: 600).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 Group {
-                    if app.selecting {
+                    if app.showSearch {
+                        EmptyView()
+                    } else if app.selecting {
                         SelectionBar().padding(.horizontal, 22)
                     } else {
                         // like Photos: both forms centred on one line 52 pt above the screen's bottom edge
@@ -118,7 +122,7 @@ struct RootView: View {
                 // den schwarzen Grund zeichnet der Viewer selbst und blendet ihn beim Ziehen aus
                 .presentationBackground(.clear)
         }
-        .fullScreenCover(isPresented: $app.showSearch) { SearchView() }
+
         // Tippen aufs Widget: homeroll://memory/<id> bzw. homeroll://asset/<id>
         .onOpenURL { open($0) }
         .onReceive(NotificationCenter.default.publisher(for: .openFotosURL)) { n in if let u = n.object as? URL { open(u) } }
@@ -282,7 +286,7 @@ struct BottomBar: View {
                         .springLoaded(to: app.tab == .library ? .collections : .library, hovering: $hovering)
                     Spacer(minLength: 0)
                 }
-                Button { app.showSearch = true } label: {
+                Button { app.showSearch = true } label: {   // the field grows out of this circle (SearchView)
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: collapsed ? 20 : 22, weight: .medium))
                         .foregroundStyle(.primary)

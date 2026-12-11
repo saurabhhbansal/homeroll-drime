@@ -61,5 +61,22 @@ final class SmokeTests: XCTestCase {
         _ = tapFirst([app.buttons["Years"], app.buttons["Jahre"]], timeout: 3)
         sleep(2)
         shot("8-years")
+
+        // On-device search: the seeded receipt is found by the text in it, and under Receipts
+        sleep(20)   // analysis of the sample photos (foreground, recent photos)
+        if tapFirst([app.buttons["Search"], app.buttons["Suche"], app.buttons["Suchen"]], timeout: 5) {
+            sleep(2)
+            let field = app.searchFields.firstMatch.exists ? app.searchFields.firstMatch : app.textFields.firstMatch
+            if field.waitForExistence(timeout: 5) {
+                field.tap()
+                field.typeText("grand total")
+                sleep(4)
+                shot("9-search-text")
+                if let clear = [app.buttons["Clear text"], app.buttons["Text löschen"]].first(where: { $0.exists }) { clear.tap() }
+                field.typeText("receipt")
+                sleep(4)
+                shot("9b-search-receipt")
+            }
+        }
     }
 }

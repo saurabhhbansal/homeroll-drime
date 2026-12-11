@@ -4,6 +4,7 @@ import CoreGraphics
 import CoreText
 import CoreImage
 import Vision
+import ImageIO
 
 var failures = 0
 func check(_ name: String, _ ok: Bool, _ detail: String = "") {
@@ -31,6 +32,19 @@ func text(_ lines: [String], size: CGFloat = 34, w: Int = 900, h: Int = 1280) ->
             y -= size * 1.6
         }
     }
+}
+
+// Sample pictures for the simulator test: `vision-check --samples <dir>` writes them and exits.
+func writePNG(_ img: CGImage, _ url: URL) {
+    let d = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(d, img, nil); CGImageDestinationFinalize(d)
+}
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--samples" {
+    let dir = URL(fileURLWithPath: CommandLine.arguments[2])
+    writePNG(text(["FRESH MART", "Invoice No 2231", "Milk 2 x 45.00        90.00", "Bread                 40.00",
+                   "Eggs 12               84.00", "Subtotal             214.00", "GST 5%                10.70",
+                   "Grand Total  Rs. 224.70", "Paid by UPI", "Thank you, visit again"]), dir.appendingPathComponent("receipt.png"))
+    exit(0)
 }
 
 // 1. Taxonomy

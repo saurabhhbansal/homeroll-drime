@@ -31,7 +31,9 @@ jobs:
             sips -s format jpeg -Z $((400 + i * 37)) Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out media/p$i.jpg >/dev/null
             [ $((i % 3)) = 0 ] && sips -r 90 media/p$i.jpg >/dev/null
           done
-          xcrun simctl addmedia "$UDID" media/*.jpg
+          swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift VisionCheck/main.swift
+          ./vision-check --samples media
+          xcrun simctl addmedia "$UDID" media/*.jpg media/receipt.png
           rm -rf /tmp/hr-shots
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \

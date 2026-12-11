@@ -52,10 +52,10 @@ final class ScrubberView: UIView, UIScrollViewDelegate {
     private var progress: Double = 0
     private var wasPlaying = false
 
-    // Maße wie Fotos: Streifen 30 pt hoch, schmal, 2 pt Abstand
+    // Maße wie Fotos (iOS 26, gemessen): Streifen 20 × 30 pt, 3 pt Abstand, Ecken 3 pt
     private let height: CGFloat = 30
-    private let slit: CGFloat = 18
-    private let gap: CGFloat = 2
+    private let slit: CGFloat = 20
+    private let gap: CGFloat = 3
     private let pad: CGFloat = 5
     private var pitch: CGFloat { slit + gap }
 
@@ -310,7 +310,7 @@ private final class SlitView: UIView {
         super.init(frame: frame)
         backgroundColor = UIColor(white: 0.13, alpha: 1)
         clipsToBounds = true
-        layer.cornerRadius = 2
+        layer.cornerRadius = 3
         layer.cornerCurve = .continuous
         image.contentMode = .scaleAspectFill
         image.clipsToBounds = true

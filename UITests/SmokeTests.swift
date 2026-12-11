@@ -84,6 +84,12 @@ final class SmokeTests: XCTestCase {
             shot("3-opening")
             sleep(3)
             shot("4-viewer")
+            // Info like Photos: swiping up raises it inline below the photo; ⓘ closes it again
+            app.swipeUp()
+            sleep(2)
+            shot("4a-info")
+            _ = tapFirst([app.buttons["Info"]], timeout: 3)
+            sleep(1)
             if tapFirst([app.buttons["Edit"], app.buttons["Bearbeiten"]], timeout: 5) {
                 sleep(4)
                 shot("5-editor")

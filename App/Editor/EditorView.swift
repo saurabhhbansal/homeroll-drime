@@ -25,7 +25,8 @@ struct EditorView: View {
     @State private var markingUp = false
     @State private var straightenNote: String?
     @State private var brush: Double = 0.06
-    @Environment(\.dismiss) private var dismiss
+    /// shown in place by the viewer (fades in and out like Photos), see EditorDismissAction
+    @Environment(\.editorDismiss) private var dismiss
     @Environment(AppModel.self) private var app
 
     enum Mode: String, CaseIterable { case live = "Live", adjust = "Anpassen", filter = "Filter", styles = "Stile", cleanup = "Bereinigen", crop = "Zuschneiden" }
@@ -87,7 +88,7 @@ struct EditorView: View {
             modeBar.opacity(scrubbing ? 0 : 1)
         }
         .animation(.easeInOut(duration: 0.2), value: scrubbing)
-        .background(Color.black.ignoresSafeArea())
+        .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255).ignoresSafeArea())   // Photos' editor: #1C1C1E
         .preferredColorScheme(.dark)
         .task { await session.load(); committed = session.state }
         // Bereinigen: bei jedem neuen/entfernten Strich (auch Widerrufen) neu rechnen lassen

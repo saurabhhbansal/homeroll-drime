@@ -2,12 +2,37 @@ import SwiftUI
 import AVKit
 import MapKit
 
+/// Scale and offset of a page's photo (render transform about the screen centre)
+struct PageFit: Equatable {
+    var scale: CGFloat = 1
+    var offset: CGSize = .zero
+}
+
+/// Closes the editor the viewer shows in place (Photos fades it in and out instead of a slide-up cover).
+/// The editors call it like `dismiss()`.
+struct EditorDismissAction {
+    var action: () -> Void = {}
+    func callAsFunction() { action() }
+}
+private struct EditorDismissKey: EnvironmentKey { static let defaultValue = EditorDismissAction() }
+extension EnvironmentValues {
+    var editorDismiss: EditorDismissAction {
+        get { self[EditorDismissKey.self] }
+        set { self[EditorDismissKey.self] = newValue }
+    }
+}
+
 struct ViewerView: View {
     @State var assets: [Asset]
     let start: Int
     @State private var selection: String = ""
     @State private var chrome = true
-    @State private var showInfo = false
+    /// Info below the photo like Photos (swipe up or ⓘ): 0 closed … 1 open; follows the finger while swiping
+    @State private var info: CGFloat = 0
+    /// The info stays in the tree until it has slid all the way down
+    @State private var infoMounted = false
+    /// Current vertical pan: info (with the progress it started from) or close
+    @State private var panMode: PanMode?
     @State private var confirmTrash = false
     @State private var editing: Asset?
     /// Edits keep the item's ID (saved into Photos) – a new revision rebuilds its page with the new pixels
@@ -26,6 +51,18 @@ struct ViewerView: View {
     @State private var flyRect: CGRect?
     @State private var flyImage: UIImage?
     @State private var screen: CGSize = .zero
+    @State private var safe = EdgeInsets()
+    /// Bottom edge of the top bar and top edge of the filmstrip/toolbar (global): while the bars are shown,
+    /// Photos fits the photo between them
+    @State private var chromeTop: CGFloat = 0
+    @State private var chromeBottom: CGFloat = 0
+    /// Top edge of the top bar = the safe area's top (measured; the proxy's insets are only the fallback)
+    @State private var barTop: CGFloat = 0
+    private var safeTop: CGFloat { barTop > 0 ? barTop : safe.top }
+    /// Closing via back: the bars go at once (Photos: in one frame)
+    @State private var closing = false
+    /// Albums for "Add To" in the "…" menu (most recently changed first)
+    @State private var albums: [AlbumDTO] = []
     /// Deckkraft des schwarzen Grunds (Hin- und Rückflug blenden ihn mit, Wischen zusätzlich über dragProgress)
     @State private var blackLevel: Double = 1
     /// Hinflug aus der Kachel startet, sobald die Bildschirmgröße bekannt ist
@@ -35,6 +72,8 @@ struct ViewerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(TimelineStore.self) private var timeline
     @Environment(AppModel.self) private var app
+
+    private enum PanMode: Equatable { case info(CGFloat), close }
 
     init(assets: [Asset], start: Int, from: CGRect? = nil) {
         _assets = State(initialValue: assets)
@@ -46,25 +85,34 @@ struct ViewerView: View {
             _flyRect = State(initialValue: from)
             _flyImage = State(initialValue: img)
             _flyInPending = State(initialValue: true)
-            _shown = State(initialValue: 1)
         }
         _blackLevel = State(initialValue: 0)
     }
 
     private var current: Asset? { assets.first { $0.id == selection } }
+    /// Info exists for items in the library (not for unsaved or deleted ones)
+    private func hasInfo(_ a: Asset) -> Bool { !a.isLocalOnly && a.trashedAt == nil }
 
     var body: some View {
         ZStack {
             Color.black.opacity(blackLevel * Double(max(0, 1 - dragProgress * 2.5))).ignoresSafeArea()   // Raster scheint schnell durch (#63)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                     screen = size
-                    if flyInPending { flyInPending = false; flyIn() }
+                    if flyInPending {
+                        flyInPending = false
+                        // one turn later: the bars have been measured, so the photo flies to its final place
+                        DispatchQueue.main.async { flyIn() }
+                    }
                     else if shown == 0 { withAnimation(.easeOut(duration: 0.22)) { shown = 1; blackLevel = 1 } }
                 }
             TabView(selection: $selection) {
                 ForEach(assets) { a in
+                    let t = infoTransform(a)
                     Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
-                         live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero)
+                         live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero, fit: pageFit(a))
+                        // info: full width, slid up above the info
+                        .scaleEffect(t.scale)
+                        .offset(t.offset)
                         // wie in Fotos: nur das aktuelle Foto folgt dem Finger und wird kleiner (GitHub #63)
                         .scaleEffect(a.id == selection ? CGFloat(1) - dragProgress * 0.3 : CGFloat(1))
                         .offset(a.id == selection ? drag : .zero)
@@ -75,10 +123,12 @@ struct ViewerView: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
             .opacity(flyRect == nil ? shown : 0)
-            .background(ViewerDismissGesture(changed: { drag = $0 }, ended: { t, v in
-                if t.height > 110 || (t.height > 40 && v.y > 900) { flyBack() }
-                else { withAnimation(.spring(duration: 0.3)) { drag = .zero } }
-            }))
+            .background(ViewerDismissGesture(changed: { panChanged($0) }, ended: { t, v in panEnded(t, v) },
+                                             begin: { p, v in panMayBegin(p, v) }))
+
+            if infoMounted || info > 0, let a = current {
+                infoLayer(a)
+            }
 
             if let r = flyRect, let img = flyImage {
                 Image(uiImage: img).resizable().scaledToFill()
@@ -89,25 +139,17 @@ struct ViewerView: View {
                     .allowsHitTesting(false)
             }
 
-            if chrome, drag == .zero, flyRect == nil, let a = current {
-                VStack {
-                    topBar(a)
-                    if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
-                    Spacer()
-                    if a.isVideo, !video.unplayable { VideoControls(video: video).padding(.bottom, 6) }
-                    if assets.count > 1 || a.isVideo {
-                        ScrubberStrip(assets: assets, selection: $selection, video: video) { on in
-                            stripScrubbing = on
-                            if !on { settled(selection) }
-                        }
-                        .frame(height: 30).padding(.bottom, 10)
-                    }
-                    bottomBar(a)
-                }
-                .transition(.opacity)
-                .opacity(shown)
+            // Photos: the bars cross-fade in while the photo is still flying out of its tile
+            if chrome || infoMounted || info > 0, drag == .zero, !closing, editing == nil, let a = current {
+                chromeLayer(a)
+            }
+
+            // Edit in place like Photos: the bars fade out, the editor fades in (no slide-up cover)
+            if let a = editing {
+                editorLayer(a)
             }
         }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safe = $0 }
         .statusBarHidden(!chrome)
         .onChange(of: selection, initial: true) { _, id in
             app.zoomID = id   // beim Schließen zur gerade gezeigten Kachel zurückzoomen
@@ -115,17 +157,17 @@ struct ViewerView: View {
             settled(id)
         }
         // Während ein Video läuft, blenden sich die Leisten nach kurzer Zeit aus; angehalten kommen sie zurück
-        .task(id: "\(video.playing)\(chrome)") {
-            if video.playing, chrome {
+        .task(id: "\(video.playing)\(chrome)\(info == 0)") {
+            if video.playing, chrome, info == 0 {
                 try? await Task.sleep(for: .seconds(2.5))
-                if video.playing, !Task.isCancelled { withAnimation(.easeInOut(duration: 0.25)) { chrome = false } }
+                if video.playing, info == 0, !Task.isCancelled { withAnimation(.easeInOut(duration: 0.25)) { chrome = false } }
             }
         }
         .onChange(of: video.playing) { _, p in if !p { withAnimation(.easeInOut(duration: 0.2)) { chrome = true } } }
         .onDisappear { video.stop(); Orientation.set(.portrait) }
         // Quer drehen nur in der Einzelansicht selbst – Bearbeiten, Info und Teilen bleiben im Hochformat
         .onAppear { Orientation.set(.allButUpsideDown); ViewerZoom.zoomed = false }
-        .onChange(of: editing != nil || showInfo || sheet != nil, initial: true) { _, busy in
+        .onChange(of: editing != nil || info > 0 || sheet != nil, initial: true) { _, busy in
             Orientation.set(busy ? .portrait : .allButUpsideDown)
         }
         // Text/Objekte im Foto erkennen, sobald es gezeigt wird (VisionKit, auf dem iPhone)
@@ -133,32 +175,222 @@ struct ViewerView: View {
             analysis.lookUp = false
             if !stripScrubbing, let a = current { await analysis.analyze(a) }
         }
+        .task {
+            // after the opening flight: albums for "Add To" in the "…" menu
+            try? await Task.sleep(for: .milliseconds(600))
+            albums = AlbumSort.modified.apply((try? await ImmichClient.shared.albums()) ?? [])
+        }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($sheet)
-        .fullScreenCover(item: $editing) { a in
+    }
+
+    // MARK: Layers
+
+    /// Top bar, filmstrip and toolbar; Photos cross-fades them in while the photo is still flying out of its tile
+    private func chromeLayer(_ a: Asset) -> some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                topBar(a)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { chromeTop = $0.maxY; barTop = $0.minY }
+                if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
+            }
+            .opacity(chrome ? Double(1 - info) : 0)
+            .allowsHitTesting(chrome && info == 0)
+            Spacer(minLength: 0)
+            if a.isVideo, !video.unplayable {
+                VideoControls(video: video).padding(.bottom, 8)
+                    .opacity(Double(1 - info)).allowsHitTesting(info == 0)
+            }
+            VStack(spacing: 0) {
+                if assets.count > 1 || a.isVideo {
+                    // Photos: 30 pt high, 20 pt above the toolbar
+                    ScrubberStrip(assets: assets, selection: $selection, video: video) { on in
+                        stripScrubbing = on
+                        if !on { settled(selection) }
+                    }
+                    .frame(height: 30).padding(.bottom, 20)
+                    .opacity(Double(1 - info)).allowsHitTesting(info == 0)
+                }
+                bottomBar(a)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { chromeBottom = $0 }
+        }
+        .ignoresSafeArea(.keyboard)   // the caption field in the info must not lift the toolbar
+        .transition(.opacity)
+        .opacity(shown)
+    }
+
+    @ViewBuilder private func editorLayer(_ a: Asset) -> some View {
+        Group {
             if a.isVideo { VideoTrimView(asset: a) { result in replace(a, with: result) } }
             else { EditorView(asset: a) { result in replace(a, with: result) } }
         }
-        .sheet(isPresented: $showInfo) {
-            if let a = current {
-                InfoSheet(asset: a, lookUp: analysis.hasLookUp(a.id) ? { showInfo = false; analysis.lookUp = true } : nil)
-                    .presentationDetents([.medium, .large])
-                    .preferredColorScheme(.dark)   // wie die Fotos-Ansicht immer dunkel (Bögen erben das Fenster-Erscheinungsbild)
-            }
+        .environment(\.editorDismiss, EditorDismissAction { withAnimation(.easeInOut(duration: 0.25)) { editing = nil } })
+        .transition(.opacity)
+        .zIndex(3)
+    }
+
+    // MARK: Info (inline below the photo, like Photos)
+
+    /// Where the photo and the info sit when the info is open: the photo full width, the info from about
+    /// the middle of the screen; short photos sit centred above it, tall ones slide up behind the top edge.
+    private func infoLayout(_ a: Asset) -> (photo: CGRect, panel: CGFloat) {
+        let w = screen.width, h = screen.width / max(0.05, a.ratio)
+        let panel = (screen.height * 0.5).rounded()
+        let y: CGFloat = safeTop + h <= panel
+            ? safeTop + (panel - safeTop - h) / 2
+            : max(panel - h, min(safeTop, panel - h * 0.6))
+        return (CGRect(x: 0, y: y, width: w, height: h), panel)
+    }
+
+    /// Top edge of the info on the screen right now (it rises with `info`)
+    private func panelY(_ a: Asset) -> CGFloat {
+        let p = infoLayout(a).panel
+        return p + (1 - info) * (screen.height - p)
+    }
+
+    @ViewBuilder private func infoLayer(_ a: Asset) -> some View {
+        let panel = infoLayout(a).panel
+        // a tap on the photo closes the info (and keeps zoom/paging away while it is open)
+        Color.clear.contentShape(.rect)
+            .frame(height: max(0, panelY(a)))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea()
+            .onTapGesture { setInfo(false) }
+        InfoPanel(asset: a,
+                  lookUp: analysis.hasLookUp(a.id) ? { setInfo(false); analysis.lookUp = true } : nil,
+                  onPullDown: { setInfo(false) })
+            .id(a.id)
+            .frame(width: screen.width, height: max(0, screen.height - panel))
+            .background(Color.black)
+            .offset(y: (1 - info) * (screen.height - panel))
+            .position(x: screen.width / 2, y: panel + (screen.height - panel) / 2)
+            .ignoresSafeArea()
+    }
+
+    private func setInfo(_ open: Bool) {
+        if open { infoMounted = true }
+        // Photos: ≈ 300–350 ms up, ≈ 250 ms down, no overshoot
+        withAnimation(.spring(duration: open ? 0.32 : 0.25, bounce: 0)) { info = open ? 1 : 0 } completion: {
+            if info == 0 { infoMounted = false }
         }
     }
 
+    /// Distance the finger travels for the whole way to the info
+    private var infoTravel: CGFloat { max(200, screen.height * 0.38) }
+
+    private func panMayBegin(_ p: CGPoint, _ v: CGPoint) -> Bool {
+        guard editing == nil, flyRect == nil, !closing, abs(v.y) > abs(v.x) * 1.2, let a = current else { return false }
+        // info open: only on the photo above it (the info scrolls itself)
+        if info > 0.01 { return p.y < panelY(a) }
+        // down closes; up opens the info (portrait, library items)
+        return v.y > 0 || (hasInfo(a) && screen.height > screen.width)
+    }
+
+    private func panChanged(_ t: CGSize) {
+        if panMode == nil {
+            let canInfo = current.map(hasInfo) ?? false
+            panMode = info > 0.01 || (t.height < 0 && canInfo) ? .info(info) : .close
+        }
+        switch panMode {
+        case .info(let base)?:
+            infoMounted = true
+            info = min(1, max(0, base - t.height / infoTravel))
+        default: drag = t
+        }
+    }
+
+    private func panEnded(_ t: CGSize, _ v: CGPoint) {
+        let mode = panMode
+        panMode = nil
+        switch mode {
+        case .info(let base)?:
+            let open: Bool
+            if v.y < -300 { open = true }
+            else if v.y > 300 { open = false }
+            else { open = base > 0.5 ? info > 0.75 : info > 0.25 }
+            setInfo(open)
+        default:
+            if t.height > 110 || (t.height > 40 && v.y > 900) { flyBack() }
+            else { withAnimation(.spring(duration: 0.3)) { drag = .zero } }
+        }
+    }
+
+    // MARK: Geometry
+
+    /// Photo fitted to the whole screen – what ZoomScroll shows at zoom 1
+    private func fullRect(_ a: Asset) -> CGRect {
+        let ratio = max(0.05, a.ratio)
+        let fit = screen.width / max(1, screen.height) > ratio
+            ? CGSize(width: screen.height * ratio, height: screen.height)
+            : CGSize(width: screen.width, height: screen.width / ratio)
+        return CGRect(x: (screen.width - fit.width) / 2, y: (screen.height - fit.height) / 2, width: fit.width, height: fit.height)
+    }
+
+    /// Photos: with the bars shown (portrait) the photo sits between the top bar and the filmstrip
+    private var fitsToChrome: Bool { chrome && screen.width > 0 && screen.height > screen.width }
+
+    private var chromeArea: CGRect {
+        let top = chromeTop > 0 ? chromeTop + 20 : safeTop + 64
+        let strip = assets.count > 1 || (current?.isVideo ?? false)
+        let bottom = chromeBottom > 0 ? chromeBottom - 18 : screen.height - safe.bottom - (strip ? 110 : 60)
+        return CGRect(x: 0, y: top, width: screen.width, height: max(1, bottom - top))
+    }
+
+    /// Where the photo rests on the screen (bars shown: between them, else the whole screen)
+    private func baseRect(_ a: Asset) -> CGRect {
+        let full = fullRect(a)
+        guard fitsToChrome, full.width > 0, full.height > 0 else { return full }
+        let area = chromeArea
+        let k = min(1, area.width / full.width, area.height / full.height)
+        let w = full.width * k, h = full.height * k
+        return CGRect(x: area.midX - w / 2, y: area.midY - h / 2, width: w, height: h)
+    }
+
+    /// Page transform from the full-screen fit to the resting place (identity while zoomed, see ZoomableImage)
+    private func pageFit(_ a: Asset) -> PageFit {
+        let full = fullRect(a), b = baseRect(a)
+        guard full.width > 0 else { return PageFit() }
+        return PageFit(scale: b.width / full.width, offset: CGSize(width: b.midX - full.midX, height: b.midY - full.midY))
+    }
+
+    /// Page transform from the resting place towards the info layout (by `info`)
+    private func infoTransform(_ a: Asset) -> PageFit {
+        guard info > 0, screen.width > 0 else { return PageFit() }
+        let b = baseRect(a), i = infoLayout(a).photo
+        guard b.width > 0 else { return PageFit() }
+        let w = b.width + (i.width - b.width) * info
+        let mid = CGPoint(x: b.midX + (i.midX - b.midX) * info, y: b.midY + (i.midY - b.midY) * info)
+        let s = w / b.width
+        let c = CGPoint(x: screen.width / 2, y: screen.height / 2)
+        return PageFit(scale: s, offset: CGSize(width: mid.x - c.x - s * (b.midX - c.x), height: mid.y - c.y - s * (b.midY - c.y)))
+    }
+
+    /// Bildschirm-Rahmen des ruhenden Fotos, verkleinert/verschoben wie beim Wischen (Skalierung um die Bildschirmmitte).
+    private func photoRect(_ a: Asset, scale k: CGFloat, offset: CGSize) -> CGRect {
+        let b = baseRect(a)
+        let c = CGPoint(x: screen.width / 2, y: screen.height / 2)
+        let w = b.width * k, h = b.height * k
+        let mid = CGPoint(x: c.x + (b.midX - c.x) * k + offset.width, y: c.y + (b.midY - c.y) * k + offset.height)
+        return CGRect(x: mid.x - w / 2, y: mid.y - h / 2, width: w, height: h)
+    }
+
+    // MARK: Opening and closing
+
     /// Wie in Fotos: das Foto gleitet von der Fingerposition in seine Kachel, das Raster dahinter bleibt unverändert;
     /// die Kachel bleibt leer, bis es angekommen ist. Ohne bekannte Kachel (andere Raster) Apples Zoom-Übergang.
+    /// Photos (back): the bars go in one frame, black fades in ≈ 100 ms, the photo flies back in ≈ 230 ms.
     private func flyBack() {
-        guard flyRect == nil, let target = app.zoomRect, let a = current, a.id == app.zoomID, !ViewerZoom.zoomed,
+        guard flyRect == nil, info == 0, let target = app.zoomRect, let a = current, a.id == app.zoomID, !ViewerZoom.zoomed,
               screen.width > 0, screen.height > 0, screen.height > screen.width,
               let img = OriginalImages.shared.cached(a.id) ?? ImageCache.shared.get("\(a.id)-preview")
                 ?? ImageCache.shared.get("\(a.id)-thumbnail") else { fadeOut(); return }
+        closing = true
         flyImage = img
         flyRect = photoRect(a, scale: 1 - dragProgress * 0.3, offset: drag)
         video.stop()
-        withAnimation(.spring(duration: 0.34, bounce: 0)) { flyRect = target; blackLevel = 0 } completion: {
+        withAnimation(.easeOut(duration: 0.1)) { blackLevel = 0 }
+        withAnimation(.spring(duration: 0.23, bounce: 0)) { flyRect = target } completion: {
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) { app.viewer = nil }
         }
@@ -173,23 +405,17 @@ struct ViewerView: View {
         }
     }
 
-    /// Hinflug: von der Kachel auf die eingepasste Größe, Schwarz blendet mit ein; danach übernimmt die Seite.
+    /// Hinflug: von der Kachel auf den Ruheplatz, ≈ 270 ms ohne Überschwingen; Schwarz in ≈ 170 ms, die Leisten
+    /// blenden von Anfang an mit ein. Danach übernimmt die Seite.
     private func flyIn() {
-        guard let a = current, screen.width > 0, screen.height > 0 else { flyRect = nil; blackLevel = 1; return }
-        withAnimation(.spring(duration: 0.36, bounce: 0)) { flyRect = photoRect(a, scale: 1, offset: .zero); blackLevel = 1 } completion: {
+        guard let a = current, screen.width > 0, screen.height > 0 else {
+            flyRect = nil; flyImage = nil; blackLevel = 1; shown = 1; return
+        }
+        withAnimation(.easeOut(duration: 0.17)) { blackLevel = 1 }
+        withAnimation(.easeOut(duration: 0.2)) { shown = 1 }
+        withAnimation(.spring(duration: 0.27, bounce: 0)) { flyRect = photoRect(a, scale: 1, offset: .zero) } completion: {
             flyRect = nil; flyImage = nil
         }
-    }
-
-    /// Bildschirm-Rahmen des eingepassten Fotos (wie ZoomScroll es zeigt), verkleinert/verschoben wie beim Wischen.
-    private func photoRect(_ a: Asset, scale k: CGFloat, offset: CGSize) -> CGRect {
-        let ratio = max(0.05, a.ratio)
-        let fit = screen.width / screen.height > ratio
-            ? CGSize(width: screen.height * ratio, height: screen.height)
-            : CGSize(width: screen.width, height: screen.width / ratio)
-        let size = CGSize(width: fit.width * k, height: fit.height * k)
-        return CGRect(x: screen.width / 2 + offset.width - size.width / 2, y: screen.height / 2 + offset.height - size.height / 2,
-                      width: size.width, height: size.height)
     }
 
     /// Foto steht (nicht nur vorbeigewischt): merken, Video starten (wie Apple sofort), sonst anhalten.
@@ -198,6 +424,15 @@ struct ViewerView: View {
         RecentStore.add(id, to: .recentlyViewed)
         if let a = current, a.isVideo, !Connectivity.shared.serverOffline { video.attach(a); video.play() } else { video.stop() }
     }
+
+    /// Photos edits in place: the bars fade out and the editor fades in over the photo.
+    private func openEditor(_ a: Asset) {
+        if a.isVideo { video.pause() }
+        infoMounted = false
+        withAnimation(.easeInOut(duration: 0.3)) { editing = a; info = 0 }
+    }
+
+    // MARK: Bars
 
     private func topBar(_ a: Asset) -> some View {
         HStack {
@@ -227,7 +462,7 @@ struct ViewerView: View {
             }
             if !a.isLocalOnly {
             Menu {
-                AssetMenu(assets: [a], style: .viewer, present: { sheet = $0 }) { removeLocal(a) }
+                AssetMenu(assets: [a], style: .viewer, present: { sheet = $0 }, onDelete: { removeLocal(a) }, albums: albums)
                 if a.isVideo {
                     Button(String(localized: "Videobild als Foto sichern"), systemImage: "photo.badge.plus") {
                         let t = video.time
@@ -340,9 +575,9 @@ struct ViewerView: View {
                     Button { toggleFavorite(a) } label: {
                         Image(systemName: a.isFavorite ? "heart.fill" : "heart").frame(width: 44, height: 48).contentShape(.rect)
                     }
-                    Button { showInfo = true } label: {
-                        // wie Apple: Sterne am „i“, wenn sich etwas im Foto nachschlagen lässt
-                        Image(systemName: "info.circle")
+                    Button { setInfo(info < 0.5) } label: {
+                        // wie Apple: Sterne am „i“, wenn sich etwas im Foto nachschlagen lässt; gefüllt, solange die Info offen ist
+                        Image(systemName: info > 0.5 ? "info.circle.fill" : "info.circle")
                             .overlay(alignment: .topTrailing) {
                                 if analysis.hasLookUp(a.id) {
                                     Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).offset(x: 5, y: -4)
@@ -351,7 +586,7 @@ struct ViewerView: View {
                             .frame(width: 44, height: 48).contentShape(.rect)
                     }
                     .accessibilityLabel(analysis.hasLookUp(a.id) ? String(localized: "Info, Nachschlagen verfügbar") : String(localized: "Info"))
-                    Button { editing = a } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 48).contentShape(.rect) }
+                    Button { openEditor(a) } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 48).contentShape(.rect) }
                         .accessibilityLabel(String(localized: "Bearbeiten"))
                 }
                 .padding(.horizontal, 12).frame(height: 48)
@@ -423,14 +658,16 @@ private struct Page: View {
     let live: LiveMode
     let analysis: PhotoAnalysis
     var dragging = false
+    /// resting place of the photo (between the bars while they are shown)
+    var fit = PageFit()
 
     var body: some View {
         Group {
             if asset.isVideo {
-                VideoPage(asset: asset, video: video, chrome: $chrome)
+                VideoPage(asset: asset, video: video, chrome: $chrome, fit: fit)
             } else {
                 ZoomableImage(asset: asset, chrome: $chrome, live: isCurrent ? live : .live,
-                              analysis: isCurrent ? analysis : nil, dragging: dragging)
+                              analysis: isCurrent ? analysis : nil, dragging: dragging, fit: fit)
             }
         }
     }
@@ -517,6 +754,7 @@ private struct ZoomableImage: View {
     var analysis: PhotoAnalysis? = nil
     /// Wischen nach unten läuft: 3D-Knopf weg (GitHub #63)
     var dragging = false
+    var fit = PageFit()
     @State private var exposure: UIImage?
     @State private var scale: CGFloat = 1
     @State private var playLive = false
@@ -538,6 +776,7 @@ private struct ZoomableImage: View {
             layers.environment(app)
         }
         .ignoresSafeArea()
+        .restingFit(fit, zoomed: scale > 1.01) { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }
         .overlay(alignment: .bottom) {
             // ohne Server: gespeicherte Vorschau statt Original (wie Apple bei „Speicher optimieren“)
             if Connectivity.shared.serverOffline && chrome && scale <= 1.01 {
@@ -626,6 +865,7 @@ private struct VideoPage: View {
     let asset: Asset
     let video: VideoState
     @Binding var chrome: Bool
+    var fit = PageFit()
     @State private var scale: CGFloat = 1
 
     var body: some View {
@@ -640,6 +880,7 @@ private struct VideoPage: View {
             .clipped()
         }
         .ignoresSafeArea()
+        .restingFit(fit, zoomed: scale > 1.01) { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }
         .overlay {
             if video.id == asset.id, video.unplayable { UnplayableVideoNote() }
             else if video.id != asset.id, Connectivity.shared.serverOffline {
@@ -653,6 +894,20 @@ private struct VideoPage: View {
         .onChange(of: Connectivity.shared.serverOffline) { _, off in
             if !off, video.id.isEmpty || video.id == asset.id { video.attach(asset); video.play() }
         }
+    }
+}
+
+private extension View {
+    /// Photos: while the bars are shown the photo rests between them (render transform, so UIKit zoom and paging
+    /// keep their full-screen geometry); zoomed in it uses the whole screen. Taps beside the shrunken photo still
+    /// toggle the bars.
+    func restingFit(_ fit: PageFit, zoomed: Bool, onTap: @escaping () -> Void) -> some View {
+        scaleEffect(zoomed ? 1 : fit.scale)
+            .offset(zoomed ? .zero : fit.offset)
+            .animation(.easeInOut(duration: 0.25), value: zoomed)
+            .background {
+                Color.clear.contentShape(.rect).ignoresSafeArea().onTapGesture(perform: onTap)
+            }
     }
 }
 
@@ -806,11 +1061,14 @@ private struct AlbumActivityView: View {
     }
 }
 
-/// Info wie in Fotos: Untertitel, Datum + Dateiname, Kamera-Karte, Karte mit „Anpassen“.
-private struct InfoSheet: View {
+/// Info wie in Fotos, inline unter dem Foto: Nachschlagen, Untertitel, eine Karte mit Datum, Dateiname, Kamera
+/// und Größe, dann der Ort; danach Personen, Alben und Kommentare.
+private struct InfoPanel: View {
     let asset: Asset
     /// nil = nichts zum Nachschlagen im Foto
     var lookUp: (() -> Void)? = nil
+    /// pulled down at the top of the info: close it (like Photos)
+    var onPullDown: () -> Void = {}
     @Environment(AppModel.self) private var app
     @State private var dto: AssetDTO?
     @State private var nearby: [MapMarkerDTO] = []
@@ -823,12 +1081,16 @@ private struct InfoSheet: View {
     @State private var newName = ""
     @State private var caption = ""
     @State private var sheet: ActionSheet?
+    /// album, person or a list of photos opened from the info (in a sheet – the info itself is only half a screen)
+    @State private var route: CollectionRoute?
     @FocusState private var editingCaption: Bool
 
+    /// Photos' cards: #1C1C1E
+    fileprivate static let card = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
+
     var body: some View {
-        NavigationStack {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 14) {
                 if let lookUp {
                     Button(action: lookUp) {
                         HStack(spacing: 12) {
@@ -841,49 +1103,31 @@ private struct InfoSheet: View {
                             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                         }
                         .padding(14)
-                        .background(Color(white: 0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Self.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .padding(.top, 6)
                 }
                 TextField(String(localized: "Untertitel hinzufügen"), text: $caption, axis: .vertical)
                     .font(.system(size: 17))
                     .focused($editingCaption)
                     .submitLabel(.done)
                     .onChange(of: editingCaption) { _, f in if !f { saveCaption() } }
-                    .padding(.top, lookUp == nil ? 16 : 6)   // mittig zwischen Blattkante und Trennlinie
-                Divider()
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(Fmt.fullDateTime.string(from: asset.date))
-                            .font(.system(size: 16, weight: .semibold))
-                        Text(fileName).font(.system(size: 15)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(String(localized: "Anpassen")) { sheet = .dateTime([asset]) }
-                }
-                if let ids = cleanedIDs {
-                    NavigationLink(value: CollectionRoute.assets(title: String(localized: "Mit Bereinigen bearbeitet"), ids: ids)) {
-                        Label(String(localized: "Mit Bereinigen bearbeitet"), systemImage: "eraser")
-                            .font(.system(size: 15)).foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if let src = Provenance.source(dto?.originalFileName, make: dto?.exifInfo?.make) {
-                    Label(src, systemImage: Provenance.isScreen(src) ? "camera.viewfinder" : "square.and.arrow.down")
-                        .font(.system(size: 15)).foregroundStyle(.secondary)
-                }
+                    .padding(.horizontal, 14).padding(.vertical, 13)
+                    .background(Self.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                metaCard
+                mapCard
                 peopleRow
                 albumsRow
                 ForEach(albums.filter { sharedAlbums.contains($0.id) }) { AlbumActivityView(album: $0, assetId: asset.id) }
-                cameraCard
-                mapCard
             }
-            .padding(.horizontal, 20).padding(.bottom, 30)
+            .padding(.horizontal, 16).padding(.top, 16)
+            .padding(.bottom, 120)   // room for the toolbar that stays over the info
         }
+        .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.immediately)
-        .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: CollectionsModel()) }
+        // pulled down past the top: close the info
+        .onScrollGeometryChange(for: Bool.self) { g in g.contentOffset.y + g.contentInsets.top < -70 } action: { _, pulled in
+            if pulled { onPullDown() }
         }
         .task {
             dto = try? await ImmichClient.shared.asset(asset.id)
@@ -893,6 +1137,15 @@ private struct InfoSheet: View {
             if !albums.isEmpty { sharedAlbums = await ImmichClient.shared.sharedAlbumIDs() }
         }
         .actionSheets($sheet)
+        .sheet(isPresented: Binding(get: { route != nil }, set: { if !$0 { route = nil } })) {
+            if let route {
+                NavigationStack {
+                    CollectionDetail(route: route, model: CollectionsModel())
+                        .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: CollectionsModel()) }
+                }
+                .preferredColorScheme(.dark)
+            }
+        }
         .alert(String(localized: "Name"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField(String(localized: "Name"), text: $newName)
             Button(String(localized: "Abbrechen"), role: .cancel) {}
@@ -907,6 +1160,81 @@ private struct InfoSheet: View {
         } message: { Text(String(localized: "Wie heißt diese Person?")) }
     }
 
+    /// Photos: weekday • date • time
+    private var dateLine: String {
+        [Fmt.weekday.string(from: asset.date), Fmt.dayMonthYear.string(from: asset.date), Fmt.time.string(from: asset.date)]
+            .joined(separator: " • ")
+    }
+
+    /// One card like Photos: date with "Adjust" and file name, then camera (or "Screenshot") with the format,
+    /// lens, megapixels • pixels • size, and the exposure values when there are any.
+    private var metaCard: some View {
+        let e = dto?.exifInfo
+        let ext = ((dto?.originalFileName ?? "") as NSString).pathExtension.uppercased()
+        let format = ["HEIC": "HEIF", "JPG": "JPEG", "JPEG": "JPEG", "PNG": "PNG", "MOV": "MOV", "MP4": "MP4", "DNG": "RAW"][ext] ?? ext
+        let w = e?.exifImageWidth ?? 0, h = e?.exifImageHeight ?? 0
+        let mp = Int((w * h / 1_000_000).rounded())
+        let size = e?.fileSizeInByte.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
+        let line = [mp > 0 ? "\(mp) MP" : nil, w > 0 ? "\(Int(w)) × \(Int(h))" : nil, size.isEmpty ? nil : size].compactMap { $0 }.joined(separator: " • ")
+        let source = Provenance.source(dto?.originalFileName, make: e?.make)
+        let screen = source.map(Provenance.isScreen) ?? false
+        let camera = [e?.make, e?.model].compactMap { $0 }.joined(separator: " ").nonEmpty
+        let hasExposure = e?.iso != nil || e?.focalLength != nil || e?.fNumber != nil || e?.exposureTime != nil
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(dateLine).font(.system(size: 15, weight: .semibold))
+                    if !fileName.isEmpty { Text(fileName).font(.system(size: 15)).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                Button(String(localized: "Anpassen")) { sheet = .dateTime([asset]) }.font(.system(size: 15))
+            }
+            .padding(14)
+            Divider().padding(.leading, 14)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(screen ? (source ?? "") : (camera ?? String(localized: "Unbekannte Kamera")))
+                        .font(.system(size: 15, weight: .semibold))
+                    Spacer()
+                    if !format.isEmpty {
+                        Text(format).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(Color(white: 0.24)))
+                    }
+                    if screen { Image(systemName: "camera.viewfinder").font(.system(size: 15)).foregroundStyle(.secondary) }
+                }
+                .padding(.bottom, 4)
+                Text(e?.lensModel ?? String(localized: "Keine Objektivinformationen")).font(.system(size: 15))
+                    .foregroundStyle(e?.lensModel == nil ? .secondary : .primary)
+                if !line.isEmpty { Text(line).font(.system(size: 15)).foregroundStyle(.secondary) }
+                if let source, !screen {
+                    Label(source, systemImage: "square.and.arrow.down").font(.system(size: 15)).foregroundStyle(.secondary)
+                }
+                if let ids = cleanedIDs {
+                    Button { route = .assets(title: String(localized: "Mit Bereinigen bearbeitet"), ids: ids) } label: {
+                        Label(String(localized: "Mit Bereinigen bearbeitet"), systemImage: "eraser")
+                            .font(.system(size: 15)).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(14)
+            if hasExposure {
+                Divider().padding(.leading, 14)
+                HStack(spacing: 0) {
+                    exif(e?.iso.map { "ISO \(Int($0))" })
+                    exif(e?.focalLength.map { "\(Int($0)) mm" })
+                    exif(nil)
+                    exif(e?.fNumber.map { String(format: "ƒ%.1f", $0) })
+                    exif(e?.exposureTime.map { "\($0) s" })
+                }
+                .padding(.vertical, 12)
+            }
+        }
+        .background(Self.card)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
     /// Personen auf dem Foto (wie Apple: Gesichter mit Namen, unbenannte mit „Name hinzufügen“).
     @ViewBuilder private var peopleRow: some View {
         let people = (dto?.people ?? []).filter { $0.isHidden != true }
@@ -919,7 +1247,7 @@ private struct InfoSheet: View {
                             if p.name.isEmpty {
                                 Button { newName = ""; naming = p } label: { face(p, String(localized: "Name hinzufügen")) }.buttonStyle(.plain)
                             } else {
-                                NavigationLink(value: CollectionRoute.person(PersonRef(id: p.id, name: p.name))) { face(p, p.name) }
+                                Button { route = .person(PersonRef(id: p.id, name: p.name)) } label: { face(p, p.name) }
                                     .buttonStyle(.plain)
                                     .contextMenu {
                                         // wie Fotos (REA: PXPhotoKitPersonMakeKeyPhotoActionPerformer)
@@ -979,7 +1307,7 @@ private struct InfoSheet: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 12) {
                         ForEach(albums) { al in
-                            NavigationLink(value: CollectionRoute.album(AlbumRef(id: al.id, name: al.albumName))) {
+                            Button { route = .album(AlbumRef(id: al.id, name: al.albumName)) } label: {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Group { if let t = al.albumThumbnailAssetId { AssetThumb(id: t) } else { Color(white: 0.16) } }
                                         .frame(width: 86, height: 86).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -996,47 +1324,6 @@ private struct InfoSheet: View {
     }
 
     private var fileName: String { ((dto?.originalFileName ?? "") as NSString).deletingPathExtension }
-
-    private var cameraCard: some View {
-        let e = dto?.exifInfo
-        let ext = ((dto?.originalFileName ?? "") as NSString).pathExtension.uppercased()
-        let format = ["HEIC": "HEIF", "JPG": "JPEG", "JPEG": "JPEG", "PNG": "PNG", "MOV": "MOV", "MP4": "MP4", "DNG": "RAW"][ext] ?? ext
-        let w = e?.exifImageWidth ?? 0, h = e?.exifImageHeight ?? 0
-        let mp = Int((w * h / 1_000_000).rounded())
-        let size = e?.fileSizeInByte.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""
-        let line = [mp > 0 ? "\(mp) MP" : nil, w > 0 ? "\(Int(w)) × \(Int(h))" : nil, size.isEmpty ? nil : size].compactMap { $0 }.joined(separator: " • ")
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text([e?.make, e?.model].compactMap { $0 }.joined(separator: " ").nonEmpty ?? String(localized: "Unbekannte Kamera"))
-                    .font(.system(size: 16, weight: .semibold))
-                Spacer()
-                if !format.isEmpty {
-                    Text(format).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Color(white: 0.3)))
-                }
-            }
-            .padding(14)
-            .background(Color(white: 0.2))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(e?.lensModel ?? String(localized: "Keine Objektivinformationen")).font(.system(size: 15))
-                    .foregroundStyle(e?.lensModel == nil ? .secondary : .primary)
-                Text(line).font(.system(size: 15)).foregroundStyle(.secondary)
-            }
-            .padding(14)
-            Divider()
-            HStack(spacing: 0) {
-                exif(e?.iso.map { "ISO \(Int($0))" })
-                exif(e?.focalLength.map { "\(Int($0)) mm" })
-                exif(nil)
-                exif(e?.fNumber.map { String(format: "ƒ%.1f", $0) })
-                exif(e?.exposureTime.map { "\($0) s" })
-            }
-            .padding(.vertical, 12)
-        }
-        .background(Color(white: 0.14))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
 
     private func exif(_ v: String?) -> some View {
         Text(v ?? "–").font(.system(size: 13)).foregroundStyle(.secondary).frame(maxWidth: .infinity)
@@ -1094,7 +1381,7 @@ private struct InfoSheet: View {
                 }
                 .padding(14)
                 if !nearby.isEmpty {
-                    NavigationLink(value: CollectionRoute.assets(title: String(localized: "In der Nähe"), ids: nearby.map(\.id))) {
+                    Button { route = .assets(title: String(localized: "In der Nähe"), ids: nearby.map(\.id)) } label: {
                         HStack {
                             Label(String(localized: "\(nearby.count) Fotos in der Nähe"), systemImage: "mappin.and.ellipse")
                             Spacer()
@@ -1109,13 +1396,15 @@ private struct InfoSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .background(Color(white: 0.14))
+            .background(Self.card)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         } else {
+            // Photos: a plain blue "Add a location…" under the card
             Button { sheet = .location([asset]) } label: {
-                Label(String(localized: "Ort hinzufügen"), systemImage: "mappin.and.ellipse").frame(maxWidth: .infinity).padding(14)
+                Label(String(localized: "Ort hinzufügen"), systemImage: "mappin.and.ellipse")
+                    .font(.system(size: 15)).frame(maxWidth: .infinity, alignment: .leading).padding(14)
             }
-            .background(Color(white: 0.14))
+            .background(Self.card)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }

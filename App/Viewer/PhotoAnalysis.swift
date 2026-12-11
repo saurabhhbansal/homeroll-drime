@@ -49,9 +49,10 @@ struct AnalysisOverlay: UIViewRepresentable {
         guard let i = context.coordinator.interaction else { return }
         if i.analysis !== analysis { i.analysis = analysis }
         i.preferredInteractionTypes = lookUp ? [.visualLookUp] : .automatic
-        // Live-Text-Knopf unten rechts nur mit den Leisten, und über der Leiste der App
+        // Live-Text-Knopf nur mit den Leisten – wie Fotos in der unteren rechten Ecke des Fotos selbst
+        // (mit den Leisten liegt das Foto zwischen ihnen, siehe ViewerView.baseRect)
         i.isSupplementaryInterfaceHidden = !chrome
-        i.supplementaryInterfaceContentInsets = UIEdgeInsets(top: 0, left: 0, bottom: 150, right: 6)
+        i.supplementaryInterfaceContentInsets = UIEdgeInsets(top: 0, left: 0, bottom: 8, right: 8)
     }
 
     func makeCoordinator() -> Coord { Coord() }

@@ -517,6 +517,8 @@ struct AssetMenu: View {
     let style: Style
     let present: (ActionSheet) -> Void
     var onDelete: () -> Void = {}
+    /// viewer: albums offered directly under "Add To" (most recently changed first)
+    var albums: [AlbumDTO] = []
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
 
@@ -561,13 +563,76 @@ struct AssetMenu: View {
             Section { albumButton; memoryButton }
             Section { dateButtons }
         case .viewer:
-            common
-            Button(String(localized: "Diashow"), systemImage: "play.rectangle") { present(.slideshow(assets)) }
-            Section { albumButton }
-            Section { dateButtons }
-            Section {
-                Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, timeline: timeline); onDelete() }
+            viewerMenu
+        }
+    }
+
+    /// Single-photo viewer like Photos on iOS 26: Copy / Duplicate / Hide as the top row, then Start Slideshow,
+    /// "Add To" and "Adjust Info" submenus, then the remaining actions.
+    @ViewBuilder private var viewerMenu: some View {
+        ControlGroup {
+            Button(String(localized: "Kopieren"), systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
+            Button(String(localized: "Duplizieren"), systemImage: "plus.square.on.square") { Task { await AssetActions.duplicate(assets, app: app, timeline: timeline) } }
+            if allHidden {
+                Button(String(localized: "Einblenden"), systemImage: "eye") { AssetActions.unhide(ids, app: app, timeline: timeline); onDelete() }
+            } else {
+                Button(String(localized: "Ausblenden"), systemImage: "eye.slash") { present(.confirmHide(assets, done: onDelete)) }
             }
+        }
+        .controlGroupStyle(.menu)
+        Button(String(localized: "Start Slideshow"), systemImage: "play.rectangle") { present(.slideshow(assets)) }
+        Menu(String(localized: "Add To"), systemImage: "rectangle.stack.badge.plus") {
+            Button(String(localized: "Album…"), systemImage: "rectangle.stack.badge.plus") { present(.addToAlbum(ids)) }
+            if !albums.isEmpty {
+                Section {
+                    ForEach(albums.prefix(6)) { al in
+                        Button(al.albumName, systemImage: "rectangle.stack") {
+                            let chosen = ids
+                            Task { await AlbumActions.add(al.id, chosen) }
+                            app.toast(String(localized: "Zum Album hinzugefügt"))
+                        }
+                    }
+                }
+            }
+        }
+        Menu(String(localized: "Adjust Info"), systemImage: "info.circle") {
+            Button(String(localized: "Datum/Uhrzeit"), systemImage: "calendar.badge.clock") { present(.dateTime(assets)) }
+            Button(String(localized: "Ort anpassen"), systemImage: "mappin.circle") { present(.location(assets)) }
+            copyPasteInfo
+        }
+        Section {
+            if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden, !a.isLocked {
+                Button("In Mediathek zeigen", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
+            }
+            Button(String(localized: "Link teilen (Heimnetz/VPN)"), systemImage: "link") { present(.shareLink(ids)) }
+            if assets.contains(where: \.isImage) {
+                Button("Drucken", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
+            }
+            if assets.count == 1, let a = assets.first, a.isImage {
+                Button("Bearbeitungen kopieren", systemImage: "slider.horizontal.below.square.and.square.filled") {
+                    Task { await EditClipboard.copy(from: a, app: app) }
+                }
+            }
+            if EditClipboard.hasEdits, assets.contains(where: \.isImage) {
+                Button("Bearbeitungen einsetzen", systemImage: "doc.on.clipboard") {
+                    Task { await EditClipboard.paste(on: assets, app: app, timeline: timeline) }
+                }
+            }
+            if assets.allSatisfy(\.isLocked), !assets.isEmpty {
+                Button(String(localized: "Aus gesperrtem Ordner entfernen"), systemImage: "lock.open") {
+                    LockedFolder.moveOut(ids, app: app, timeline: timeline); onDelete()
+                }
+            } else {
+                Button(String(localized: "In gesperrten Ordner bewegen"), systemImage: "lock") {
+                    Task { if await LockedFolder.move(ids, app: app, timeline: timeline) { onDelete() } }
+                }
+            }
+            if let a = assets.first {
+                Button(String(localized: "Stapel auflösen"), systemImage: "square.stack.3d.up.slash") { Task { await AssetActions.unstack(a, app: app, timeline: timeline) } }
+            }
+        }
+        Section {
+            Button(String(localized: "Löschen"), systemImage: "trash", role: .destructive) { AssetActions.delete(ids, timeline: timeline); onDelete() }
         }
     }
 
@@ -638,6 +703,20 @@ struct AssetMenu: View {
     @ViewBuilder private var dateButtons: some View {
         Button(String(localized: "Datum/Uhrzeit"), systemImage: "calendar.badge.clock") { present(.dateTime(assets)) }
         Button(String(localized: "Ort anpassen"), systemImage: "mappin.circle") { present(.location(assets)) }
+        copyPasteInfo
+        if assets.count > 1 {
+            Button(String(localized: "Stapeln"), systemImage: "square.stack.3d.down.right") {
+                let chosen = assets
+                onDelete()   // Auswahl beenden – die Nebenbilder verschwinden ohnehin aus dem Raster
+                Task { await AssetActions.stack(chosen, app: app, timeline: timeline) }
+            }
+        } else if style == .viewer, let a = assets.first {
+            Button(String(localized: "Stapel auflösen"), systemImage: "square.stack.3d.up.slash") { Task { await AssetActions.unstack(a, app: app, timeline: timeline) } }
+        }
+    }
+
+    /// Datum und Ort kopieren/einsetzen
+    private var copyPasteInfo: some View {
         Menu(String(localized: "Kopieren & Einsetzen"), systemImage: "doc.on.clipboard") {
             if assets.count == 1, let a = assets.first {
                 Button(String(localized: "Datum & Uhrzeit kopieren"), systemImage: "calendar") { AssetActions.copyDate(a, app: app) }
@@ -653,15 +732,6 @@ struct AssetMenu: View {
                     Task { await AssetActions.pasteLocation(assets, app: app, timeline: timeline) }
                 }
             }
-        }
-        if assets.count > 1 {
-            Button(String(localized: "Stapeln"), systemImage: "square.stack.3d.down.right") {
-                let chosen = assets
-                onDelete()   // Auswahl beenden – die Nebenbilder verschwinden ohnehin aus dem Raster
-                Task { await AssetActions.stack(chosen, app: app, timeline: timeline) }
-            }
-        } else if style == .viewer, let a = assets.first {
-            Button(String(localized: "Stapel auflösen"), systemImage: "square.stack.3d.up.slash") { Task { await AssetActions.unstack(a, app: app, timeline: timeline) } }
         }
     }
 }

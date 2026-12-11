@@ -215,16 +215,18 @@ enum AssetActions {
         Task {
             do {
                 try await MediaClient.shared.update(ids, ["visibility": "archive"])
-                app.toast("Private archive started. Check Hidden for its status.")
+                app.toast("Private archive started.")
             } catch { app.toast(RollError.message(error)) }
         }
     }
 
     static func unhide(_ ids: [String], app: AppModel, timeline: TimelineStore) {
-        app.toast(ids.count == 1 ? String(localized: "Eingeblendet") : String(localized: "\(ids.count) eingeblendet"))
         Task {
-            try? await MediaClient.shared.update(ids, ["visibility": "timeline"])
-            await timeline.reload()
+            do {
+                try await MediaClient.shared.update(ids, ["visibility": "timeline"])
+                app.toast(ids.count == 1 ? String(localized: "Eingeblendet") : String(localized: "\(ids.count) eingeblendet"))
+                await timeline.reload()
+            } catch { app.toast(RollError.message(error)) }
         }
     }
 

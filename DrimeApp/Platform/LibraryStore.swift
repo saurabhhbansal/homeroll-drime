@@ -789,6 +789,24 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
+    func unlockForHomeRoll() async throws {
+        if unlocked { touchVault(); return }
+        guard foreground, connected else { throw RollError.connectionRequired }
+        guard operation == nil else { throw RollError.busy }
+        // Check for a vault before presenting the authentication prompt.
+        _ = try await existingVault()
+        guard foreground, operation == nil else { throw RollError.busy }
+        unlock()
+        await operation?.value
+        guard unlocked else { throw RollError.locked }
+    }
+
+    func privatePreview(_ id: UUID, edge: Int) async -> UIImage? {
+        guard unlocked, let item = vaultItems.first(where: { $0.id == id }) else { return nil }
+        touchVault()
+        return try? await vaultImage(item, edge: edge)
+    }
+
     func unlock() {
         perform("Unlocking Hidden", isPrivate: true) {
             let context = try await self.authenticate("Unlock CloudRoll Hidden")
@@ -919,7 +937,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             })
             items.removeAll { withheld.contains($0.id) || withheld.contains($0.local?.localIdentifier ?? "") }
             galleryRevision = UUID()
-            NotificationCenter.default.post(name: Notification.Name("homeRollQuarantine"), object: nil)
+            NotificationCenter.default.post(name: .homeRollQuarantine, object: nil)
             refreshLibrary()
             Task {
                 await task?.value
@@ -1168,4 +1186,8 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
     #endif
+}
+
+extension Notification.Name {
+    static let homeRollQuarantine = Notification.Name("homeRollQuarantine")
 }

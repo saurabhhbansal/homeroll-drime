@@ -2,6 +2,15 @@ import XCTest
 
 final class CloudRollUITests: XCTestCase {
     @MainActor
+    func testUpstreamLoginShowsHomeRollFields() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["HomeRoll"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.textFields.count, 2)
+        XCTAssertTrue(app.secureTextFields.firstMatch.exists)
+    }
+
+    @MainActor
     func testNativeHomeRollShellAndPhotosAccess() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -9,12 +18,8 @@ final class CloudRollUITests: XCTestCase {
         app.launch()
         app.resetAuthorizationStatus(for: .photos)
         if app.state != .notRunning { app.terminate() }
+        app.launchEnvironment["FOTOS_TEST_ASK_PHOTOS"] = "1"
         app.launch()
-
-        XCTAssertTrue(app.staticTexts["native-library-title"].waitForExistence(timeout: 15))
-        let request = app.buttons["Allow Photos Access"]
-        XCTAssertTrue(request.waitForExistence(timeout: 15))
-        request.tap()
 
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let label = NSPredicate(format: "label IN %@", [
@@ -22,7 +27,7 @@ final class CloudRollUITests: XCTestCase {
         ])
         let systemAllow = system.buttons.matching(label).firstMatch
         let appAllow = app.alerts.buttons.matching(label).firstMatch
-        let photoCell = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "local:")).firstMatch
+        let photoCell = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "Photo,", "Foto,")).firstMatch
         let response = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             systemAllow.exists || appAllow.exists || photoCell.exists
         }, object: nil)

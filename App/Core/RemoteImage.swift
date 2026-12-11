@@ -113,6 +113,10 @@ final class ImageCache: @unchecked Sendable {
     /// letzte Wartende ab (Kachel weggescrollt), wird auch der Download abgebrochen – wie Apple: Verbindungen
     /// gehören den Kacheln, die man gleich sieht, nicht denen, an denen man vorbeigewischt ist.
     func load(_ id: String, _ size: MediaClient.Size) async -> UIImage? {
+        if id.hasPrefix(MediaClient.privatePrefix) {
+            guard let uuid = UUID(uuidString: String(id.dropFirst(MediaClient.privatePrefix.count))) else { return nil }
+            return await BackupEngine.library.privatePreview(uuid, edge: size == .thumbnail ? 400 : 1440)
+        }
         let key = "\(id)-\(size.rawValue)"
         if let i = get(key) { return i }
         let entry: (task: Task<UIImage?, Never>, token: UUID) = lock.withLock {

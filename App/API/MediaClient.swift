@@ -6,10 +6,12 @@ import UniformTypeIdentifiers
 import UIKit
 
 enum APIError: LocalizedError {
-    case notLoggedIn, http(Int, String), badURL
+    case notLoggedIn, http(Int, String), badURL, keychainUnavailable, drimeServer
     var errorDescription: String? {
         switch self {
-        case .notLoggedIn: "Connect Drime in Backup."
+        case .notLoggedIn: "Sign in to Drime."
+        case .keychainUnavailable: "This installation cannot access the iOS Keychain. Check the app’s signing and reopen it while your iPhone is unlocked."
+        case .drimeServer: "Enter https://app.drime.cloud in the server field."
         case .badURL: "This file is unavailable."
         case .http(let code, let message): "Request failed (\(code)). \(message)"
         }
@@ -46,7 +48,12 @@ final class MediaClient: @unchecked Sendable {
         try Self.validateServer(server)
         let store = BackupEngine.library
         store.start()
-        let account = try await store.authenticateDrime(token: password, email: email)
+        guard store.hasSecureStorage else { throw APIError.keychainUnavailable }
+        let account: CloudAccount
+        do { account = try await store.authenticateDrime(token: password, email: email) }
+        catch RollError.http(401) {
+            throw APIError.http(401, "Enter your Drime account email and a Drime personal API token in the Password field.")
+        }
         return LoginResponse(accessToken: "", name: account.email, userId: String(account.id), userEmail: account.email)
     }
 
@@ -58,7 +65,7 @@ final class MediaClient: @unchecked Sendable {
               url.host?.lowercased() == "app.drime.cloud",
               url.path.isEmpty || ["/", "/api", "/api/v1"].contains(url.path),
               url.query == nil, url.fragment == nil else {
-            throw APIError.http(0, "Enter https://app.drime.cloud in the server field.")
+            throw APIError.drimeServer
         }
     }
     enum Size: String { case thumbnail, preview, fullsize, original }
@@ -251,7 +258,25 @@ final class MediaClient: @unchecked Sendable {
     func authStatus() async throws -> AuthStatus { try await request("auth/status") }
     func setupPin(_ pin: String) async throws { try await raw("auth/pin-code", method: "POST", body: json(["pinCode": pin])) }
     func unlockSession(_ pin: String) async throws { try await raw("auth/session/unlock", method: "POST", body: json(["pinCode": pin])) }
-    func lockSession() async { _ = try? await raw("auth/session/lock", method: "POST") }
+    func lockSession() async { await MainActor.run { BackupEngine.library.lock() } }
+
+    static let privatePrefix = "vault:"
+
+    @MainActor func hiddenAssets() async throws -> [Asset] {
+        let store = BackupEngine.library
+        try await store.unlockForHomeRoll()
+        return store.vaultItems.map { item in
+            let info = item.info
+            let image = info?.mediaType != PHAssetMediaType.video.rawValue
+            let width = Double(info?.width ?? 0)
+            let height = Double(info?.height ?? 0)
+            return Asset(id: Self.privatePrefix + item.id.uuidString, isImage: image,
+                         isFavorite: info?.favorite ?? false, date: info?.creation ?? .distantPast,
+                         ratio: width > 0 && height > 0 ? width / height : 1,
+                         durationMs: nil, livePhotoVideoId: nil, city: nil, country: nil,
+                         isHidden: true)
+        }.sorted { $0.date < $1.date }
+    }
 
     func update(_ ids: [String], _ fields: [String: Any]) async throws {
         var body = fields; body["ids"] = ids
@@ -397,6 +422,7 @@ final class MediaClient: @unchecked Sendable {
               let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
               let id = query.first(where: { $0.name == "id" })?.value,
               let variant = query.first(where: { $0.name == "variant" })?.value else { throw APIError.badURL }
+        guard !id.hasPrefix(Self.privatePrefix) else { throw RollError.locked }
         if variant == Size.original.rawValue, let item = await HomeRollCatalog.shared.item(id),
            item.record == nil, let asset = item.local {
             let directory = try Staging.directory(in: FileManager.default.temporaryDirectory)

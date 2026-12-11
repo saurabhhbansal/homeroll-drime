@@ -25,6 +25,12 @@ test "$identifier" = net.cloudroll.photos
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
 test -x "$app/CloudRoll"
 xcrun lipo "$app/CloudRoll" -verify_arch arm64
+for extension in FotosShare FotosWidget; do
+  plugin="$app/PlugIns/$extension.appex"
+  executable="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plugin/Info.plist")"
+  test -x "$plugin/$executable"
+  xcrun lipo "$plugin/$executable" -verify_arch arm64
+done
 mkdir "$stage/Payload"
 ditto "$app" "$stage/Payload/CloudRoll.app"
 archive="CloudRoll-$version-$build_number-unsigned.ipa"

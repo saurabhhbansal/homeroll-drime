@@ -211,7 +211,7 @@ final class HomeRollCatalog {
             guard visibility == "archive", ids.count == 1, let id = ids.first, let row = rows[id]?.item else {
                 throw RollError.unsupported
             }
-            guard library.unlocked else { throw RollError.locked }
+            try await library.unlockForHomeRoll()
             library.hide(row)
             return
         }

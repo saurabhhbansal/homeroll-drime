@@ -47,7 +47,7 @@ struct DrimeConnectForm: View {
             let account = try await DrimeAPI.shared.me(token: t)
             DrimeAPI.shared.setToken(t)
             DrimeAccountStore.account = account
-            Layout.shared.reset()
+            DrimeLayout.shared.reset()
             token = ""
             onConnected()
         } catch {

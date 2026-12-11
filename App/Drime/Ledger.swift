@@ -201,7 +201,7 @@ final class Ledger {
         var out: [(String, Data)] = []
         while sqlite3_step(st) == SQLITE_ROW {
             let key = sqlite3_column_type(st, 0) == SQLITE_INTEGER ? String(sqlite3_column_int64(st, 0))
-                : String(cString: sqlite3_column_text(st, 0))
+                : (sqlite3_column_text(st, 0).map { String(cString: $0) } ?? "")
             guard let p = sqlite3_column_blob(st, 1) else { continue }
             out.append((key, Data(bytes: p, count: Int(sqlite3_column_bytes(st, 1)))))
         }

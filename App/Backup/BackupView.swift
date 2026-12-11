@@ -159,7 +159,7 @@ private struct DrimeSection: View {
                 LabeledContent("Drime", value: DrimeAccountStore.account?.email ?? "")
                 if let usage { LabeledContent(String(localized: "Storage"), value: usage) }
                 Picker(String(localized: "Folder"), selection: $engine.deviceFolder) {
-                    let current = engine.deviceFolder.isEmpty ? Layout.defaultDeviceName : engine.deviceFolder
+                    let current = engine.deviceFolder.isEmpty ? DrimeLayout.defaultDeviceName : engine.deviceFolder
                     ForEach(Array(Set(folders + [current])).sorted(), id: \.self) { Text(verbatim: "\(BackupEngine.cameraUploads)/\($0)").tag($0) }
                 }
                 Button(String(localized: "Check Drime Again")) {
@@ -179,7 +179,7 @@ private struct DrimeSection: View {
         }
         .task(id: connected) {
             guard connected else { return }
-            folders = (try? await Layout.shared.deviceFolders()) ?? []
+            folders = (try? await DrimeLayout.shared.deviceFolders()) ?? []
             if let u = try? await DrimeAPI.shared.usage() {
                 usage = "\(ByteCountFormatter.string(fromByteCount: u.used, countStyle: .file)) / \(ByteCountFormatter.string(fromByteCount: u.used + u.available, countStyle: .file))"
             }
@@ -188,7 +188,7 @@ private struct DrimeSection: View {
             Button(String(localized: "Disconnect"), role: .destructive) {
                 engine.cancel()
                 ImmichClient.shared.logout()
-                Layout.shared.reset()
+                DrimeLayout.shared.reset()
                 connected = false
             }
         } message: { Text(String(localized: "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again.")) }

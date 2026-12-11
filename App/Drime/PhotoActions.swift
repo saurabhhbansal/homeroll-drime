@@ -3,13 +3,13 @@ import Photos
 import CoreLocation
 
 /// A Photos album as the screens know it (Immich album shape).
-struct AlbumRef {
+struct PhotoAlbum {
     let id: String
     let title: String
     let collection: PHAssetCollection
     let count: Int
 
-    var json: [String: Any] {
+    @MainActor var json: [String: Any] {
         var d: [String: Any] = ["id": id, "albumName": title, "assetCount": count, "shared": false]
         if let cover = Albums.cover(self) { d["albumThumbnailAssetId"] = cover }
         d["order"] = UserDefaults.standard.string(forKey: "album.order.\(id)") ?? "desc"
@@ -34,11 +34,11 @@ enum Albums {
         return out
     }
 
-    static func list(containing assetID: String? = nil) -> [AlbumRef] {
+    static func list(containing assetID: String? = nil) -> [PhotoAlbum] {
         let freed = freedMembers()
         if let assetID {
             if let a = MediaSource.shared.phAsset(assetID) {
-                var out: [AlbumRef] = []
+                var out: [PhotoAlbum] = []
                 PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in
                     out.append(ref(c, freed: freed))
                 }
@@ -49,12 +49,12 @@ enum Albums {
         return collections().map { ref($0, freed: freed) }
     }
 
-    private static func ref(_ c: PHAssetCollection, freed: [String: Set<String>]) -> AlbumRef {
+    private static func ref(_ c: PHAssetCollection, freed: [String: Set<String>]) -> PhotoAlbum {
         let n = PHAsset.fetchAssets(in: c, options: PhotoIndex.fetchOptions(hidden: false)).count
-        return AlbumRef(id: id(c), title: c.localizedTitle ?? "", collection: c, count: n + (freed[c.localIdentifier]?.count ?? 0))
+        return PhotoAlbum(id: id(c), title: c.localizedTitle ?? "", collection: c, count: n + (freed[c.localIdentifier]?.count ?? 0))
     }
 
-    static func album(_ id: String) -> AlbumRef? {
+    static func album(_ id: String) -> PhotoAlbum? {
         let freed = freedMembers()
         return collections().first { Self.id($0) == id }.map { ref($0, freed: freed) }
     }
@@ -68,7 +68,7 @@ enum Albums {
         return out
     }
 
-    static func members(_ a: AlbumRef) -> [String] {
+    static func members(_ a: PhotoAlbum) -> [String] {
         var ids: [String] = []
         let map = PhotoIndex.shared.byLocal
         PHAsset.fetchAssets(in: a.collection, options: PhotoIndex.fetchOptions(hidden: false)).enumerateObjects { x, _, _ in
@@ -79,11 +79,11 @@ enum Albums {
 
     static func allMembers() -> Set<String> {
         var s = Set<String>()
-        for c in collections() { s.formUnion(members(AlbumRef(id: id(c), title: "", collection: c, count: 0))) }
+        for c in collections() { s.formUnion(members(PhotoAlbum(id: id(c), title: "", collection: c, count: 0))) }
         return s
     }
 
-    static func cover(_ a: AlbumRef) -> String? {
+    static func cover(_ a: PhotoAlbum) -> String? {
         if let c = UserDefaults.standard.string(forKey: "album.cover.\(a.id)"), PhotoIndex.shared.item(c) != nil { return c }
         let o = PhotoIndex.fetchOptions(hidden: false)
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
@@ -98,7 +98,7 @@ enum Albums {
         return PHAsset.fetchAssets(withLocalIdentifiers: lids, options: nil)
     }
 
-    static func create(_ name: String, assets: [String]) async throws -> AlbumRef {
+    static func create(_ name: String, assets: [String]) async throws -> PhotoAlbum {
         var placeholder: String?
         let list = phAssets(assets)
         try await PHPhotoLibrary.shared().performChanges {
@@ -109,18 +109,18 @@ enum Albums {
         guard let lid = placeholder,
               let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [lid], options: nil).firstObject
         else { throw LocalServer.Failure.notFound }
-        return AlbumRef(id: id(c), title: name, collection: c, count: list.count)
+        return PhotoAlbum(id: id(c), title: name, collection: c, count: list.count)
     }
 
-    static func rename(_ a: AlbumRef, to name: String) async throws {
+    static func rename(_ a: PhotoAlbum, to name: String) async throws {
         try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a.collection)?.title = name }
     }
-    static func add(_ ids: [String], to a: AlbumRef) async throws {
+    static func add(_ ids: [String], to a: PhotoAlbum) async throws {
         let list = phAssets(ids)
         guard list.count > 0 else { return }
         try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a.collection)?.addAssets(list) }
     }
-    static func remove(_ ids: [String], from a: AlbumRef) async throws {
+    static func remove(_ ids: [String], from a: PhotoAlbum) async throws {
         let list = phAssets(ids)
         if list.count > 0 {
             try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest(for: a.collection)?.removeAssets(list) }
@@ -133,7 +133,7 @@ enum Albums {
         }
     }
     /// Deletes the album only – its photos stay in the library.
-    static func delete(_ a: AlbumRef) async throws {
+    static func delete(_ a: PhotoAlbum) async throws {
         try await PHPhotoLibrary.shared().performChanges { PHAssetCollectionChangeRequest.deleteAssetCollections([a.collection] as NSArray) }
     }
 }

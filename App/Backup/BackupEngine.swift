@@ -201,8 +201,8 @@ final class BackupEngine {
             phase = .failed(String(localized: "Kein Zugriff auf Fotos – in den Einstellungen erlauben.")); return
         }
         do {
-            try await Layout.shared.prepare(device: deviceFolder.isEmpty ? nil : deviceFolder)
-            if deviceFolder.isEmpty { deviceFolder = Layout.shared.device }
+            try await DrimeLayout.shared.prepare(device: deviceFolder.isEmpty ? nil : deviceFolder)
+            if deviceFolder.isEmpty { deviceFolder = DrimeLayout.shared.device }
             try await reconcileIfDue()
         } catch is CancellationError {
             phase = .idle; return
@@ -316,7 +316,7 @@ final class BackupEngine {
         let lid = a.localIdentifier
         let assetID = Ledger.shared.record(local: lid)?.assetID ?? PhotoIndex.assetID(forLocal: lid)
         let taken = a.creationDate ?? a.modificationDate ?? Date()
-        let folder = try await Layout.shared.monthFolder(taken)
+        let folder = try await DrimeLayout.shared.monthFolder(taken)
 
         let photo = try await send(main, of: a, folder: folder, network: network, kind: "main", assetID: assetID)
         var live: Sent?
@@ -353,7 +353,7 @@ final class BackupEngine {
             Ledger.shared.save(r)
             return false
         }
-        let folder = try await Layout.shared.monthFolder(a.creationDate ?? Date())
+        let folder = try await DrimeLayout.shared.monthFolder(a.creationDate ?? Date())
         let main = res.first { $0.type == (a.mediaType == .video ? .video : .photo) }
         let sent = try await send(full, of: a, folder: folder, network: true, kind: "edited", assetID: r.assetID,
                                   name: Self.editedName(main?.originalFilename ?? r.name, full.originalFilename))
@@ -375,7 +375,7 @@ final class BackupEngine {
     struct Sent { let entry: DrimeEntry; let sha256: String; let size: Int64; let isNew: Bool; let verified: Bool; let contentID: String? }
 
     /// Copy out of Photos, hash, ask Drime whether it has these bytes, upload if not.
-    private func send(_ res: PHAssetResource, of a: PHAsset, folder: Layout.Folder, network: Bool, kind: String,
+    private func send(_ res: PHAssetResource, of a: PHAsset, folder: DrimeLayout.Folder, network: Bool, kind: String,
                       assetID: String, name: String? = nil) async throws -> Sent {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("backup-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -389,7 +389,7 @@ final class BackupEngine {
         if let e = try await api.existing(sha256: sha) {
             return Sent(entry: e, sha256: sha, size: size, isNew: false, verified: e.fileHash == sha, contentID: cid)
         }
-        let filename = Layout.shared.available(name ?? res.originalFilename, size: size, in: folder)
+        let filename = DrimeLayout.shared.available(name ?? res.originalFilename, size: size, in: folder)
         let mime = UTType(res.uniformTypeIdentifier)?.preferredMIMEType ?? "application/octet-stream"
         let taken = a.creationDate ?? Date()
         let up = DrimeAPI.Upload(file: file, name: filename, size: size, mime: mime, parentID: folder.entry.id, sha256: sha,
@@ -474,7 +474,7 @@ final class BackupEngine {
     func reconcileIfDue(force: Bool = false) async throws {
         if !force, let l = lastListing, Date().timeIntervalSince(l) < 6 * 3600 { return }
         current = String(localized: "Checking what is already in Drime …")
-        let items = try await Layout.shared.listLibrary()
+        let items = try await DrimeLayout.shared.listLibrary()
         Ledger.shared.replaceCloud(items)
         lastListing = Date(); UserDefaults.standard.set(lastListing, forKey: "backup.lastListing")
         await matchByNameAndSize(items)
@@ -544,8 +544,8 @@ final class BackupEngine {
 
 /// Where backups go in Drime: "Camera uploads/<iPhone>/YYYY/MM", like Drime's app with "Organize by month".
 @MainActor
-final class Layout {
-    static let shared = Layout()
+final class DrimeLayout {
+    static let shared = DrimeLayout()
     struct Folder: Sendable { let entry: DrimeEntry; let path: String }
 
     private(set) var root: DrimeEntry?

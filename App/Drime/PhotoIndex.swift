@@ -59,7 +59,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var builtLedger = -1
 
-    static let tagPrefix = "Kategorie/"
+    nonisolated static let tagPrefix = "Kategorie/"
 
     var authorized: Bool {
         let s = PHPhotoLibrary.authorizationStatus(for: .readWrite)

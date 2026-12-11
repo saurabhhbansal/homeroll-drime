@@ -81,7 +81,7 @@ enum WidgetFeeder {
     /// Zugang für die Teilen-Erweiterung aktuell halten.
     static func syncAccess() {
         let c = ImmichClient.shared
-        let device = UserDefaults.standard.string(forKey: "backup.deviceFolder").flatMap { $0.isEmpty ? nil : $0 } ?? Layout.defaultDeviceName
+        let device = UserDefaults.standard.string(forKey: "backup.deviceFolder").flatMap { $0.isEmpty ? nil : $0 } ?? DrimeLayout.defaultDeviceName
         if let u = c.baseURL, let t = c.token {
             AppGroup.saveAccess(.init(server: u.absoluteString, token: t, folder: "\(BackupEngine.cameraUploads)/\(device)/Shared"))
         }

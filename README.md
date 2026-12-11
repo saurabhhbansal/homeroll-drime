@@ -1,63 +1,56 @@
-<div align="center">
-  <img src="DrimeApp/Assets.xcassets/AppIcon.appiconset/CloudRoll.png" alt="HomeRoll Drime project icon" width="112" height="112">
-  <h1>HomeRoll for Drime</h1>
-  <p>HomeRoll’s native iPhone interface with Drime backup.</p>
-  <p>
-    <a href="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ci.yml"><img alt="iOS build and tests" src="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ci.yml/badge.svg"></a>
-    <a href="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ipa.yml"><img alt="Unsigned device IPA" src="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ipa.yml/badge.svg"></a>
-    <a href="project.yml"><img alt="iOS 26 and later" src="https://img.shields.io/badge/iOS-26%2B-147D73"></a>
-    <a href="LICENSE"><img alt="GPL 3.0 license" src="https://img.shields.io/badge/license-GPL--3.0-394867"></a>
-  </p>
-</div>
+# HomeRoll Drime
 
-HomeRoll for Drime keeps HomeRoll’s native library, collections, search, editor, viewer, login, and backup screens. Local Photos and verified Drime archives feed the HomeRoll library. The app appears as **HomeRoll** on your iPhone.
+**Your iPhone photo library with Drime as its cloud – the way iCloud Photos works, with the look and feel of Apple's Photos app.**
 
-| Feature | Behavior |
+This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an Apple-Photos-style client for Immich). The interface is HomeRoll's, unchanged: the pinch-to-zoom grid, the photo flying out of its tile, the viewer, the editor, memories, search, the fast scrubber. Underneath, the Immich server is replaced by the iPhone's own Photos library plus [Drime](https://drime.cloud). On the home screen the app is called **Photos**.
+
+<p align="center">
+  <img src="docs/screenshots/1-library.png" width="160" alt="Library">
+  <img src="docs/screenshots/4-years.png" width="160" alt="Years">
+  <img src="docs/screenshots/2-viewer.png" width="160" alt="Viewer">
+  <img src="docs/screenshots/3-editor.png" width="160" alt="Editor">
+</p>
+
+## How it works
+
+| | |
 | --- | --- |
-| **Backup** | Saves original PhotoKit resources and asset metadata to Drime. Each resource and the archive manifest are verified with SHA-256. |
-| **Free Up Space** | Uses HomeRoll’s existing age and favorite filters. Before asking iOS to remove a source, the app downloads the archived resources and compares them with the current originals. Both the HomeRoll confirmation and Apple’s confirmation are required. |
-| **Hidden** | Opens a previously configured encrypted vault from HomeRoll’s original Hidden collection. Supported still images are decrypted in memory after biometric authentication. |
-| **Share extension and widgets** | The original surfaces are included. The share extension backs up representations provided by other apps to the normal archive. Both extensions require correct app group provisioning. |
+| **Library** | Everything in the iPhone's Photos library, plus photos that only live in Drime (freed from this iPhone, from an older phone, uploaded by Drime's app). One timeline, stable IDs, no duplicates. |
+| **Backup** | Originals go to `Camera uploads/<iPhone>/YYYY/MM/IMG_1234.HEIC` – the same layout as Drime's own app with *Organize by month*. Live Photos keep their motion (linked in Drime), edits are uploaded as `IMG_E1234.JPG` next to the original. |
+| **No re-uploads** | Photos Drime's app (or this app) already uploaded are recognised by name and size in *Camera uploads*, and every file is checked against Drime by its SHA-256 before uploading. Switching from Drime's app – or another phone – costs no upload. |
+| **Free Up Space** | Like *Optimize iPhone Storage*: Drime hashes its stored copy and it must equal the file on the iPhone; then the iPhone keeps a small and a screen-size preview and iOS removes the original (after asking; *Recently Deleted* keeps it 30 days). The photo stays in the grid; zooming, sharing or editing downloads the original. |
+| **Editing** | HomeRoll's editor saves into Photos like Apple's editor: non-destructive, *Revert to Original* works, Live Photos stay live, video trims are saved in place. The new version is backed up automatically. |
+| **Albums, favorites, hidden** | Real Photos albums and flags (they show in Apple's Photos too). Items freed from the iPhone keep their albums. |
+| **Battery** | Two uploads at a time while the app is open, one in the background. Small photos are handed to iOS' background transfer service, which sends them when it suits the system – also after the app is closed. The long run happens at night when iOS schedules it (optionally only while charging); Low Power Mode pauses background backup. |
+
+Deleting a photo works like iCloud Photos: it goes to *Recently Deleted* on the iPhone and its Drime copy to the Drime trash.
+
+Not available without HomeRoll's server: people and faces, image-content search (search covers albums, file names, captions and categories), Clean Up, shared links and shared albums, the locked folder.
 
 ## Install
 
-[Download the latest beta IPA](https://github.com/saurabhhbansal/homeroll-drime/releases). The device build requires **iOS 26 or later** and must be signed before installation. The [IPA workflow](https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ipa.yml) includes the IPA, its SHA-256 checksum, and build metadata.
+1. Download `HomeRollDrime.ipa` from the latest [Build IPA](../../actions/workflows/build.yml) run (artifact) or a [release](../../releases).
+2. Install it with [SideStore](https://sidestore.io) or [AltStore](https://altstore.io). Requires iOS 26.
+3. Open **Photos**, allow access to your photos, and paste a Drime personal access token: Drime → **Settings → Developers → Create token** ([direct link](https://app.drime.cloud/account-settings#developers)). The token needs read/write access to files and folders. It is kept in the iPhone's Keychain; there is no other login.
 
-To build and run from source on a Mac with Xcode and the iOS 26 SDK:
+## Build
 
 ```sh
-git clone https://github.com/saurabhhbansal/homeroll-drime.git
-cd homeroll-drime
-./scripts/generate-project.sh
-open CloudRoll.xcodeproj
+brew install xcodegen
+./build-ipa.sh            # → build-ipa/HomeRollDrime.ipa
 ```
 
-Choose the **CloudRoll** scheme, select your signing team and run on your iPhone. Use a bundle identifier you control if needed. Run `./build-ipa.sh` to compile and package a local unsigned device IPA in `artifacts/`. GitHub Actions uses Xcode 26.4.1 on the hosted macOS 26 image.
+Or open the project in Xcode after `xcodegen generate` and run the `HomeRoll` scheme. Every push builds an unsigned IPA in GitHub Actions; pushing a `v*` tag attaches it to a release.
 
-## Set up your library
+## Project layout
 
-1. Create a personal API token in Drime under **Settings → Developers** with access to the files and folders for backup.
-2. In HomeRoll’s existing sign-in form, enter `https://app.drime.cloud` as the server, your Drime account email, and the personal API token in the **Password** field. The app stores the token in the device-only Keychain.
-3. Use HomeRoll’s original backup prompt and grant the Photos access you want. Backups go to **CloudRoll Library → Originals** in your Drime account. Automatic backups run when the app is active and enabled. The Drime connection defaults to Wi-Fi.
-4. To free space, use the original **Free Up Space** controls in Backup. When iCloud Photos is enabled, Apple syncs approved deletions to iCloud Photos and other devices. Recently Deleted retention still applies.
+```
+App/Drime/    Drime API, backup ledger, library catalog, media access, PhotoKit actions and edits
+App/          HomeRoll's interface (upstream), API facade in App/API/ImmichClient.swift
+Share/        "Save to Drime" share extension
+Widget/       Memories and featured photo widgets
+```
 
-To retrieve every archived resource for an item, use the existing share options, select **Unedited Original**, and keep the other sharing options at their defaults. The share sheet receives the verified files with their original names.
+## License
 
-## Scope of the upstream UI beta
-
-- The archive and HEIC engines remain in source. The upstream screens provide Free Up Space and standard sharing. HEIC proxy creation and full multi-resource restoration to Photos have no controls in this beta.
-- Hidden can open an existing vault on a phone with the vault key. New vault provisioning, entry of the recovery code, private resource export, and private source cleanup have no controls in this beta. Existing still-image previews are limited to supported originals up to 32 MiB.
-- The Locked Folder PIN flow and Drime-independent server features such as partner libraries, face recognition, server transcoding, and generated share links lack server support. Some album, caption, and edit metadata changes are session-local.
-- App extensions rely on Apple signing and the shared app group. A sideloading configuration can affect extension and Keychain availability.
-
-## Verification and development
-
-Run `swift test` for the portable suite. The [simulator workflow](https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ci.yml) also builds the app and runs UI tests. For an opt-in live Drime check, set `CLOUDROLL_DRIME_TEST_TOKEN` in your local environment and run `swift test --filter testLiveDrimeWithDisposableFolder`. It uploads two synthetic files to a disposable folder. Maintainers can also run the [manual Drime smoke workflow](https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/drime-smoke.yml) on the default branch using the dedicated test-only `TEST_TOKEN_DRIME` secret. Never use your personal app token in that workflow.
-
-- [Architecture and upstream integration](docs/DRIME-ARCHITECTURE.md)
-- [Archive format, encryption and recovery](docs/DRIME-SECURITY.md)
-- [Verification results, device checklist and current limitations](docs/DRIME-QA.md)
-
-## Credits and license
-
-The native interface comes from [HomeRoll 1.0.35](https://github.com/silentprovider423/HomeRoll). The `homeroll-audited` tag pins the upstream revision. See [GPL-3.0](LICENSE) for the source license.
+[GPL-3.0](LICENSE), like HomeRoll. Not affiliated with Apple, Immich or Drime.

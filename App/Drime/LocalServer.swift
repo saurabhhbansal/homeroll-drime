@@ -77,8 +77,8 @@ final class LocalServer {
         case "albums":
             if p.count == 1 {
                 if q["shared"] == "true" { return try json([]) }
-                if let a = q["assetId"] { return try json(Albums.list(containing: a).map(\.json)) }
-                return try json(Albums.list().map(\.json))
+                if let a = q["assetId"] { return try json(Albums.list(containing: a).map { $0.json }) }
+                return try json(Albums.list().map { $0.json })
             }
             guard let album = Albums.album(p[1]) else { throw Failure.notFound }
             if p.count > 2, p[2] == "map-markers" { return try json(markers(Albums.members(album))) }
@@ -318,7 +318,7 @@ final class LocalServer {
     }
 
     private func markers(_ ids: [String]) -> [[String: Any]] {
-        ids.compactMap { id in
+        ids.compactMap { id -> [String: Any]? in
             guard let it = index.items[id], let la = it.latitude, let lo = it.longitude, la != 0 || lo != 0 else { return nil }
             return ["id": id, "lat": la, "lon": lo]
         }

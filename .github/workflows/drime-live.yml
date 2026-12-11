@@ -19,7 +19,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Build the check with the app's Drime client
-        run: swiftc -O -o livecheck App/Drime/DrimeAPI.swift Shared/AppGroup.swift Shared/FileChunks.swift LiveCheck/main.swift 2>&1 | grep -E "error" || true; test -x livecheck
+        run: swiftc -O -o livecheck App/Drime/DrimeAPI.swift LiveCheck/main.swift
       - name: Run against Drime
         env:
           DRIME_TOKEN: ${{ secrets.TEST_TOKEN_DRIME || secrets.DRIME_TOKEN || secrets.DRIME_API_TOKEN || secrets.DRIME_API_KEY }}

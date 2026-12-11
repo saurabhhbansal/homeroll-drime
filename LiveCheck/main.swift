@@ -122,3 +122,11 @@ do {
 }
 print(failures == 0 ? "ALL CHECKS PASSED" : "\(failures) CHECK(S) FAILED")
 exit(failures == 0 ? 0 : 1)
+
+/// Same as Shared/AppGroup.swift (the app's version), kept here so the check builds without the app group code.
+func safeFilename(_ raw: String, fallback: String = "file") -> String {
+    let bad = CharacterSet.controlCharacters.union(.newlines).union(CharacterSet(charactersIn: "\"/\\:"))
+    var s = String(String.UnicodeScalarView(raw.unicodeScalars.filter { !bad.contains($0) })).trimmingCharacters(in: .whitespaces)
+    while s.hasPrefix(".") { s.removeFirst() }
+    return s.isEmpty ? fallback : String(s.prefix(200))
+}

@@ -1,34 +1,62 @@
-# CloudRoll · homeroll-drime
+<div align="center">
+  <img src="DrimeApp/Assets.xcassets/AppIcon.appiconset/CloudRoll.png" alt="CloudRoll icon" width="112" height="112">
+  <h1>CloudRoll</h1>
+  <p>A native iPhone photo library backed by your own Drime account.</p>
+  <p>
+    <a href="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ci.yml"><img alt="iOS build and tests" src="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ci.yml/badge.svg"></a>
+    <a href="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ipa.yml"><img alt="Unsigned device IPA" src="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ipa.yml/badge.svg"></a>
+    <a href="project.yml"><img alt="iOS 26 and later" src="https://img.shields.io/badge/iOS-26%2B-147D73"></a>
+    <a href="LICENSE"><img alt="GPL 3.0 license" src="https://img.shields.io/badge/license-GPL--3.0-394867"></a>
+  </p>
+</div>
 
-CloudRoll is a native iOS 26+ photo client for a personal Drime account. It backs up PhotoKit resource bytes to Drime, supports deliberate HEIC optimization in Apple Photos, and has a biometrically locked, client-encrypted Hidden vault.
+CloudRoll keeps the original files you can access in Apple Photos, can create smaller HEIC copies when you need space, and stores private archives in a separate encrypted Hidden vault. It uses PhotoKit, SwiftUI and UIKit, with no CloudRoll server.
 
-**Build and hardware status:** the portable core has been exercised on Linux. An iOS simulator/device build and live Drime session still need verification. The local checkout includes the GitHub Actions definitions and does not contain an IPA.
+## What you can do
 
-## Build and install
+| | |
+| --- | --- |
+| **Back up and restore** | Save original PhotoKit resources in Drime, verify each resource with SHA-256, and restore or share the archived files. |
+| **Optimize storage** | Create and verify a smaller HEIC for eligible stills. Review the savings and approve a separate Photos removal request. |
+| **Archive privately** | Encrypt media and metadata on your device, unlock with biometrics, and use a recovery code to regain access on another device. |
+| **Browse your library** | Use the HomeRoll grid and zoom viewer, navigate collections, and view supported local or archived media. |
 
-1. On macOS, install Xcode with the iOS 26 SDK. The workflows select Xcode 26.4.1 on the GitHub-hosted `macos-26` image.
-2. Run `scripts/generate-project.sh` and open `CloudRoll.xcodeproj`. Select the CloudRoll scheme. To install directly from Xcode, select your signing team and an iOS 26+ device. Set a bundle identifier you control if needed.
-3. Run `./build-ipa.sh` for a device compilation with code signing disabled. The script packages the iphoneos app in `artifacts/` and emits a SHA-256 and build metadata. An unsigned IPA must be signed before installation. Development signing, ad hoc distribution and sideload tools have their own device, certificate and expiry limits.
+## Get CloudRoll
 
-GitHub Actions runs simulator tests on pushes and PRs. Run **Unsigned iOS device IPA** manually, or push a version tag to make an Actions artifact with the unsigned archive. CI requires no Drime or signing secrets. Distribution signing can be configured locally in Xcode. Use a distinct bundle ID and review signing, Drime OAuth and GPL obligations before distribution.
+CloudRoll targets **iOS 26 or later**. The [IPA workflow](https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ipa.yml) packages the device build, SHA-256 checksum and build metadata as an Actions artifact. **The IPA is unsigned and requires signing before installation.**
 
-## Personal use
+To build and run from source on a Mac with Xcode and the iOS 26 SDK:
 
-- In **Backup & Storage**, use a personal token from Drime **Settings → Developers** for your own account. Choose a dedicated folder before connecting and keep it under your control. Use the token permissions needed for listing, reading, creating and uploading files/folders. CloudRoll stores the token in the device-only Keychain.
-- Allow access to Photos, then use **Back Up Accessible Originals** or select a subset from Library. Automatic backup is an opt-in while the app is active. Wi-Fi is the default for Drime traffic. iCloud retrieval requires separate consent. Resume via Backup & Storage after pausing.
-- Open an archived still to create a smaller HEIC in Photos. Review the savings and confirm removal in a separate step. If removal fails or is declined, both copies remain. You can review the pending replacement from Photo Actions. Source and proxy appear as a single item in CloudRoll on that device.
-- Use **Share Original Files** or **Restore Original to Photos** from an archived item's menu. These actions verify full resource bytes. Restoring creates a new Apple Photos asset. CloudRoll restores supported resources, location, capture date, favorite and editable albums. Read-only albums and internal Apple Photos data may be unavailable.
-- Set up **Hidden** under Collections. Save and confirm the generated recovery code. To archive a Library item privately, unlock Hidden, then use **Hide Privately** in the viewer. CloudRoll quarantines the item on this device and archives each resource. Previously uploaded normal copies can remain readable in Drime and on other devices. Check the cleanup status inside Hidden.
-- For Apple Hidden items, use **Import From System Picker** in CloudRoll's Hidden tab. The system handles access. CloudRoll labels picker representations and asks you to keep originals whose fidelity it cannot establish. CloudRoll never enumerates Apple Hidden. When iOS grants access to a verified full source, Hidden can request its removal after you approve it. Recently Deleted and iCloud Photos retention/sync still apply.
-- Hidden needs an internet connection. Private stills up to 32 MiB can be viewed from the original bytes, downsampled for display in RAM. Private video playback is deferred. A separate biometric prompt and confirmation are required to export files or create a normal archive copy. The latter preserves the encrypted copy.
+```sh
+git clone https://github.com/saurabhhbansal/homeroll-drime.git
+cd homeroll-drime
+./scripts/generate-project.sh
+open CloudRoll.xcodeproj
+```
 
-## Tests and source
+Choose the **CloudRoll** scheme, select your signing team and run on your iPhone. Use a bundle identifier you control if needed. Run `./build-ipa.sh` to compile and package a local unsigned device IPA in `artifacts/`. GitHub Actions uses Xcode 26.4.1 on the hosted macOS 26 image.
 
-Run portable tests with `swift test`. For a personal live contract test, supply `CLOUDROLL_DRIME_TEST_TOKEN` in a local environment only and run `swift test --filter testLiveDrimeWithDisposableFolder`. The test creates a dedicated folder with two synthetic files and leaves it in Drime for inspection. Do not use a production token or real photos for that test.
+## Set up your library
 
-- [Architecture and HomeRoll integration](docs/DRIME-ARCHITECTURE.md)
-- [Format, security and recovery](docs/DRIME-SECURITY.md)
-- [Verification and device QA](docs/DRIME-QA.md)
-- [GPL-3.0](LICENSE)
+1. **Connect to Drime.** Create a personal token in Drime under **Settings → Developers** with the file and folder permissions CloudRoll needs. In **Backup & Storage**, choose a dedicated Drime folder and enter the token. CloudRoll stores it in the device-only Keychain.
+2. **Back up your originals.** Grant Photos access, then select **Back Up Accessible Originals** or choose items from Library. Automatic backup is opt-in while the app is active. Drime traffic defaults to Wi-Fi, and iCloud original retrieval requires separate consent.
+3. **Review storage savings.** On an eligible archived still, choose **Create Optimized Copy**. Review the savings, then choose whether to request removal in Photos. If removal is declined or fails, both copies remain accessible in Photos.
+4. **Restore or share.** Use **Restore Original to Photos** or **Share Original Files** on an archived item. Restoration creates a new Photos asset and preserves supported resources, date, location, favorite and editable album membership.
 
-CloudRoll retains HomeRoll's upstream history and reuses its UIKit layout and zoom components. The audited upstream source is available at `homeroll-audited`. Publish the corresponding source alongside any distributed build.
+## Use Hidden
+
+Open **Collections → Hidden**, save the recovery code somewhere separate from your phone, and confirm it. With Hidden unlocked, use **Hide Privately** from the library viewer or **Import From System Picker** inside Hidden. Picker representations whose original fidelity cannot be established are labeled and remain ineligible for source removal.
+
+CloudRoll uses client-side encryption for Hidden media and metadata. Viewing requires a connection, and still-image previews are limited to originals up to 32 MiB. Exporting files or creating a readable normal copy requires confirmation and fresh biometric authentication. Earlier copies in Drime, iCloud, on other devices, or in Recently Deleted can remain accessible and require separate cleanup.
+
+## Verification and development
+
+Run `swift test` for the portable suite. The [simulator workflow](https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ci.yml) also builds the app and runs UI tests. For an opt-in live Drime check, set `CLOUDROLL_DRIME_TEST_TOKEN` in your local environment and run `swift test --filter testLiveDrimeWithDisposableFolder`. It uploads two synthetic files to a disposable folder.
+
+- [Architecture and upstream integration](docs/DRIME-ARCHITECTURE.md)
+- [Archive format, encryption and recovery](docs/DRIME-SECURITY.md)
+- [Verification results, device checklist and current limitations](docs/DRIME-QA.md)
+
+## Credits and license
+
+CloudRoll is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll), with its native grid layout and zoom viewer carried forward. The `homeroll-audited` tag pins the upstream revision. CloudRoll is distributed under [GPL-3.0](LICENSE).

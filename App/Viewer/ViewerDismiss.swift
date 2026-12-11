@@ -10,6 +10,9 @@ import UIKit
 struct ViewerDismissGesture: UIViewRepresentable {
     let changed: (CGSize) -> Void
     let ended: (CGSize, CGPoint) -> Void
+    /// Optional: may a vertical pan start here? (touch location in window coordinates, velocity) –
+    /// the viewer also uses it for swiping up to the info and down on the photo to close it again
+    var begin: ((CGPoint, CGPoint) -> Bool)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> Probe {
@@ -90,10 +93,12 @@ struct ViewerDismissGesture: UIViewRepresentable {
             if let root, let s = find(root) { s.isScrollEnabled = enabled }
         }
 
-        /// Nur senkrecht nach unten und nur ungezoomt – seitlich bleibt Blättern, gezoomt bleibt Schieben.
+        /// Nur senkrecht und nur ungezoomt – seitlich bleibt Blättern, gezoomt bleibt Schieben.
+        /// Without `begin`: only downwards (close).
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let p = g as? UIPanGestureRecognizer, !ViewerZoom.zoomed else { return false }
             let v = p.velocity(in: p.view)
+            if let begin = parent?.begin { return begin(p.location(in: nil), v) }
             return v.y > 0 && v.y > abs(v.x) * 1.2
         }
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }

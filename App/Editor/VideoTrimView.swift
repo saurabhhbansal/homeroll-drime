@@ -8,7 +8,8 @@ import CryptoKit
 struct VideoTrimView: View {
     let asset: Asset
     let onDone: (Asset) -> Void
-    @Environment(\.dismiss) private var dismiss
+    /// shown in place by the viewer (fades in and out like Photos), see EditorDismissAction
+    @Environment(\.editorDismiss) private var dismiss
     @Environment(AppModel.self) private var app
     @State private var player: AVPlayer?
     @State private var frames: [UIImage] = []
@@ -75,7 +76,7 @@ struct VideoTrimView: View {
             }
             .padding(.vertical, 14)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255).ignoresSafeArea())   // Photos' editor: #1C1C1E
         .preferredColorScheme(.dark)
         .task { await load() }
         .onDisappear { player?.pause(); if let observer { player?.removeTimeObserver(observer) } }

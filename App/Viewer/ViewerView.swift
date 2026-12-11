@@ -221,9 +221,35 @@ struct ViewerView: View {
                 .accessibilityLabel(video.muted ? String(localized: "Ton an") : String(localized: "Ton aus"))
                 AirPlayButton().frame(width: 46, height: 46).glassEffect(.regular.interactive(), in: .circle)
             }
-            if !a.isLocalOnly {
             Menu {
-                AssetMenu(assets: [a], style: .viewer, present: { sheet = $0 }) { removeLocal(a) }
+                if !a.isLocalOnly {
+                    AssetMenu(assets: [a], style: .viewer, present: { sheet = $0 }) { removeLocal(a) }
+                }
+                Button(a.isLocalOnly ? "Back Up Original" : "Restore Original to Photos", systemImage: "icloud.and.arrow.up") {
+                    Task {
+                        let store = BackupEngine.library
+                        guard let item = await HomeRollCatalog.shared.item(a.id) else { return }
+                        if !store.connected { app.toast("Connect Drime in Backup first."); return }
+                        if item.record == nil { store.backUp([item]) }
+                        else { store.originalFiles(for: item, restore: true) }
+                    }
+                }
+                if !a.isLocalOnly && a.isImage {
+                    Button("Optimize iPhone Storage", systemImage: "externaldrive.badge.checkmark") {
+                        Task {
+                            let store = BackupEngine.library
+                            guard let item = await HomeRollCatalog.shared.item(a.id) else { return }
+                            if item.mapping?.state == .proxyPending { store.reviewProxy(item) }
+                            else if item.mapping?.state == .creatingProxy { store.reconcileProxy(item) }
+                            else {
+                                let edge = UserDefaults.standard.object(forKey: "proxy-edge") as? Int ?? 1440
+                                let quality = UserDefaults.standard.object(forKey: "proxy-quality") as? Double ?? 0.75
+                                store.prepareProxy(item, edge: edge, quality: quality)
+                            }
+                            flyBack()
+                        }
+                    }
+                }
                 if a.isVideo {
                     Button(String(localized: "Videobild als Foto sichern"), systemImage: "photo.badge.plus") {
                         let t = video.time
@@ -249,7 +275,6 @@ struct ViewerView: View {
                     .foregroundStyle(.white).frame(width: 46, height: 46).contentShape(.rect)
             }
             .glassEffect(.regular.interactive(), in: .circle)
-            }
         }
         .padding(.horizontal, 16)
     }
@@ -373,7 +398,7 @@ struct ViewerView: View {
         guard let i = assets.firstIndex(of: a) else { return }
         var b = a; b.isFavorite.toggle()
         assets[i] = b; timeline.update(b)
-        Task { try? await ImmichClient.shared.setFavorite(a.id, b.isFavorite) }
+        Task { try? await MediaClient.shared.setFavorite(a.id, b.isFavorite) }
     }
 
     /// Nach dem Bearbeiten: gleiche ID (Server-Zuschnitt) oder neue bearbeitete Fassung.
@@ -385,7 +410,7 @@ struct ViewerView: View {
     }
 
     private func trash(_ a: Asset) {
-        Task { try? await ImmichClient.shared.trash([a.id]) }
+        Task { try? await MediaClient.shared.trash([a.id]) }
         timeline.remove(a.id)
         removeLocal(a)
     }
@@ -465,7 +490,7 @@ final class OriginalImages {
         if let hit = cache.first(where: { $0.0 == id })?.1 { return hit }
         if Connectivity.shared.serverOffline { return nil }
         let t = running[id] ?? Task {
-            guard let url = ImmichClient.shared.originalURL(id), let data = try? await ImmichClient.shared.data(url) else { return nil }
+            guard let url = MediaClient.shared.originalURL(id), let data = try? await MediaClient.shared.data(url) else { return nil }
             if await Task.detached(priority: .utility, operation: { DepthMaps(data: data) != nil }).value {
                 depthData.removeAll { $0.0 == id }; depthData.append((id, data)); if depthData.count > 2 { depthData.removeFirst() }
             }
@@ -669,8 +694,8 @@ private struct LoopingVideo: UIViewRepresentable {
     var muted = false
     func makeUIView(context: Context) -> PlayerView {
         let v = PlayerView()
-        if let url = ImmichClient.shared.videoURL(id) {
-            let item = AVPlayerItem(asset: ImmichClient.shared.avAsset(url))
+        if let url = MediaClient.shared.videoURL(id) {
+            let item = AVPlayerItem(asset: MediaClient.shared.avAsset(url))
             let p = AVQueuePlayer(); p.isMuted = muted
             context.coordinator.looper = AVPlayerLooper(player: p, templateItem: item)
             v.layer0.player = p; v.layer0.videoGravity = .resizeAspect
@@ -763,13 +788,13 @@ private struct AlbumActivityView: View {
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: 0.12)))
-        .task { items = (try? await ImmichClient.shared.activities(album: album.id, asset: assetId)) ?? [] }
+        .task { items = (try? await MediaClient.shared.activities(album: album.id, asset: assetId)) ?? [] }
     }
 
     private func toggleLike() async {
         if let l = myLike {
-            try? await ImmichClient.shared.deleteActivity(l.id); items.removeAll { $0.id == l.id }
-        } else if let a = try? await ImmichClient.shared.addActivity(album: album.id, asset: assetId, comment: nil) {
+            try? await MediaClient.shared.deleteActivity(l.id); items.removeAll { $0.id == l.id }
+        } else if let a = try? await MediaClient.shared.addActivity(album: album.id, asset: assetId, comment: nil) {
             items.append(a)
         }
     }
@@ -777,11 +802,11 @@ private struct AlbumActivityView: View {
         let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         sending = true; defer { sending = false }
-        if let a = try? await ImmichClient.shared.addActivity(album: album.id, asset: assetId, comment: t) { items.append(a); draft = "" }
+        if let a = try? await MediaClient.shared.addActivity(album: album.id, asset: assetId, comment: t) { items.append(a); draft = "" }
         else { app.toast(String(localized: "Kommentar nicht gesendet")) }
     }
     private func remove(_ c: ActivityDTO) async {
-        try? await ImmichClient.shared.deleteActivity(c.id); items.removeAll { $0.id == c.id }
+        try? await MediaClient.shared.deleteActivity(c.id); items.removeAll { $0.id == c.id }
     }
 }
 
@@ -865,11 +890,11 @@ private struct InfoSheet: View {
         .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: CollectionsModel()) }
         }
         .task {
-            dto = try? await ImmichClient.shared.asset(asset.id)
+            dto = try? await MediaClient.shared.asset(asset.id)
             caption = dto?.exifInfo?.description ?? ""
             await loadCleaned()
-            albums = (try? await ImmichClient.shared.albums(containing: asset.id)) ?? []
-            if !albums.isEmpty { sharedAlbums = await ImmichClient.shared.sharedAlbumIDs() }
+            albums = (try? await MediaClient.shared.albums(containing: asset.id)) ?? []
+            if !albums.isEmpty { sharedAlbums = await MediaClient.shared.sharedAlbumIDs() }
         }
         .actionSheets($sheet)
         .alert(String(localized: "Name"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
@@ -879,8 +904,8 @@ private struct InfoSheet: View {
                 guard let p = naming else { return }
                 let name = newName.trimmingCharacters(in: .whitespaces)
                 Task {
-                    try? await ImmichClient.shared.updatePerson(p.id, ["name": name])
-                    dto = try? await ImmichClient.shared.asset(asset.id)
+                    try? await MediaClient.shared.updatePerson(p.id, ["name": name])
+                    dto = try? await MediaClient.shared.asset(asset.id)
                 }
             }
         } message: { Text(String(localized: "Wie heißt diese Person?")) }
@@ -905,7 +930,7 @@ private struct InfoSheet: View {
                                         Button("Als Titelbild für \(p.name)", systemImage: "person.crop.square") {
                                             Task {
                                                 do {
-                                                    let api = ImmichClient.shared
+                                                    let api = MediaClient.shared
                                                     func fetch() async -> Data? {
                                                         guard let base = api.personThumbURL(p.id) else { return nil }
                                                         // eigene Adresse je Abfrage, sonst antwortet der URL-Cache mit dem alten Bild
@@ -926,10 +951,10 @@ private struct InfoSheet: View {
                                         Button("Das ist nicht \(p.name)", systemImage: "person.crop.circle.badge.xmark") {
                                             Task {
                                                 do {
-                                                    try await ImmichClient.shared.notThisPerson(asset: asset.id, person: p.id)
+                                                    try await MediaClient.shared.notThisPerson(asset: asset.id, person: p.id)
                                                     app.toast(String(localized: "Aus „\(p.name)“ entfernt"))
                                                 } catch { app.toast(String(localized: "Hat nicht geklappt")) }
-                                                dto = try? await ImmichClient.shared.asset(asset.id)
+                                                dto = try? await MediaClient.shared.asset(asset.id)
                                             }
                                         }
                                     }
@@ -1024,7 +1049,7 @@ private struct InfoSheet: View {
 
     /// War es eine Bereinigen-Bearbeitung? (gespeicherter Bearbeitungsstand mit Strichen) → Hinweis + Liste aller bereinigten Fotos
     private func loadCleaned() async {
-        let api = ImmichClient.shared
+        let api = MediaClient.shared
         guard let meta = await api.metadata(asset.id, key: "fotos.edit"), let json = meta["state"] as? String,
               let st = try? JSONDecoder().decode(EditState.self, from: Data(json.utf8)), !st.cleanup.isEmpty else { return }
         var ids = [asset.id]
@@ -1037,7 +1062,7 @@ private struct InfoSheet: View {
 
     /// Fotos im Umkreis von ~1 km (Immich-Kartenpunkte), ohne dieses Foto
     private func loadNearby(_ lat: Double, _ lon: Double) async {
-        let all = (try? await ImmichClient.shared.mapMarkers()) ?? []
+        let all = (try? await MediaClient.shared.mapMarkers()) ?? []
         let here = CLLocation(latitude: lat, longitude: lon)
         nearby = all.filter { $0.id != asset.id && here.distance(from: CLLocation(latitude: $0.lat, longitude: $0.lon)) < 1000 }
         nearbyChecked = true
@@ -1102,7 +1127,7 @@ private struct InfoSheet: View {
     private func saveCaption() {
         let text = caption.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text != (dto?.exifInfo?.description ?? "") else { return }
-        Task { try? await ImmichClient.shared.raw("assets/\(asset.id)", method: "PUT", body: ImmichClient.shared.json(["description": text])) }
+        Task { try? await MediaClient.shared.raw("assets/\(asset.id)", method: "PUT", body: MediaClient.shared.json(["description": text])) }
     }
 }
 

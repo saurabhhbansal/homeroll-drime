@@ -321,7 +321,7 @@ private final class SlitView: UIView {
     func show(_ a: Asset) {
         task?.cancel()
         assetID = a.id
-        let cache = ImageCache.shared, key = "\(a.id)-\(ImmichClient.Size.thumbnail.rawValue)"
+        let cache = ImageCache.shared, key = "\(a.id)-\(MediaClient.Size.thumbnail.rawValue)"
         if let img = cache.get(key) { image.image = img; return }
         image.image = cache.placeholder(a.id)
         let id = a.id

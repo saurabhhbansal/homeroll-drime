@@ -38,7 +38,7 @@ enum LiveClip {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let f = dir.appendingPathComponent("\(videoID).mov")
         if FileManager.default.fileExists(atPath: f.path) { return f }
-        guard let url = ImmichClient.shared.videoURL(videoID), let d = try? await ImmichClient.shared.data(url) else { return nil }
+        guard let url = MediaClient.shared.videoURL(videoID), let d = try? await MediaClient.shared.data(url) else { return nil }
         try? d.write(to: f, options: .atomic)
         return f
     }

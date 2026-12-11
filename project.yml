@@ -15,11 +15,19 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: App
+        excludes: [Info.plist, HomeRoll.entitlements]
+      - path: Shared
+      - path: Resources
+        buildPhase: resources
       - path: DrimeApp
+        excludes: [HomeRoll, Assets.xcassets, UI/CloudRollApp.swift]
     info:
       path: CloudRoll-Info.plist
       properties:
         CFBundleDisplayName: CloudRoll
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de, ru]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}

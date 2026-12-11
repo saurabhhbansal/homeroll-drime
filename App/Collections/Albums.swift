@@ -33,22 +33,22 @@ enum AlbumActions {
     static func changed() { NotificationCenter.default.post(name: .albumsChanged, object: nil) }
 
     static func rename(_ id: String, _ name: String) async {
-        try? await ImmichClient.shared.updateAlbum(id, ["albumName": name]); changed()
+        try? await MediaClient.shared.updateAlbum(id, ["albumName": name]); changed()
     }
     static func delete(_ id: String) async {
-        try? await ImmichClient.shared.deleteAlbum(id); changed()
+        try? await MediaClient.shared.deleteAlbum(id); changed()
     }
     static func setCover(_ id: String, _ asset: String) async {
-        try? await ImmichClient.shared.updateAlbum(id, ["albumThumbnailAssetId": asset]); changed()
+        try? await MediaClient.shared.updateAlbum(id, ["albumThumbnailAssetId": asset]); changed()
     }
     static func add(_ id: String, _ ids: [String]) async {
-        try? await ImmichClient.shared.addToAlbum(id, ids); changed()
+        try? await MediaClient.shared.addToAlbum(id, ids); changed()
     }
     static func remove(_ id: String, _ ids: [String]) async {
-        try? await ImmichClient.shared.removeFromAlbum(id, ids); changed()
+        try? await MediaClient.shared.removeFromAlbum(id, ids); changed()
     }
     static func share(_ id: String, app: AppModel) async {
-        let ids = ((try? await ImmichClient.shared.albumAssets(id)) ?? []).map(\.id)
+        let ids = ((try? await MediaClient.shared.albumAssets(id)) ?? []).map(\.id)
         await ShareService.share(ids, app: app)
     }
 }
@@ -171,12 +171,12 @@ struct AlbumScreen: View {
 
     /// Seitenweise wie bei Personen (GitHub #70): große Alben zeigen die ersten Fotos sofort.
     private func load() async {
-        Task { if let found = (try? await ImmichClient.shared.albums())?.first(where: { $0.id == ref.id }) { info = found } }
+        Task { if let found = (try? await MediaClient.shared.albums())?.first(where: { $0.id == ref.id }) { info = found } }
         if assets == nil { loadingRest = true }
         defer { loadingRest = false }
         var fresh: [Asset] = [], shown = false
         do {
-            try await ImmichClient.shared.searchStream(filter: ["albumIds": ["any": [ref.id]]], order: ascending ? "asc" : "desc") { page in
+            try await MediaClient.shared.searchStream(filter: ["albumIds": ["any": [ref.id]]], order: ascending ? "asc" : "desc") { page in
                 fresh += page.map(\.asset)
                 // beim ersten Öffnen sofort zeigen; beim Auffrischen erst die fertige Liste tauschen (kein Springen)
                 if assets == nil || shown { assets = fresh; shown = true }
@@ -266,13 +266,13 @@ struct AlbumScreen: View {
         .disabled(sorted.filter(\.isImage).count < 3)
         Button(String(localized: "Karte einblenden"), systemImage: "map") {
             Task {
-                markers = (try? await ImmichClient.shared.albumMarkers(ref.id)) ?? []
+                markers = (try? await MediaClient.shared.albumMarkers(ref.id)) ?? []
                 if markers.isEmpty { app.toast(String(localized: "Keine Fotos mit Ort in diesem Album")) } else { showMap = true }
             }
         }
         Menu {
             Picker(String(localized: "Sortieren"), selection: Binding(get: { ascending }, set: { asc in
-                Task { try? await ImmichClient.shared.updateAlbum(ref.id, ["order": asc ? "asc" : "desc"]); await load() }
+                Task { try? await MediaClient.shared.updateAlbum(ref.id, ["order": asc ? "asc" : "desc"]); await load() }
             })) {
                 Text(String(localized: "Älteste zuerst")).tag(true)
                 Text(String(localized: "Neueste zuerst")).tag(false)
@@ -661,7 +661,7 @@ struct NewAlbumSheet: View {
         let n = name.trimmingCharacters(in: .whitespaces).isEmpty ? String(localized: "Neues Album") : name.trimmingCharacters(in: .whitespaces)
         let chosen = ids
         Task {
-            if let a = try? await ImmichClient.shared.createAlbum(n, chosen) { onCreated(a) }
+            if let a = try? await MediaClient.shared.createAlbum(n, chosen) { onCreated(a) }
             AlbumActions.changed()
         }
         app.toast(String(localized: "Album „\(n)“ erstellt"))

@@ -24,6 +24,17 @@ struct GalleryItem: Identifiable {
     var proxied: Bool { mapping?.replacement != nil && local?.localIdentifier == mapping?.replacement }
 }
 
+struct BackupBatch {
+    let total: Int
+    var finished = 0
+    var current: String?
+}
+
+struct BackupSummary {
+    let succeeded: Int
+    let failed: Int
+}
+
 struct VerifiedProxy: Identifiable {
     let id: UUID
     let savings: Int64
@@ -42,6 +53,8 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     var authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     private(set) var isLoadingLibrary = false
     private(set) var galleryRevision = UUID()
+    private(set) var backupBatch: BackupBatch?
+    private(set) var backupSummary: BackupSummary?
     private(set) var hasSecureStorage = false
     var email: String?
     var quota: CloudQuota?
@@ -267,6 +280,49 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         }
     }
 
+    func setCellular(_ allowed: Bool) {
+        guard cellular != allowed else { return }
+        cellular = allowed
+        if connected, let bytes = try? Secrets.read(Secrets.token),
+           let token = String(data: bytes, encoding: .utf8) {
+            connect(token, root: rootName)
+        }
+    }
+
+    var connectedAccount: CloudAccount? { account }
+
+    func archivedMedia(_ record: NormalRecord, resource: NormalResource, to destination: URL) async throws {
+        guard let normal, records[record.manifest.asset] == record else { throw RollError.missing }
+        try await normal.cloud.download(resource.entry, to: destination)
+        guard try FileDigest.read(destination) == resource.digest,
+              records[record.manifest.asset] == record else { throw RollError.integrity }
+    }
+
+    func saveEdit(file: URL, filename: String, uti: String, creation: Date?, video: Bool) async throws -> String {
+        guard let normal, operation == nil else { throw RollError.connectionRequired }
+        let type = video ? PHAssetResourceType.video : .photo
+        let resource = StagedResource(descriptor: MediaResource(filename: filename, uti: uti, type: type.rawValue),
+                                      file: file, digest: try FileDigest.read(file))
+        let dimensions: (Int, Int)
+        if let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] {
+            dimensions = (properties[kCGImagePropertyPixelWidth] as? Int ?? 1,
+                          properties[kCGImagePropertyPixelHeight] as? Int ?? 1)
+        } else { dimensions = (1, 1) }
+        let info = AssetInfo(creation: creation, modification: nil, latitude: nil, longitude: nil,
+                             favorite: false, mediaType: (video ? PHAssetMediaType.video : .image).rawValue,
+                             subtypes: 0, duration: 0, width: dimensions.0, height: dimensions.1, albums: [])
+        let work = try stage()
+        defer { try? FileManager.default.removeItem(at: work) }
+        let id = UUID()
+        let record = try await normal.commit(asset: id, revision: UUID(), recorded: Date(),
+                                             info: info, staged: [resource], work: work)
+        guard self.normal?.root == normal.root else { throw RollError.changed }
+        records[id] = record
+        refreshLibrary()
+        return id.uuidString
+    }
+
     func disconnect() {
         guard operation == nil else { status = RollError.busy.localizedDescription; return }
         do {
@@ -378,12 +434,16 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     func backUp(_ selected: [GalleryItem]) {
         perform("Preparing original backup") {
             guard let normal = self.normal, let account = self.account else { throw RollError.connectionRequired }
+            self.backupBatch = BackupBatch(total: selected.count)
+            defer { self.backupBatch = nil }
             var succeeded = 0
             var failed = 0
             var lastError: String?
             for (index, item) in selected.enumerated() {
                 try Task.checkCancellation()
                 guard let local = item.local, !PhotoLibrary.isProxy(local) else { continue }
+                self.backupBatch?.current = local.localIdentifier
+                defer { self.backupBatch?.finished += 1 }
                 self.progress = "Backing up \(index + 1) of \(selected.count)"
                 do {
                     try await self.backUpOne(local, archive: normal, account: account.id)
@@ -400,6 +460,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             if succeeded > 0 {
                 self.defaults.set(Date().timeIntervalSince1970, forKey: "last-backup")
             }
+            self.backupSummary = BackupSummary(succeeded: succeeded, failed: failed)
             self.status = lastError.map { "\(succeeded) verified, \(failed) failed. \($0)" }
                 ?? "\(succeeded) verified. Backup finished."
         }
@@ -792,6 +853,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             })
             items.removeAll { withheld.contains($0.id) || withheld.contains($0.local?.localIdentifier ?? "") }
             galleryRevision = UUID()
+            NotificationCenter.default.post(name: Notification.Name("homeRollQuarantine"), object: nil)
             refreshLibrary()
             Task {
                 await task?.value
@@ -1018,4 +1080,26 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
             self.privateStatus = "Verified normal archive created. The encrypted copy remains in Hidden."
         }
     }
+    #if DEBUG && targetEnvironment(simulator)
+    func seedPermissionTestPhoto() async {
+        let defaults = UserDefaults.standard
+        let key = "simulator-permission-test-fixture"
+        if let id = defaults.string(forKey: key), PhotoLibrary.asset(id) != nil { return }
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 96)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 128, height: 96))
+        }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let request = PHAssetChangeRequest.creationRequestForAsset(from: sample)
+                if let id = request.placeholderForCreatedAsset?.localIdentifier {
+                    defaults.set(id, forKey: key)
+                }
+            }
+            refreshLibrary()
+        } catch {
+            status = "Could not insert the simulator Photos fixture."
+        }
+    }
+    #endif
 }

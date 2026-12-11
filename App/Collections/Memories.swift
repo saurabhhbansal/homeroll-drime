@@ -82,9 +82,9 @@ enum SensitiveFilter {
                         "Brief", "Dokument", "Formular", "Rechnung", "QR-Code"]
     private static var cache: (String, Set<String>)?
     static func ids() async -> Set<String> {
-        let account = ImmichClient.shared.token ?? ""
+        let account = BackupEngine.library.connectedAccount.map { String($0.id) } ?? "local"
         if let cache, cache.0 == account { return cache.1 }
-        let api = ImmichClient.shared
+        let api = MediaClient.shared
         var out = Set<String>()
         for t in terms {
             let found = ((try? await api.smartSearch(t, filter: [:], size: 300)) ?? []).map(\.asset.id)
@@ -132,7 +132,7 @@ enum SensitiveFilter {
         let open = Array(Set(assets.map(\.id).filter { checked.1[$0] == nil })).sorted()
         // 30 je Anfrage (~90 s, wenn keinem Foto die KI-Merkmale vorliegen) – bleibt unter der Zeitgrenze
         for part in stride(from: 0, to: open.count, by: 30).map({ Array(open[$0..<min($0 + 30, open.count)]) }) {
-            guard let bad = await ImmichClient.shared.sensitive(part, queries: photoTerms) else { break }
+            guard let bad = await MediaClient.shared.sensitive(part, queries: photoTerms) else { break }
             guard checked.0 == account else { return }
             for id in part { checked.1[id] = bad.contains(id) }
             if let d = try? JSONEncoder().encode(checked.1) { try? d.write(to: file(account), options: .atomic) }
@@ -306,14 +306,14 @@ final class MemoryCenter {
     /// Geburtstage wie Apple (BirthdayPeople): Fotos einer Person rund um ihren Geburtstag aus allen Jahren.
     /// Steht der Geburtstag bevor (±3 Tage), kommt der Rückblick nach vorn.
     private func addBirthdays(skip: Set<String>, prefs: MemoryPrefs, gen: Int) async {
-        guard let people = try? await ImmichClient.shared.allPeople(withHidden: false) else { return }
+        guard let people = try? await MediaClient.shared.allPeople(withHidden: false) else { return }
         let cal = Calendar.wall, now = Date()
         let iso = DateFormatter(); iso.dateFormat = "yyyy-MM-dd"; iso.timeZone = DateParsing.utc
         for p in people where !p.name.isEmpty {
             guard let bs = p.birthDate, let b = iso.date(from: String(bs.prefix(10))),
                   !prefs.deleted.contains("birthday-\(p.id)"), !prefs.lessPeople.contains(p.id) else { continue }
             let bm = cal.component(.month, from: b), bd = cal.component(.day, from: b)
-            let list = ((try? await ImmichClient.shared.search(filter: ["personIds": ["any": [p.id]]], size: 1000, order: "asc")) ?? [])
+            let list = ((try? await MediaClient.shared.search(filter: ["personIds": ["any": [p.id]]], size: 1000, order: "asc")) ?? [])
                 .map(\.asset).filter { a in
                     guard a.isImage, !skip.contains(a.id) else { return false }
                     var c = cal.dateComponents([.year], from: a.date); c.month = bm; c.day = bd
@@ -901,8 +901,8 @@ struct CreateMemorySheet: View {
         }
         .task {
             focused = true
-            async let c = try? ImmichClient.shared.cities()
-            async let p = try? ImmichClient.shared.people()
+            async let c = try? MediaClient.shared.cities()
+            async let p = try? MediaClient.shared.people()
             cities = (await c ?? []).compactMap { $0.exifInfo?.city }
             people = (await p ?? []).filter { !$0.name.isEmpty }
         }

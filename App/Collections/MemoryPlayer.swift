@@ -97,8 +97,8 @@ final class StoryVideos {
     private var players: [String: AVPlayer] = [:]
     func player(_ a: Asset) -> AVPlayer? {
         if let p = players[a.id] { return p }
-        guard let url = ImmichClient.shared.videoURL(a.id) else { return nil }
-        let p = AVPlayer(playerItem: AVPlayerItem(asset: ImmichClient.shared.avAsset(url)))
+        guard let url = MediaClient.shared.videoURL(a.id) else { return nil }
+        let p = AVPlayer(playerItem: AVPlayerItem(asset: MediaClient.shared.avAsset(url)))
         p.isMuted = true; p.automaticallyWaitsToMinimizeStalling = false
         players[a.id] = p
         return p

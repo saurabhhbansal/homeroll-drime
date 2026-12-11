@@ -51,13 +51,13 @@ final class CollectionsModel {
     }
 
     func reloadAlbums() async {
-        guard let a = try? await ImmichClient.shared.albums() else { return }
+        guard let a = try? await MediaClient.shared.albums() else { return }
         albums = a
         AlbumNames.byID = Dictionary(a.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x })
     }
 
     func load() async {
-        let c = ImmichClient.shared
+        let c = MediaClient.shared
         async let m = try? c.memories()
         async let a = try? c.albums()
         async let p = try? c.people()
@@ -198,6 +198,7 @@ struct CollectionsView: View {
     private var header: some View {
         HStack(alignment: .top) {
             Text(String(localized: "Sammlungen")).font(.system(size: 34, weight: .bold))
+                .accessibilityIdentifier("native-collections-title")
             Spacer()
             HStack(spacing: 12) {
                 Menu {
@@ -227,9 +228,10 @@ struct CollectionsView: View {
                 Menu {
                     Section(model.userName) {
                         Button(String(localized: "Backup"), systemImage: "arrow.triangle.2.circlepath.icloud") { showBackup = true }
-                        Button(String(localized: "Geteilte Mediathek"), systemImage: "person.2") { showShared = true }
+                        Button("Shared Library (Unavailable with Drime)", systemImage: "person.2") {}.disabled(true)
                         Button(String(localized: "Einstellungen", table: "Theme"), systemImage: "gearshape") { app.showSettings = true }
                         Button(String(localized: "Aktualisieren"), systemImage: "arrow.clockwise") {
+                            if BackupEngine.library.connected { BackupEngine.library.syncCloud() }
                             Task { await model.load(); await timeline.reload(); await timeline.loadAll() }
                         }
                         // Abmelden löscht Offline-Vorschauen und Zwischenspeicher → vorher nachfragen (wie im Mediathek-Menü)

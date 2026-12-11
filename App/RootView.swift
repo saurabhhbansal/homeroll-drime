@@ -1,7 +1,11 @@
 import SwiftUI
+import Combine
 
 struct RootView: View {
     @State private var backupConsent = false
+    @State private var store = BackupEngine.library
+    @AppStorage("vault-timeout") private var vaultTimeout = 120.0
+    private let timer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @Namespace private var zoom
@@ -32,48 +36,56 @@ struct RootView: View {
         .sheet(isPresented: $app.showSettings) { SettingsView() }
         .sheet(isPresented: Binding(get: { backupConsent }, set: { if !$0 { backupConsent = false } })) { BackupConsentView() }
         .task {
-            if timeline.buckets.isEmpty { await timeline.showCached() }
-            Task { await ImmichClient.shared.prepareVideo() }
-            Task { await LockedFolder.lock() }   // falls die App mit offenem gesperrten Ordner beendet wurde
-            var reloaded = false
-            if let me = try? await ImmichClient.shared.me() {
-                app.userID = me.id; app.userName = me.name; reloaded = await timeline.setUser(me.id)
-            }
-            if !reloaded { await timeline.reload() }
-            #if DEBUG
-            if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil, BackupEngine.shared.needsConsent { BackupEngine.shared.consent(true) }
-            #endif
-            if BackupEngine.shared.needsConsent { backupConsent = true }
-            LocalPending.shared.timeline = timeline
-            LibraryWatcher.shared.start()
-            LocalPending.shared.refresh()
-            BackupEngine.shared.runIfDue()
-            WidgetFeeder.syncAccess()
+            store.start()
+            await timeline.reload()
             OfflineSync.shared.timeline = timeline
-            // Widgets füllen, wenn die Zeitleiste steht (leise im Hintergrund)
-            Task { try? await Task.sleep(for: .seconds(12)); await WidgetFeeder.update(timeline: timeline) }
             OfflineSync.shared.kick()
-            #if DEBUG
-            if ProcessInfo.processInfo.environment["FOTOS_BACKUP_NOW"] != nil { BackupEngine.shared.start() }
-            if let d = ProcessInfo.processInfo.environment["FOTOS_BACKUP_DEMO"] { BackupEngine.shared.demo(d) }
-            #endif
+        }
+        .task(id: store.galleryRevision) {
+            if let me = try? await MediaClient.shared.me() {
+                app.userID = me.id
+                app.userName = me.name
+            }
+            await timeline.reload()
+        }
+        .onChange(of: store.connected) { _, connected in
+            if connected && BackupEngine.shared.needsConsent { backupConsent = true }
         }
         .onChange(of: app.tab) { app.endSelection(); app.tabsExpanded = false }
-        .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
-        .onChange(of: phase) { _, p in
-            // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)
-            if p == .active, !app.userID.isEmpty {
-                LibraryWatcher.shared.start(); LocalPending.shared.refresh()
-                BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
-            }
-            // wie Fotos: geschützte Alben sperren sich wieder, sobald die App in den Hintergrund geht
-            guard p == .background else { return }
-            BackupEngine.shared.schedule()
+        .onReceive(timer) { _ in store.checkTimeout(seconds: vaultTimeout) }
+        .onReceive(NotificationCenter.default.publisher(for: .homeRollQuarantine)) { _ in
+            app.viewer = nil
+            app.memory = nil
+            MemoryCenter.shared.reset()
+            timeline.clearCache()
             OfflineSync.shared.stop()
-            Task { await MemoryNotifications.schedule(timeline: timeline); await WidgetFeeder.update(timeline: timeline) }
-            app.privateUnlocked = false
-            Task { await LockedFolder.lock() }   // Immich-Sitzung wieder sperren (GitHub #68)
-            if app.viewer?.assets.contains(where: { $0.isHidden || $0.isLocked || $0.trashedAt != nil }) == true { app.viewer = nil }
+            OfflineStore.shared.clear()
+            ImageCache.shared.purge()
+            SpotlightIndex.clear()
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .active { store.foregroundChanged(true) }
+            if phase == .background {
+                store.foregroundChanged(false)
+                OfflineSync.shared.stop()
+                app.privateUnlocked = false
+            }
+        }
+        .overlay {
+            if phase == .background || (phase == .inactive && (store.unlocked || store.vaultSetupCode != nil)) {
+                Color.appBackground.ignoresSafeArea()
+            }
+        }
+        .alert("Remove the full-size original?", isPresented: Binding(
+            get: { store.proxy != nil }, set: { if !$0 { store.proxy = nil } }
+        ), presenting: store.proxy) { preview in
+            Button("Keep Both", role: .cancel) { store.proxy = nil }
+            Button("Request Removal", role: .destructive) { store.removeOriginal(preview) }
+        } message: { preview in
+            Text("The optimized copy can save about \(preview.savings.formatted(.byteCount(style: .file))). CloudRoll checks Drime and the replacement again before asking Photos to move the original to Recently Deleted. iCloud Photos can sync that removal.")
+        }
+        .sheet(item: $store.share, onDismiss: { store.dismissShare() }) { files in
+            HomeRollShareSheet(files: files.files)
         }
         .onChange(of: app.tabsExpanded) { _, open in
             // wie bei Apple klappt die Leiste nach kurzer Zeit wieder zu
@@ -104,7 +116,7 @@ struct RootView: View {
                 app.tab = .collections
                 Task {
                     var title = name
-                    if url.host == "album", title.isEmpty { title = (try? await ImmichClient.shared.albums())?.first { $0.id == id }?.albumName ?? "" }
+                    if url.host == "album", title.isEmpty { title = (try? await MediaClient.shared.albums())?.first { $0.id == id }?.albumName ?? "" }
                     app.pendingRoute = url.host == "album" ? .album(AlbumRef(id: id, name: title)) : .person(PersonRef(id: id, name: title))
                 }
                 return
@@ -118,7 +130,7 @@ struct RootView: View {
                     try? await Task.sleep(for: .milliseconds(450))
                     let all = timeline.allLoaded
                     if let i = all.firstIndex(where: { $0.id == id }) { app.open(all, at: i) }
-                    else if let dto = try? await ImmichClient.shared.asset(id) { app.open([dto.asset], at: 0) }
+                    else if let dto = try? await MediaClient.shared.asset(id) { app.open([dto.asset], at: 0) }
                 }
             }
     }
@@ -344,4 +356,17 @@ extension Notification.Name {
     static let scrollToNewest = Notification.Name("scrollToNewest")
     static let openFotosURL = Notification.Name("openFotosURL")
     static let personThumbChanged = Notification.Name("personThumbChanged")
+}
+
+
+extension Notification.Name {
+    static let homeRollQuarantine = Notification.Name("homeRollQuarantine")
+}
+
+private struct HomeRollShareSheet: UIViewControllerRepresentable {
+    let files: [URL]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: files, applicationActivities: nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

@@ -20,7 +20,7 @@ struct CollectionDetail: View {
         case .category(.map): MapScreen(markers: model.markers)
         case .category(.duplicates): DuplicatesScreen()
         case .category(.largeVideos): LargeVideosScreen()
-        case .category(.lockedFolder): LockGate(title: Category.lockedFolder.title) { LockedFolderScreen() }
+        case .category(.lockedFolder), .category(.hidden): HiddenScreen(store: BackupEngine.library)
         case .category(let c) where c.locked: LockGate(title: c.title) { grid }
         case .allMemories: MemoriesScreen()
         case .allMediaTypes: CategoryListScreen(title: String(localized: "Medienarten"), items: Category.mediaTypes)
@@ -85,10 +85,10 @@ struct CollectionDetail: View {
     /// Person seitenweise: die ersten Fotos sofort zeigen, den Rest im Hintergrund anhängen (GitHub #70).
     /// Zuerst die Seite, die oben im Raster steht (neueste bzw. älteste).
     private func streamPerson(_ id: String) async {
-        Task { if let n = await ImmichClient.shared.personCount(id) { total = n } }
+        Task { if let n = await MediaClient.shared.personCount(id) { total = n } }
         var first = true
         do {
-            try await ImmichClient.shared.searchStream(filter: ["personIds": ["any": [id]]],
+            try await MediaClient.shared.searchStream(filter: ["personIds": ["any": [id]]],
                                                        order: newestFirst ? "desc" : "asc") { page in
                 let add = page.map(\.asset)
                 if first { loaded = add; first = false } else { loaded?.append(contentsOf: add) }
@@ -99,7 +99,7 @@ struct CollectionDetail: View {
     }
 
     private func load() async -> [Asset] {
-        let c = ImmichClient.shared
+        let c = MediaClient.shared
         let all = timeline.allLoaded
         switch route {
         case .category(let cat): return await CategoryLoader.load(cat, timeline: timeline)
@@ -310,7 +310,7 @@ struct PeopleScreen: View {
                 } label: { Image(systemName: "ellipsis") }
             }
         }
-        .task { all = try? await ImmichClient.shared.allPeople(withHidden: true) }
+        .task { all = try? await MediaClient.shared.allPeople(withHidden: true) }
     }
 }
 
@@ -337,7 +337,7 @@ struct PersonMenu: View {
             Button(favorite ? String(localized: "Kein Favorit") : String(localized: "Als Favorit"), systemImage: favorite ? "heart.slash" : "heart") {
                 favorite.toggle()
                 let on = favorite
-                Task { try? await ImmichClient.shared.updatePerson(person.id, ["isFavorite": on]) }
+                Task { try? await MediaClient.shared.updatePerson(person.id, ["isFavorite": on]) }
             }
             Button(String(localized: "Mit Person zusammenführen …"), systemImage: "person.2.badge.plus") { merging = true }
             Button(String(localized: "Weitere Fotos prüfen"), systemImage: "person.crop.circle.badge.questionmark") { reviewing = true }
@@ -363,7 +363,7 @@ struct PersonMenu: View {
             Button(hidden ? String(localized: "Wieder anzeigen") : String(localized: "Aus „Personen“ ausblenden"), systemImage: hidden ? "eye" : "eye.slash") {
                 hidden.toggle()
                 let on = hidden
-                Task { try? await ImmichClient.shared.updatePerson(person.id, ["isHidden": on]) }
+                Task { try? await MediaClient.shared.updatePerson(person.id, ["isHidden": on]) }
                 app.toast(on ? String(localized: "Ausgeblendet") : String(localized: "Wird wieder angezeigt"))
                 if on { dismiss() }
             }
@@ -375,7 +375,7 @@ struct PersonMenu: View {
         .sheet(isPresented: $askName) {
             TextPrompt(title: person.name.isEmpty ? String(localized: "Name hinzufügen") : String(localized: "Umbenennen"),
                        placeholder: String(localized: "Name"), text: person.name) { n in
-                Task { try? await ImmichClient.shared.updatePerson(person.id, ["name": n]) }
+                Task { try? await MediaClient.shared.updatePerson(person.id, ["name": n]) }
                 renamed(n)
             }
         }
@@ -392,7 +392,7 @@ struct PersonMenu: View {
                             Button(String(localized: "Sichern")) {
                                 let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
                                 let d = f.string(from: birthdayDraft); birthday = birthdayDraft; askBirthday = false
-                                Task { try? await ImmichClient.shared.updatePerson(person.id, ["birthDate": d]) }
+                                Task { try? await MediaClient.shared.updatePerson(person.id, ["birthDate": d]) }
                                 app.toast(String(localized: "Geburtstag gesichert – erscheint in Rückblicken"))
                             }.bold()
                         }
@@ -402,7 +402,7 @@ struct PersonMenu: View {
         }
         .task {
             linked = ContactLinks.contact(for: person.id) != nil
-            if let all = try? await ImmichClient.shared.allPeople(withHidden: true), let me = all.first(where: { $0.id == person.id }) {
+            if let all = try? await MediaClient.shared.allPeople(withHidden: true), let me = all.first(where: { $0.id == person.id }) {
                 favorite = me.isFavorite == true; hidden = me.isHidden == true
                 if let b = me.birthDate { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; birthday = f.date(from: String(b.prefix(10))) }
             }
@@ -427,7 +427,7 @@ extension PersonMenu {
                 var f: [String: Any] = [:]
                 if let name { f["name"] = name }
                 if let birth { f["birthDate"] = birth }
-                try? await ImmichClient.shared.updatePerson(id, f)
+                try? await MediaClient.shared.updatePerson(id, f)
             }
         }
         app.toast(String(localized: "Mit Kontakt verknüpft"))
@@ -440,14 +440,14 @@ struct FaceReviewSheet: View {
     let person: PersonRef
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var app
-    @State private var queue: [ImmichClient.FaceSuggestion]?
+    @State private var queue: [MediaClient.FaceSuggestion]?
     @State private var index = 0
     @State private var face: UIImage?
     @State private var confirmed = 0
     @AppStorage("faces.rejected") private var rejectedRaw = ""
 
     private var name: String { person.name.isEmpty ? String(localized: "diese Person") : person.name }
-    private var current: ImmichClient.FaceSuggestion? { queue.flatMap { index < $0.count ? $0[index] : nil } }
+    private var current: MediaClient.FaceSuggestion? { queue.flatMap { index < $0.count ? $0[index] : nil } }
 
     var body: some View {
         NavigationStack {
@@ -484,7 +484,7 @@ struct FaceReviewSheet: View {
         }
         .task {
             let rejected = Set(rejectedRaw.split(separator: ",").map(String.init))
-            queue = (await ImmichClient.shared.similarFaces(person.id) ?? []).filter { !rejected.contains($0.faceId) }
+            queue = (await MediaClient.shared.similarFaces(person.id) ?? []).filter { !rejected.contains($0.faceId) }
             await loadFace()
         }
     }
@@ -493,7 +493,7 @@ struct FaceReviewSheet: View {
         guard let f = current else { return }
         if yes {
             confirmed += 1
-            Task { try? await ImmichClient.shared.assignFace(f.faceId, to: person.id) }
+            Task { try? await MediaClient.shared.assignFace(f.faceId, to: person.id) }
         } else {
             rejectedRaw = (rejectedRaw.isEmpty ? "" : rejectedRaw + ",") + f.faceId
         }
@@ -560,13 +560,13 @@ struct MergePeopleSheet: View {
                                 isPresented: $confirm, titleVisibility: .visible) {
                 Button(String(localized: "Zusammenführen")) {
                     let ids = Array(chosen)
-                    Task { try? await ImmichClient.shared.mergePeople(into: target.id, ids) }
+                    Task { try? await MediaClient.shared.mergePeople(into: target.id, ids) }
                     app.toast(String(localized: "Zusammengeführt"))
                     dismiss(); done()
                 }
             } message: { Text(String(localized: "Alle Fotos dieser Personen erscheinen danach unter einem Namen.")) }
         }
-        .task { people = (try? await ImmichClient.shared.allPeople(withHidden: false)) ?? [] }
+        .task { people = (try? await MediaClient.shared.allPeople(withHidden: false)) ?? [] }
     }
 }
 

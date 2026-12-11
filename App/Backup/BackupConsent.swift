@@ -6,7 +6,7 @@ import SwiftUI
 struct BackupConsentView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var count: Int?
-    private var server: URL? { ImmichClient.shared.baseURL }
+    private var server: URL? { MediaClient.shared.baseURL }
     private var plainHTTP: Bool { server?.scheme?.lowercased() == "http" }
 
     var body: some View {

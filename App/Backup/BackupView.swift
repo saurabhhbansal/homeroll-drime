@@ -4,11 +4,37 @@ import SwiftUI
 struct BackupView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var engine = BackupEngine.shared
+    @State private var store = BackupEngine.library
+    @State private var token = ""
+    @State private var folder = "CloudRoll Library"
 
     var body: some View {
         @Bindable var engine = engine
         NavigationStack {
             List {
+                Section("Drime") {
+                    if let email = store.email {
+                        LabeledContent("Account", value: email)
+                        LabeledContent("Folder", value: store.rootName)
+                        Button("Refresh Drime Archive") { store.syncCloud() }
+                        Button("Disconnect", role: .destructive) { store.disconnect() }
+                    } else {
+                        SecureField("Personal API token", text: $token)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .accessibilityIdentifier("drimeToken")
+                        TextField("Drime folder", text: $folder)
+                        Button("Connect to Drime") {
+                            store.connect(token, root: folder)
+                            token = ""
+                        }
+                        .disabled(token.isEmpty || store.progress != nil || !store.hasSecureStorage)
+                        if !store.hasSecureStorage {
+                            Text("Drime and Hidden require access to the iOS Keychain.").font(.footnote)
+                        }
+                    }
+                    if let progress = store.progress, !engine.running { Label(progress, systemImage: "icloud") }
+                    if let status = store.status { Text(status).font(.footnote) }
+                }
                 Section {
                     HStack(spacing: 14) {
                         Image(systemName: icon).font(.system(size: 28, weight: .semibold)).foregroundStyle(tint)
@@ -31,14 +57,17 @@ struct BackupView: View {
                     } else if engine.running {
                         Button(String(localized: "Für einen Tag pausieren")) { engine.pause() }
                     } else {
-                        Button(String(localized: "Jetzt sichern")) { engine.start() }.disabled(!engine.enabled)
+                        Button(String(localized: "Jetzt sichern")) { engine.start() }.disabled(!store.connected)
                     }
                 }
                 Section {
                     Toggle(String(localized: "Fotos sichern"), isOn: $engine.enabled)
-                    Toggle(String(localized: "Nur im WLAN"), isOn: $engine.wifiOnly)
+                    Toggle(String(localized: "Nur im WLAN"), isOn: $engine.wifiOnly).disabled(store.progress != nil)
+                    Toggle("Allow iCloud original retrieval", isOn: Binding(
+                        get: { store.fetchICloud }, set: { store.fetchICloud = $0 }
+                    ))
                 } footer: {
-                    Text(String(localized: "Neue Fotos und Videos landen auf deinem eigenen Server – im Hintergrund, wenn das iPhone nachts am Strom hängt, und sobald du die App öffnest. Auf dem iPhone wird nur gelöscht, wenn du unten „Speicher freigeben“ wählst."))
+                    Text("CloudRoll backs up eligible originals to Drime while the app is active. Photos removal requires a separate confirmation after a verified replacement.")
                 }
                 Section {
                     Toggle(String(localized: "Ältere Fotos sind schon auf dem Server"), isOn: Binding(
@@ -77,6 +106,7 @@ struct BackupView: View {
             .navigationTitle(String(localized: "Backup & Offline"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(String(localized: "Fertig")) { dismiss() } } }
+            .onAppear { folder = store.rootName }
             .onChange(of: engine.enabled) { engine.schedule() }
         }
     }

@@ -96,14 +96,14 @@ struct SearchView: View {
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
         .task {
             focused = true
-            async let c = try? ImmichClient.shared.cities()
-            async let p = try? ImmichClient.shared.people()
+            async let c = try? MediaClient.shared.cities()
+            async let p = try? MediaClient.shared.people()
             async let m: Void = model.reloadAlbums()
-            async let co = try? ImmichClient.shared.suggestions("country")
+            async let co = try? MediaClient.shared.suggestions("country")
             cities = await c ?? []
             people = (await p ?? []).filter { !$0.name.isEmpty }
             countries = await co ?? []
-            markers = (try? await ImmichClient.shared.mapMarkers()) ?? []
+            markers = (try? await MediaClient.shared.mapMarkers()) ?? []
             await m
             // Siri/Kurzbefehl „Fotos suchen“ hat einen Begriff mitgebracht
             if let q = app.pendingQuery { query = q; app.pendingQuery = nil }
@@ -487,7 +487,7 @@ struct SearchView: View {
         guard let cursor = result.next, !loadingMore else { return }
         let k = key
         loadingMore = true; defer { loadingMore = false }
-        guard let page = try? await ImmichClient.shared.searchPage(filter: result.filter, size: 2000, cursor: cursor),
+        guard let page = try? await MediaClient.shared.searchPage(filter: result.filter, size: 2000, cursor: cursor),
               k == key, result.next == cursor else { return }
         let have = Set(result.photos.map(\.id))
         result.photos += page.items.map(\.asset).filter { !have.contains($0.id) }
@@ -605,7 +605,7 @@ struct SearchPlan {
 
     /// smart = false: nur Texterkennung + Dateiname (bei 1–2 Buchstaben liefert die KI-Suche nur Zufall).
     func execute(smart: Bool = true) async -> SearchResult {
-        let api = ImmichClient.shared
+        let api = MediaClient.shared
         var r = SearchResult(labels: labels)
         if freeText.isEmpty {
             let page = try? await api.searchPage(filter: filter, size: 2000)

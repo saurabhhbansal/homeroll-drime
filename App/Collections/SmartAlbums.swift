@@ -121,12 +121,12 @@ struct SmartAlbumEditor: View {
                 }
             }
             .task {
-                people = ((try? await ImmichClient.shared.people()) ?? []).filter { !$0.name.isEmpty }
-                tags = ((try? await ImmichClient.shared.tags()) ?? []).sorted { Category.displayName(forTag: $0.value) < Category.displayName(forTag: $1.value) }
+                people = ((try? await MediaClient.shared.people()) ?? []).filter { !$0.name.isEmpty }
+                tags = ((try? await MediaClient.shared.tags()) ?? []).sorted { Category.displayName(forTag: $0.value) < Category.displayName(forTag: $1.value) }
             }
             .task(id: album.conditions) {
                 try? await Task.sleep(for: .milliseconds(400))
-                preview = (try? await ImmichClient.shared.search(filter: album.filter, size: 1000))?.count
+                preview = (try? await MediaClient.shared.search(filter: album.filter, size: 1000))?.count
             }
         }
     }

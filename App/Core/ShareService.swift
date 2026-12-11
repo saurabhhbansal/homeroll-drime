@@ -24,7 +24,7 @@ struct ShareOptions: Codable, Equatable {
 enum ShareService {
     static func share(_ ids: [String], app: AppModel) async {
         guard !ids.isEmpty else { return }
-        let api = ImmichClient.shared
+        let api = MediaClient.shared
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("teilen", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

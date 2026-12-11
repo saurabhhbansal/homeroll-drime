@@ -55,10 +55,17 @@ final class VideoState {
     }
 
     private func beginServer(_ asset: Asset) {
-        guard let url = ImmichClient.shared.videoURL(asset.id) else { return }
-        source = url.path()
-        note("source: \(url.path())")
-        begin(asset, av: ImmichClient.shared.avAsset(url), local: false)
+        let want = asset.id
+        Task { [weak self] in
+            let playable = await MediaClient.shared.playableFallback(for: want)
+            guard let self, self.id == want else {
+                if let playable { try? FileManager.default.removeItem(at: playable.url.deletingLastPathComponent()) }
+                return
+            }
+            guard let playable else { self.unplayable = true; return }
+            self.source = "Verified Drime original"
+            self.begin(asset, av: playable, local: true)
+        }
     }
 
     private func begin(_ asset: Asset, av: AVURLAsset, local: Bool) {
@@ -81,7 +88,7 @@ final class VideoState {
             let playable = try? await av.load(.isPlayable)
             self?.note("playable: \(playable.map { String($0) } ?? "unknown")")
             guard !local, playable == false else { return }
-            let alt = await ImmichClient.shared.playableFallback(for: want)
+            let alt = await MediaClient.shared.playableFallback(for: want)
             guard let self, self.id == want, let p = self.player else { return }
             self.note("fallback: \(alt?.url.path() ?? "none found")")
             if let alt { self.source = alt.url.path() }
@@ -234,13 +241,13 @@ final class VideoState {
     /// Bericht zum Einfügen ins GitHub-Issue: App/Gerät, Server, Antworten der Adressen (nur Pfade, keine Serveradresse,
     /// kein Token), Videospur und was beim Abspielen passiert ist.
     func diagnostics(_ asset: Asset) async -> String {
-        let api = ImmichClient.shared
+        let api = MediaClient.shared
         let info = Bundle.main.infoDictionary
         var u = utsname(); uname(&u)
         let model = withUnsafeBytes(of: &u.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         var out = ["HomeRoll \(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?")), iOS \(UIDevice.current.systemVersion), \(model)"]
         struct Version: Decodable { let major: Int; let minor: Int; let patch: Int }
-        if let v: Version = try? await api.request("server/version") { out.append("server: immich \(v.major).\(v.minor).\(v.patch)") }
+        if let v: Version = try? await api.request("server/version") { out.append("server: drime \(v.major).\(v.minor).\(v.patch)") }
         out.append("realtime transcoding: \(await api.serverRealtime() ? "on" : "off")")
         out.append("photo access: \(LocalCopy.accessText), local copy: \(await LocalCopy.asset(asset.id) != nil ? "found" : "not found")")
         if let d = try? await api.asset(asset.id) {

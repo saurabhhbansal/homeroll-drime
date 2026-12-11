@@ -2,7 +2,7 @@ import XCTest
 
 final class CloudRollUITests: XCTestCase {
     @MainActor
-    func testFullPhotosAccessLoadsSeededLibrary() {
+    func testNativeHomeRollShellAndPhotosAccess() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--seed-permission-test-photo"]
@@ -11,6 +11,7 @@ final class CloudRollUITests: XCTestCase {
         if app.state != .notRunning { app.terminate() }
         app.launch()
 
+        XCTAssertTrue(app.staticTexts["native-library-title"].waitForExistence(timeout: 15))
         let request = app.buttons["Allow Photos Access"]
         XCTAssertTrue(request.waitForExistence(timeout: 15))
         request.tap()
@@ -21,64 +22,21 @@ final class CloudRollUITests: XCTestCase {
         ])
         let systemAllow = system.buttons.matching(label).firstMatch
         let appAllow = app.alerts.buttons.matching(label).firstMatch
-        let select = app.buttons["Select"]
+        let photoCell = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "local:")).firstMatch
         let response = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            systemAllow.exists || appAllow.exists || (select.exists && select.isEnabled)
+            systemAllow.exists || appAllow.exists || photoCell.exists
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [response], timeout: 25), .completed, app.debugDescription)
         if systemAllow.exists { systemAllow.tap() }
         else if appAllow.exists { appAllow.tap() }
+        XCTAssertTrue(photoCell.waitForExistence(timeout: 30), app.debugDescription)
 
-        assertPhotoSelectionAvailable(in: app)
-        let backup = app.tabBars.buttons["Backup"]
-        XCTAssertTrue(backup.isHittable)
-        backup.tap()
-        XCTAssertTrue(app.secureTextFields["drimeToken"].waitForExistence(timeout: 10))
-
-        // Exercise the first launch with permission already granted, too.
         app.terminate()
         app.launch()
-        assertPhotoSelectionAvailable(in: app)
-    }
-
-    @MainActor
-    private func assertPhotoSelectionAvailable(in app: XCUIApplication) {
-        let select = app.buttons["Select"]
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: select)
-        let result = XCTWaiter.wait(for: [enabled], timeout: 25)
-        XCTAssertEqual(result, .completed, app.debugDescription)
-        select.tap()
-        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
-        app.buttons["Done"].tap()
-    }
-
-    @MainActor
-    func testSyntheticPhotoOpensNativeViewer() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--synthetic-photo-library"]
-        app.launch()
-        let photo = app.descendants(matching: .any)["synthetic-photo"].firstMatch
-        XCTAssertTrue(photo.waitForExistence(timeout: 10))
-        photo.tap()
-        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
-        app.buttons["Done"].tap()
-        XCTAssertTrue(photo.waitForExistence(timeout: 5))
-    }
-
-    @MainActor
-    func testLibrarySettingsAndLockedHidden() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--synthetic-empty-library"]
-        app.launch()
-        XCTAssertTrue(app.staticTexts["No Photos to Show"].waitForExistence(timeout: 10))
-        app.tabBars.buttons["Backup"].tap()
-        XCTAssertTrue(app.secureTextFields["drimeToken"].exists)
-        XCTAssertTrue(app.buttons["Test Connection and Connect"].exists)
-        app.tabBars.buttons["Collections"].tap()
-        app.buttons["Hidden"].tap()
-        XCTAssertTrue(app.buttons["Unlock With Biometrics"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Recover Vault"].exists)
-        XCTAssertFalse(app.staticTexts["Archived Items"].exists)
-        XCTAssertFalse(app.buttons["Import From System Picker"].exists)
+        XCTAssertTrue(photoCell.waitForExistence(timeout: 30), app.debugDescription)
+        let grid = XCTAttachment(screenshot: app.screenshot())
+        grid.name = "HomeRoll Library"
+        grid.lifetime = .keepAlways
+        add(grid)
     }
 }

@@ -22,7 +22,7 @@ import SwiftUI
     }
 
     func load() async {
-        guard let all = try? await ImmichClient.shared.folderPaths() else { return }
+        guard let all = try? await MediaClient.shared.folderPaths() else { return }
         #if DEBUG
         let showAll = ProcessInfo.processInfo.environment["FOTOS_FOLDERS_ALL"] != nil
         #else
@@ -158,7 +158,7 @@ import SwiftUI
             defer { release() }
             for attempt in 0..<3 {
                 if Task.isCancelled { return nil }
-                if let r = try? await ImmichClient.shared.folderAssets(dir) {
+                if let r = try? await MediaClient.shared.folderAssets(dir) {
                     return r.map(\.asset).sorted { $0.date < $1.date }
                 }
                 try? await Task.sleep(for: .seconds(attempt == 0 ? 1 : 3))

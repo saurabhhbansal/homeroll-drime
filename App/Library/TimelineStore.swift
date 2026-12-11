@@ -115,12 +115,7 @@ final class TimelineStore {
     @ObservationIgnored private var generation = 0
     /// Liest gerade den gespeicherten Stand ein (Offline-Abgleich wartet darauf, sonst lädt er alles doppelt).
     @ObservationIgnored private(set) var restoring = false
-    private var cacheDir: URL? {
-        guard !user.isEmpty else { return nil }
-        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("timeline-\(user)")
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d
-    }
+    private var cacheDir: URL? { nil }
     private func file(_ b: String) -> URL? { cacheDir?.appendingPathComponent("b-\(b).json") }
     private func save(_ d: Data, to url: URL?) {
         guard let url else { return }
@@ -170,7 +165,7 @@ final class TimelineStore {
                         for (k, f) in files {
                             if running >= 4 { await g.next(); running -= 1 }
                             g.addTask {
-                                if let d = try? Data(contentsOf: f), let a = ImmichClient.decodeBucket(d) { cont.yield((k, a, BucketData.group(a))) }
+                                if let d = try? Data(contentsOf: f), let a = MediaClient.decodeBucket(d) { cont.yield((k, a, BucketData.group(a))) }
                             }
                             running += 1
                         }
@@ -196,39 +191,29 @@ final class TimelineStore {
     }
 
     func reload() async {
-        loading = true; defer { loading = false }
-        await restore()
-        do {
-            let raw = try await ImmichClient.shared.bucketsData()
-            let b = try JSONDecoder().decode([TimeBucket].self, from: raw).sorted { $0.timeBucket < $1.timeBucket }
-            let old = Dictionary(buckets.map { ($0.timeBucket, $0.count) }, uniquingKeysWith: { a, _ in a })
-            if buckets != b { buckets = b }
-            let keep = Set(b.map(\.timeBucket))
-            for k in data.keys where !keep.contains(k) { forget(k) }
-            // auch Monatsdateien, die noch nicht eingelesen sind
-            if let dir = cacheDir, let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) {
-                for n in names where n.hasPrefix("b-") && n.hasSuffix(".json") && !keep.contains(String(n.dropFirst(2).dropLast(5))) {
-                    try? FileManager.default.removeItem(at: dir.appendingPathComponent(n))
-                }
+        loading = true
+        defer { loading = false }
+        let current = BackupEngine.library.galleryRevision
+        let all = await HomeRollCatalog.shared.timelineAssets()
+        guard !Task.isCancelled, current == BackupEngine.library.galleryRevision else { return }
+        let grouped = await Task.detached(priority: .userInitiated) {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = DateParsing.utc
+            formatter.dateFormat = "yyyy-MM'-01'"
+            return Dictionary(grouping: all) { formatter.string(from: $0.date) }.mapValues { entries in
+                entries.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
             }
-            data = data.filter { keep.contains($0.key) }
-            save(raw, to: cacheDir?.appendingPathComponent("buckets.json"))
-            // Neu laden, was sich geändert haben kann: andere Anzahl, die 2 neuesten Monate, und einmal am Tag alles.
-            // Auch gegen den tatsächlichen Inhalt prüfen (Server-Anzahl = gelieferte Objekte, nachgemessen):
-            // ein Monat, der nicht zur Anzahl passt, ist veraltet oder gehört nicht zu diesem Konto.
-            let daily = Date().timeIntervalSince(UserDefaults.standard.object(forKey: "timeline.full.\(user)") as? Date ?? .distantPast) > 86_400
-            let newest = Set(b.suffix(2).map(\.timeBucket))
-            for t in b where data[t.timeBucket]?.assets != nil {
-                if daily || old[t.timeBucket] != t.count || data[t.timeBucket]?.assets?.count != t.count || newest.contains(t.timeBucket) {
-                    inFlight.remove(t.timeBucket); await load(t.timeBucket, force: true)
-                }
-            }
-            if daily { UserDefaults.standard.set(Date(), forKey: "timeline.full.\(user)") }
-            error = nil
-            await rebuildNow()
-            startWatcher()
-            OfflineSync.shared.kick()
-        } catch { if buckets.isEmpty { self.error = error.localizedDescription } }
+        }.value
+        guard !Task.isCancelled, current == BackupEngine.library.galleryRevision else { return }
+        buckets = grouped.keys.sorted().map { TimeBucket(timeBucket: $0, count: grouped[$0]?.count ?? 0) }
+        data = data.filter { grouped[$0.key] != nil }
+        for (month, items) in grouped {
+            if bucket(month).assets != items { bucket(month).set(items) }
+        }
+        user = BackupEngine.library.connectedAccount.map { String($0.id) } ?? "local"
+        error = nil
+        await rebuildNow()
     }
 
     func load(_ b: String, force: Bool = false) async {
@@ -236,8 +221,8 @@ final class TimelineStore {
         guard force || bucket(b).assets == nil, !inFlight.contains(b) else { return }
         inFlight.insert(b); defer { inFlight.remove(b) }
         let gen = generation
-        guard let d = try? await ImmichClient.shared.bucketData(b) else { return }
-        let r = await Task.detached(priority: .userInitiated) { ImmichClient.decodeBucket(d).map { ($0, BucketData.group($0)) } }.value
+        guard let d = try? await MediaClient.shared.bucketData(b) else { return }
+        let r = await Task.detached(priority: .userInitiated) { MediaClient.decodeBucket(d).map { ($0, BucketData.group($0)) } }.value
         guard let (a, days) = r, gen == generation else { return }
         save(d, to: file(b))
         // Nur neue Vorschauen (thumbhash) → Kacheln melden sich selbst (.thumbChanged); das 80k-Raster nicht neu bauen
@@ -316,10 +301,10 @@ final class TimelineStore {
             let rev = contentRevision
             let bs = buckets, lists = bs.map { data[$0.timeBucket]?.assets }, local = localAssets
             let (all, cells, idx) = await Task.detached(priority: .userInitiated) { Self.build(bs, lists, local) }.value
+            guard rev == contentRevision else { return }
             allLoaded = all; gridCells = cells; gridIndex = idx
             builtRevision = rev
             version += 1
-            if !localAssets.isEmpty { LocalPending.shared.refresh() }
         }
         rebuildChain = t
         await t.value

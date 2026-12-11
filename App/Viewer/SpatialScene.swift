@@ -66,7 +66,7 @@ struct SpatialSceneView: View {
         .onAppear(perform: startMotion)
         .task {
             guard let png = layers.maskPNG, let jpg = layers.sourceJPEG,
-                  let d = await ImmichClient.shared.cleanup(image: jpg, mask: png), let img = UIImage(data: d) else { return }
+                  let d = await MediaClient.shared.cleanup(image: jpg, mask: png), let img = UIImage(data: d) else { return }
             withAnimation(.easeInOut(duration: 0.4)) { cleanBackground = img }
         }
         .onDisappear { motion.stopDeviceMotionUpdates() }

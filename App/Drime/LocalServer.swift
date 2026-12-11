@@ -597,7 +597,7 @@ enum ClipSearch {
             guard let best = scores.map(\.score).max(), best >= CLIPEncoder.minimum else { return [:] }
             let cut = max(CLIPEncoder.minimum, best - CLIPEncoder.window)
             var out: [String: Float] = [:]
-            for (id, s) in scores where s >= cut { out[id] = relevance(s) }
+            for (id, s) in scores where s >= cut { out[id] = ClipSearch.relevance(s) }
             return out
         }.value
     }

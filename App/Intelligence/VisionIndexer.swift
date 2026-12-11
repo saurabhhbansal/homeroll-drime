@@ -238,34 +238,11 @@ final class Once: @unchecked Sendable {
 /// knows everyone at once instead of analyzing again for nights.
 @MainActor
 enum VisionSync {
-    static let folderName = "HomeRoll Drime"
-    static let fileName = "analysis-v1.lzfse"
-
-    struct SyncFace: Codable, Sendable {
-        var x: Float, y: Float, w: Float, h: Float, q: Float
-        var e: String?          // identity vector, 8-bit, base64
-        var p: String?          // person
-        var m: Bool?            // assigned by hand
-        var r: [String]?        // not these people
-    }
-
-    struct File: Codable, Sendable {
-        var version: Int
-        var items: [String: ContentAnalysis]
-        var faces: [String: [SyncFace]]?
-        var people: [PersonRecord]?
-        /// MobileCLIP picture vectors, 8-bit, base64
-        var clip: [String: String]?
-    }
-
-    static func pack(_ v: [Float]) -> String {
-        Data(v.map { UInt8(bitPattern: Int8(max(-127, min(127, ($0 * 127).rounded())))) }).base64EncodedString()
-    }
-
-    static func unpack(_ s: String) -> [Float]? {
-        guard let d = Data(base64Encoded: s), !d.isEmpty else { return nil }
-        return PeopleClusterer.normalized(d.map { Float(Int8(bitPattern: $0)) / 127 })
-    }
+    typealias File = AnalysisFile.File
+    typealias SyncFace = AnalysisFile.SyncFace
+    static let folderName = AnalysisFile.folderName
+    static func pack(_ v: [Float]) -> String { AnalysisFile.pack(v) }
+    nonisolated static func unpack(_ s: String) -> [Float]? { AnalysisFile.unpack(s) }
 
     private static var exportTask: Task<Void, Never>?
 
@@ -299,10 +276,7 @@ enum VisionSync {
         }
     }
 
-    nonisolated static func decode(_ packed: Data) throws -> File {
-        let raw = try (packed as NSData).decompressed(using: .lzfse) as Data
-        return try JSONDecoder().decode(File.self, from: raw)
-    }
+    nonisolated static func decode(_ packed: Data) throws -> File { try AnalysisFile.decode(packed) }
 
     /// Takes over analysis, faces and people for the items this iPhone has (matched by content hash).
     nonisolated static func adopt(_ file: File, bySHA: [String: [String]]) -> Int {
@@ -340,11 +314,7 @@ enum VisionSync {
         return n + adopted + vectors
     }
 
-    /// The copies in the folder, newest first (Drime may have renamed one on a name clash).
-    private static func copies(in folder: DrimeEntry) async throws -> [DrimeEntry] {
-        let stem = (fileName as NSString).deletingPathExtension
-        return try await DrimeAPI.shared.children(of: folder).filter { $0.name.hasPrefix(stem) }.sorted { $0.id > $1.id }
-    }
+    private static func copies(in folder: DrimeEntry) async throws -> [DrimeEntry] { try await AnalysisFile.copies(in: folder) }
 
     /// Upload this iPhone's analysis merged with what is already in Drime (other devices' work is kept).
     @discardableResult
@@ -367,9 +337,7 @@ enum VisionSync {
             var remote = File(version: 1, items: [:], faces: [:], people: [])
             if let o = old.first, let packed = try? await api.data(o.hash), let f = try? decode(packed) { remote = f }
             let fromDrime = remote
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent("analysis-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: file) }
-            let (sha, size, count) = try await Task.detached(priority: .utility) { () -> (String, Int64, Int) in
+            let (packed, count) = try await Task.detached(priority: .utility) { () -> (Data, Int) in
                 var out = fromDrime
                 for (k, v) in mine { out.items[k] = v }
                 var faces = out.faces ?? [:]
@@ -392,26 +360,10 @@ enum VisionSync {
                 let used = Set(faces.values.flatMap { $0.compactMap(\.p) })
                 for p in fromDrime.people ?? [] where people[p.id] == nil && used.contains(p.id) { people[p.id] = p }
                 out.people = Array(people.values)
-                let raw = try JSONEncoder().encode(out)
-                let packed = try (raw as NSData).compressed(using: .lzfse) as Data
-                try packed.write(to: file)
-                return (SHA256.hash(data: packed).map { String(format: "%02x", $0) }.joined(), Int64(packed.count), out.items.count)
+                return (try AnalysisFile.encode(out), out.items.count)
             }.value
-            let up = DrimeAPI.Upload(file: file, name: fileName, size: size, mime: "application/octet-stream", parentID: folder.id,
-                                     sha256: sha, lastModified: Int64(Date().timeIntervalSince1970 * 1000))
-            let entry: DrimeEntry
-            if size >= DrimeAPI.multipartCutoff {
-                entry = try await api.multipartUpload(up) { _ in }
-            } else {
-                let body = FileManager.default.temporaryDirectory.appendingPathComponent("analysis-body-\(UUID().uuidString)")
-                defer { try? FileManager.default.removeItem(at: body) }
-                let req = try api.directUploadRequest(up, body: body)
-                let (d, resp) = try await URLSession.shared.upload(for: req, fromFile: body)
-                entry = try DrimeAPI.uploadResult(d, resp)
-            }
-            let stale = old.map(\.id).filter { $0 != entry.id }
-            if !stale.isEmpty { try? await api.trash(stale) }
-            Log.note("analysis export: \(count) items, \(size) bytes")
+            try await AnalysisFile.upload(packed, to: folder, replacing: old)
+            Log.note("analysis export: \(count) items, \(packed.count) bytes")
             return true
         } catch {
             Log.note("analysis export failed: \(error.localizedDescription)")

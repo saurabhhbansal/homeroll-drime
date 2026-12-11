@@ -2,7 +2,7 @@ name: Drime live check
 on:
   push:
     branches-ignore: [main]
-    paths: ["App/Drime/DrimeAPI.swift", "LiveCheck/**", ".github/workflows/drime-live.yml"]
+    paths: ["App/Drime/DrimeAPI.swift", "App/Intelligence/AnalysisFile.swift", "LiveCheck/**", "SyncCheck/**", ".github/workflows/drime-live.yml"]
   workflow_dispatch:
 
 permissions:
@@ -24,3 +24,13 @@ jobs:
         env:
           DRIME_TOKEN: ${{ secrets.TEST_TOKEN_DRIME || secrets.DRIME_TOKEN || secrets.DRIME_API_TOKEN || secrets.DRIME_API_KEY }}
         run: ./drime-live-check
+      - name: Build the analysis sync check with the app's code
+        run: |
+          swiftc -O -o drime-sync-check App/Drime/DrimeAPI.swift App/Intelligence/AnalysisFile.swift \
+            App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift App/Intelligence/FaceStore.swift \
+            App/Intelligence/PeopleClusterer.swift App/Intelligence/CLIPEncoder.swift App/Intelligence/CLIPTokenizer.swift \
+            SyncCheck/main.swift -lsqlite3
+      - name: Analysis copy in Drime (temporary folder, trashed afterwards)
+        env:
+          DRIME_TOKEN: ${{ secrets.TEST_TOKEN_DRIME || secrets.DRIME_TOKEN || secrets.DRIME_API_TOKEN || secrets.DRIME_API_KEY }}
+        run: ./drime-sync-check

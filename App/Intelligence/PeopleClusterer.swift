@@ -16,11 +16,15 @@ enum PeopleClusterer {
     static let exemplarsPerPerson = 40
 
     struct Result: Sendable { var joined = 0; var created = 0; var merged = 0 }
+    private static let serial = NSLock()
 
     /// `library`: the photos still in the library (not deleted, not hidden). Faces of other photos are left as they
     /// are but neither start nor grow a person. nil: all faces take part.
     @discardableResult
     static func run(_ store: FaceStore = .shared, library: Set<String>? = nil) -> Result {
+        // one run at a time (the import from Drime and the analysis may both cluster): two runs over the same
+        // unassigned faces would create the same person twice
+        serial.lock(); defer { serial.unlock() }
         var result = Result()
         let all = store.allFaces().filter { $0.face.usable && (library?.contains($0.asset) ?? true) }
         guard !all.isEmpty else { return result }

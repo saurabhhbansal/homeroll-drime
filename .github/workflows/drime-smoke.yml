@@ -1,0 +1,27 @@
+name: Live Drime smoke test
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compile the smoke test
+        run: |
+          swift --version
+          swift build --build-tests --disable-automatic-resolution
+      - name: Verify synthetic uploads and downloads
+        env:
+          CLOUDROLL_REQUIRE_DRIME_TEST: "1"
+          CLOUDROLL_DRIME_TEST_TOKEN: ${{ secrets.TEST_TOKEN_DRIME }}
+        run: swift test --skip-build --disable-automatic-resolution --filter testLiveDrimeWithDisposableFolder

@@ -92,23 +92,38 @@ final class DrimeContractTests: XCTestCase, @unchecked Sendable {
     }
 
     func testLiveDrimeWithDisposableFolder() async throws {
-        guard let token = ProcessInfo.processInfo.environment["CLOUDROLL_DRIME_TEST_TOKEN"], !token.isEmpty else {
+        let environment = ProcessInfo.processInfo.environment
+        guard let token = environment["CLOUDROLL_DRIME_TEST_TOKEN"], !token.isEmpty else {
+            if environment["CLOUDROLL_REQUIRE_DRIME_TEST"] == "1" {
+                XCTFail("The manually requested Drime test requires the test-only secret.")
+                return
+            }
             throw XCTSkip("Opt-in Drime test token is absent")
         }
         let provider = DrimeProvider(token: token)
-        _ = try await provider.account()
-        let folder = try await provider.createFolder("CloudRollTest-" + UUID().uuidString, in: nil)
-        let work = try Staging.directory(in: FileManager.default.temporaryDirectory)
-        defer { try? FileManager.default.removeItem(at: work) }
-        for (name, count) in [("small.bin", 1024), ("multipart.bin", 6 * 1024 * 1024)] {
-            let original = work.appendingPathComponent(name)
-            let received = work.appendingPathComponent("received-" + name)
-            try Data(repeating: 0x7b, count: count).write(to: original)
-            let digest = try FileDigest.read(original)
-            let uploaded = try await provider.upload(original, name: name, in: folder)
-            try await provider.verify(uploaded, sha256: digest.sha256)
-            try await provider.download(uploaded, to: received)
-            XCTAssertEqual(try FileDigest.read(received), digest)
+        var step = "check the test account"
+        do {
+            _ = try await provider.account()
+            step = "create a disposable folder"
+            let folder = try await provider.createFolder("CloudRollTest-" + UUID().uuidString, in: nil)
+            let work = try Staging.directory(in: FileManager.default.temporaryDirectory)
+            defer { try? FileManager.default.removeItem(at: work) }
+            for (name, count) in [("small.bin", 1024), ("multipart.bin", 6 * 1024 * 1024)] {
+                let original = work.appendingPathComponent(name)
+                let received = work.appendingPathComponent("received-" + name)
+                try Data(repeating: 0x7b, count: count).write(to: original)
+                let digest = try FileDigest.read(original)
+                step = "upload \(name)"
+                let uploaded = try await provider.upload(original, name: name, in: folder)
+                step = "verify \(name) in Drime"
+                try await provider.verify(uploaded, sha256: digest.sha256)
+                step = "download and verify \(name)"
+                try await provider.download(uploaded, to: received)
+                XCTAssertEqual(try FileDigest.read(received), digest)
+            }
+        } catch {
+            // Transport errors can contain signed URLs. Keep public Actions diagnostics redacted.
+            XCTFail("Could not \(step). \(RollError.message(error))")
         }
     }
 }

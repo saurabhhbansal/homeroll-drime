@@ -51,7 +51,7 @@ CloudRoll uses client-side encryption for Hidden media and metadata. Viewing req
 
 ## Verification and development
 
-Run `swift test` for the portable suite. The [simulator workflow](https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ci.yml) also builds the app and runs UI tests. For an opt-in live Drime check, set `CLOUDROLL_DRIME_TEST_TOKEN` in your local environment and run `swift test --filter testLiveDrimeWithDisposableFolder`. It uploads two synthetic files to a disposable folder.
+Run `swift test` for the portable suite. The [simulator workflow](https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ci.yml) also builds the app and runs UI tests. For an opt-in live Drime check, set `CLOUDROLL_DRIME_TEST_TOKEN` in your local environment and run `swift test --filter testLiveDrimeWithDisposableFolder`. It uploads two synthetic files to a disposable folder. Maintainers can also run the [manual Drime smoke workflow](https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/drime-smoke.yml) on the default branch using the dedicated test-only `TEST_TOKEN_DRIME` secret. Never use your personal app token in that workflow.
 
 - [Architecture and upstream integration](docs/DRIME-ARCHITECTURE.md)
 - [Archive format, encryption and recovery](docs/DRIME-SECURITY.md)

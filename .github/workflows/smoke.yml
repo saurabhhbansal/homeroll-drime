@@ -50,19 +50,37 @@ jobs:
             sips -s format jpeg -Z $((400 + i * 37)) Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out media/p$i.jpg >/dev/null
             [ $((i % 3)) = 0 ] && sips -r 90 media/p$i.jpg >/dev/null
           done
+          # Faces for People (OpenCV's sample pictures): one portrait in four crops and sizes – People shows someone
+          # from three photos on – and one football picture with someone else
+          mkdir -p faces-src
+          curl -fsSL --retry 3 -o faces-src/lena.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/lena.jpg || echo "::warning::face sample not fetched"
+          curl -fsSL --retry 3 -o faces-src/messi5.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/messi5.jpg || true
+          if [ -f faces-src/lena.jpg ]; then
+            sips -s format jpeg faces-src/lena.jpg --out media/face1.jpg >/dev/null
+            sips -s format jpeg -Z 400 faces-src/lena.jpg --out media/face2.jpg >/dev/null
+            sips -s format jpeg -c 440 440 faces-src/lena.jpg --out media/face3.jpg >/dev/null
+            sips -s format jpeg -c 470 400 faces-src/lena.jpg --out media/face4.jpg >/dev/null
+            sips -Z 720 media/face4.jpg >/dev/null
+          fi
+          [ -f faces-src/messi5.jpg ] && sips -s format jpeg faces-src/messi5.jpg --out media/face5.jpg >/dev/null
+          ls -la media
           swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift App/Intelligence/CLIPEncoder.swift App/Intelligence/CLIPTokenizer.swift App/Intelligence/VisionStore.swift VisionCheck/*.swift -lsqlite3
           ./vision-check --samples media
           xcrun simctl addmedia "$UDID" media/*.jpg media/receipt.png
-          rm -rf /tmp/hr-shots
+          rm -rf /tmp/hr-shots /tmp/hr-analysis.json
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
             -only-testing:HomeRollUITests test 2>&1 | grep -E "error:|Test Case|failed|passed|\*\* TEST" | head -40 || true
-          xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'subsystem == "org.homeroll.drime"' | tail -30 || true
+          xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
+          echo "=====analysis and people log"; grep -E "analysis|people" app.log | tail -40 || true
+          echo "=====app log"; tail -30 app.log || true
           ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i homeroll && head -60 ~/Library/Logs/DiagnosticReports/*HomeRoll* || echo "no crash report"
       - name: Print screenshots
         if: always()
         run: |
           ls -la /tmp/hr-shots || true
+          echo "=====summary"; cat /tmp/hr-shots/summary.txt 2>/dev/null || echo "(none)"; echo
+          echo "=====analysis status"; cat /tmp/hr-analysis.json 2>/dev/null || echo "(none)"; echo
           for f in /tmp/hr-shots/*.png; do
             sips -s format jpeg -s formatOptions 40 -Z 520 "$f" --out "${f%.png}.jpg" >/dev/null
             echo "=====BEGIN $(basename "${f%.png}")"; base64 -i "${f%.png}.jpg" | tr -d '\n'; echo; echo "=====END"

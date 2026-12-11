@@ -155,6 +155,7 @@ final class VisionIndexer {
         let library = Self.library()
         let r = await Task.detached(priority: .utility) { PeopleClusterer.run(library: library) }.value
         Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged")
+        writeStatus()
     }
 
     /// The photos People counts: in the library and not hidden.
@@ -174,6 +175,19 @@ final class VisionIndexer {
         let ids = PhotoIndex.shared.items.keys.filter { !hidden.contains($0) }
         total = ids.count
         analyzed = ids.filter { VisionStore.shared.isDone($0) }.count
+        writeStatus()
+    }
+
+    /// Simulator smoke test: progress where the UI test can read it (it waits for the analysis instead of sleeping).
+    private func writeStatus() {
+        #if DEBUG && targetEnvironment(simulator)
+        let people = FaceStore.shared.shown(withHidden: false, visible: Self.library()).count
+        let s: [String: Any] = ["analyzed": analyzed, "total": total, "due": candidates().count, "running": running,
+                                "faces": FaceStore.shared.faceCount, "people": people]
+        if let d = try? JSONSerialization.data(withJSONObject: s) {
+            try? d.write(to: URL(fileURLWithPath: "/tmp/hr-analysis.json"), options: .atomic)
+        }
+        #endif
     }
 
     /// Content hash of the item's original (the key of the copy in Drime).

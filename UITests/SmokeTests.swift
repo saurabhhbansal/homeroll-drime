@@ -4,10 +4,20 @@ import XCTest
 /// (printed by the smoke-test workflow). No Drime account involved.
 final class SmokeTests: XCTestCase {
     private let dir = "/tmp/hr-shots"
+    /// Written by the app's analysis (DEBUG simulator builds): progress of the on-device analysis and People.
+    private let statusFile = "/tmp/hr-analysis.json"
+    private var summary: [String] = []
 
     private func shot(_ name: String) {
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+    }
+
+    /// One line for the workflow log (written to /tmp/hr-shots/summary.txt, printed with the screenshots).
+    private func note(_ line: String) {
+        summary.append(line)
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? summary.joined(separator: "\n").write(toFile: "\(dir)/summary.txt", atomically: true, encoding: .utf8)
     }
 
     private func tapFirst(_ q: [XCUIElement], timeout: TimeInterval = 5) -> Bool {
@@ -19,14 +29,52 @@ final class SmokeTests: XCTestCase {
         return false
     }
 
+    /// Elements whose label contains one of the words (English UI, German as a fallback).
+    private func labelled(_ query: XCUIElementQuery, _ words: [String]) -> [XCUIElement] {
+        words.map { query.matching(NSPredicate(format: "label CONTAINS[c] %@", $0)).firstMatch }
+    }
+
+    private func status() -> [String: Any]? {
+        guard let d = FileManager.default.contents(atPath: statusFile) else { return nil }
+        return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+    }
+
+    /// Waits until the on-device analysis has nothing left to do (models load in ~30 s on the CPU-only simulator,
+    /// then a few seconds per photo) – polling the app's progress instead of sleeping a fixed time.
+    @discardableResult
+    private func waitForAnalysis(timeout: TimeInterval) -> [String: Any]? {
+        let start = Date()
+        var last: [String: Any]?
+        var idleSince: Date?
+        while Date().timeIntervalSince(start) < timeout {
+            if let s = status() {
+                last = s
+                let running = s["running"] as? Bool ?? true
+                let due = s["due"] as? Int ?? 1
+                let total = s["total"] as? Int ?? 0
+                // done: nothing due and no run going on – seen twice 4 s apart (a new run may just be starting)
+                if total > 0, due == 0, !running {
+                    if let t = idleSince, Date().timeIntervalSince(t) >= 4 { break }
+                    if idleSince == nil { idleSince = Date() }
+                } else {
+                    idleSince = nil
+                }
+            }
+            sleep(2)
+        }
+        note("analysis after \(Int(Date().timeIntervalSince(start))) s: \(last.map { "\($0)" } ?? "no status file")")
+        return last
+    }
+
     func testWalkthrough() throws {
+        try? FileManager.default.removeItem(atPath: statusFile)
         let app = XCUIApplication()
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         _ = tapFirst(["Allow Full Access", "Allow Access to All Photos", "Allow"].map { springboard.buttons[$0] }, timeout: 15)
         sleep(2)
         shot("1-setup")
-        _ = tapFirst([app.buttons["Not now"]], timeout: 10)
+        _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 10)
         sleep(5)
         shot("2-library")
         do {
@@ -62,8 +110,10 @@ final class SmokeTests: XCTestCase {
         sleep(2)
         shot("8-years")
 
+        // On-device analysis of the sample photos (labels, Live Text, faces, picture vectors), then People
+        let analysis = waitForAnalysis(timeout: 300)
+
         // On-device search: the seeded receipt is found by the text in it, and under Receipts
-        sleep(100)  // analysis of the sample photos (the simulator has no Neural Engine: a few seconds per photo)
         if tapFirst([app.buttons["Search"], app.buttons["Suche"], app.buttons["Suchen"]], timeout: 5) {
             sleep(2)
             let field = app.searchFields.firstMatch.exists ? app.searchFields.firstMatch : app.textFields.firstMatch
@@ -71,13 +121,55 @@ final class SmokeTests: XCTestCase {
                 field.tap()
                 _ = tapFirst([app.buttons["Continue"]], timeout: 2)   // keyboard tip
                 field.typeText("grand total")
-                sleep(15)
+                sleep(12)   // the sentence model loads on the first search (CPU-only simulator)
                 shot("9-search-text")
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
                 field.typeText("receipt")
-                sleep(10)
+                sleep(8)
                 shot("9b-search-receipt")
             }
+        }
+
+        // People: start again (Collections loads People once per launch) and open the person found in the faces
+        app.terminate()
+        app.launch()
+        _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
+        var collections = tapFirst(labelled(app.buttons, ["Collections", "Sammlungen"]), timeout: 8)
+        if !collections {
+            // away from the newest photos the tabs fold into the round Library button (bottom left)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.94)).tap()
+            collections = tapFirst(labelled(app.buttons, ["Collections", "Sammlungen"]), timeout: 4)
+        }
+        note("collections tab: \(collections ? "opened" : "not found")")
+        sleep(3)
+        shot("10-collections")
+        // scroll (in short, controlled steps) until a person's tile – or the empty People card – is on screen
+        let people = (analysis?["people"] as? Int) ?? -1
+        let tiles = labelled(app.buttons, ["Unnamed", "Unbenannt"])   // unnamed people show "Unnamed" on their tile
+        let empty = labelled(app.staticTexts, ["No People Yet", "Noch keine Personen"])
+        func onScreen(_ e: XCUIElement) -> Bool {
+            e.exists && e.isHittable && e.frame.minY > app.frame.height * 0.12 && e.frame.maxY < app.frame.height * 0.8
+        }
+        var tile: XCUIElement?
+        for step in 0..<9 {
+            if let t = tiles.first(where: onScreen) { tile = t; break }
+            if empty.contains(where: onScreen) { break }
+            if step < 8 {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)))
+                sleep(1)
+            }
+        }
+        shot("10b-people")
+        note("people in the analysis: \(people), person tile on screen: \(tile != nil ? "yes" : "no")")
+        if let tile {
+            tile.tap()
+            sleep(4)   // the person's photos and their face picture
+            shot("11-person")
+        } else if tapFirst(labelled(app.buttons, ["People", "Personen"]), timeout: 2) {
+            // the section header opens all People
+            sleep(3)
+            shot("11-people-all")
         }
     }
 }

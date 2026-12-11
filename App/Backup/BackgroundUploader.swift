@@ -1,3 +1,4 @@
+import UserNotifications
 import Foundation
 import UIKit
 
@@ -146,6 +147,10 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
 
 /// Receives iOS' wake-up for the background session and decides which orientations are allowed.
 final class HomeRollAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = NotificationRouter.shared
+        return true
+    }
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { Orientation.allowed }
     }

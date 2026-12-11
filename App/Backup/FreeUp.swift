@@ -35,29 +35,43 @@ final class FreeUp {
     func delete(_ plan: Plan) async {
         phase = .checking
         var verified: [PHAsset] = []
-        var snapshots: [String: ItemSnapshot] = [:]
         for (i, a) in plan.assets.enumerated() {
             progress = String(localized: "Verifying in Drime … \(i + 1) of \(plan.assets.count)")
-            guard !Task.isCancelled, var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
-            do {
-                if !r.verified {
-                    guard try await Self.verify(a, r) else { continue }
-                    r.verified = true
-                    Ledger.shared.save(r)
-                }
-                await keepPreviews(a, r)
-                snapshots[a.localIdentifier] = Self.snapshot(a, r)
-                verified.append(a)
-            } catch {
-                continue   // not provable now (offline, missing in Drime) → stays on the iPhone
-            }
+            guard !Task.isCancelled else { break }
+            if await prepare(a) { verified.append(a) }
         }
         progress = ""
-        guard !verified.isEmpty else { phase = .done(0, 0); return }
+        await remove(verified, estimate: plan.bytes * Int64(verified.count) / Int64(max(1, plan.assets.count)))
+    }
+
+    /// Everything before the deletion: Drime proves it holds the same bytes, and the previews are stored.
+    /// false: not provable now (offline, missing in Drime) → stays on the iPhone.
+    func prepare(_ a: PHAsset) async -> Bool {
+        guard var r = Ledger.shared.record(local: a.localIdentifier), !r.freed else { return false }
         do {
-            try await Self.deleteFromLibrary(verified)
+            if !r.verified {
+                guard try await Self.verify(a, r) else { return false }
+                r.verified = true
+                Ledger.shared.save(r)
+            }
+            await keepPreviews(a, r)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// iOS asks once for the whole batch ("Allow … to delete N photos?"); then the items are marked as freed.
+    @discardableResult
+    func remove(_ assets: [PHAsset], estimate: Int64 = 0) async -> Int {
+        guard !assets.isEmpty else { phase = .done(0, 0); return 0 }
+        phase = .checking
+        var snapshots: [String: ItemSnapshot] = [:]
+        for a in assets { if let r = Ledger.shared.record(local: a.localIdentifier) { snapshots[a.localIdentifier] = Self.snapshot(a, r) } }
+        do {
+            try await Self.deleteFromLibrary(assets)
             var bytes: Int64 = 0
-            for a in verified {
+            for a in assets {
                 guard var r = Ledger.shared.record(local: a.localIdentifier) else { continue }
                 r.freed = true
                 r.snapshot = snapshots[a.localIdentifier]
@@ -65,9 +79,11 @@ final class FreeUp {
                 bytes += r.size
             }
             PhotoIndex.shared.rebuild()
-            phase = .done(verified.count, max(bytes, plan.bytes * Int64(verified.count) / Int64(max(1, plan.assets.count))))
+            phase = .done(assets.count, max(bytes, estimate))
+            return assets.count
         } catch {
             phase = .idle   // "Don't Allow" in iOS' prompt ends here too
+            return 0
         }
     }
 
@@ -133,9 +149,30 @@ struct FreeUpSection: View {
     @AppStorage("freeup.days") private var days = 30
     @AppStorage("freeup.keepFavorites") private var keepFavorites = true
     @State private var plan: FreeUp.Plan?
+    @State private var optimize = OptimizeStorage.shared
 
     var body: some View {
+        @Bindable var optimize = optimize
         Section {
+            Toggle(String(localized: "Optimize Automatically"), isOn: $optimize.auto)
+            if optimize.auto {
+                Picker(String(localized: "Ask Me"), selection: $optimize.reminder) {
+                    ForEach(OptimizeStorage.Reminder.allCases) { Text($0.title).tag($0) }
+                }
+                Picker(String(localized: "When at Least"), selection: $optimize.minimumMB) {
+                    Text("100 MB").tag(100); Text("500 MB").tag(500); Text("2 GB").tag(2000); Text("10 GB").tag(10000)
+                }
+                LabeledContent(String(localized: "Ready Now")) {
+                    HStack(spacing: 6) {
+                        if optimize.preparing { ProgressView().controlSize(.mini) }
+                        Text(optimize.ready.isEmpty ? String(localized: "Nothing yet")
+                                                    : ByteCountFormatter.string(fromByteCount: optimize.readyBytes, countStyle: .file))
+                    }
+                }
+                if !optimize.ready.isEmpty {
+                    Button(String(localized: "Review and Free Up …")) { optimize.reviewing = true }
+                }
+            }
             Picker(String(localized: "Fotos älter als"), selection: $days) {
                 Text(String(localized: "7 Tage")).tag(7); Text(String(localized: "30 Tage")).tag(30)
                 Text(String(localized: "1 Jahr")).tag(365); Text(String(localized: "Alle")).tag(0)
@@ -157,7 +194,7 @@ struct FreeUpSection: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         } header: { Text(String(localized: "iPhone-Speicher")) } footer: {
-            Text(String(localized: "Like “Optimize iPhone Storage”: originals stay in Drime and the iPhone keeps previews, so your library looks the same. Zooming in, sharing or editing downloads the original. Only items Drime proves it holds unchanged are removed. iOS asks first, and Recently Deleted keeps them for 30 days."))
+            Text(String(localized: "Like “Optimize iPhone Storage”: originals stay in Drime and the iPhone keeps previews, so your library looks the same. Zooming in, sharing or editing downloads the original. Only items Drime proves it holds unchanged are removed. iOS asks first, and Recently Deleted keeps them for 30 days. Automatically: the checks run in the background (mostly at night), and the app asks you – in the library, by notification or both – once enough space can be freed; iOS then confirms once for the whole batch."))
         }
         .confirmationDialog(confirmTitle, isPresented: Binding(get: { (plan?.assets.count ?? 0) > 0 }, set: { if !$0 { plan = nil } }),
                             titleVisibility: .visible) {

@@ -120,7 +120,10 @@ final class BackupEngine {
             if UIApplication.shared.applicationState != .active { BackupEngine.shared.cancel(); OfflineSync.shared.stop() }
         } }
         Task {
-            if !paused, !ProcessInfo.processInfo.isLowPowerModeEnabled { await run() }
+            if !paused, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+                await run()
+                await OptimizeStorage.shared.prepare(limit: 3000)
+            }
             await OfflineSync.shared.runAndWait()
             t.setTaskCompleted(success: phase == .done)
             schedule()
@@ -250,6 +253,8 @@ final class BackupEngine {
         else { phase = .done }
         LocalPending.shared.refresh()
         PhotoIndex.shared.ledgerChanged()
+        // a few more items ready for Free Up Space (the night run does the bulk)
+        if UIApplication.shared.applicationState == .active, !Task.isCancelled { Task { await OptimizeStorage.shared.prepare(limit: 100) } }
     }
 
     struct Pending: Sendable { let lid: String; let video: Bool; let edited: Bool }

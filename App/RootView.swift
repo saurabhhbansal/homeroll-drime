@@ -8,8 +8,11 @@ struct RootView: View {
     @Namespace private var zoom
     @Environment(\.scenePhase) private var phase
 
+    @State private var optimize = OptimizeStorage.shared
+
     var body: some View {
         @Bindable var app = app
+        @Bindable var optimize = optimize
         ZStack(alignment: .bottom) {
             Color.appBackground.ignoresSafeArea()
             Group {
@@ -20,14 +23,22 @@ struct RootView: View {
             }
             .environment(\.zoomNamespace, zoom)
             if app.tab == .library { BottomBlur() }
-            Group {
-                if app.selecting { SelectionBar() } else { BottomBar() }
+            VStack(spacing: 10) {
+                // Free Up Space, prepared in the background, offered here (Settings → Optimize Automatically)
+                if optimize.showsCard, app.tab == .library, !app.selecting {
+                    OptimizeCard().frame(maxWidth: 600).transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                Group {
+                    if app.selecting { SelectionBar() } else { BottomBar() }
+                }
+                // iPad: Leiste nicht über die ganze Breite ziehen (GitHub #47)
+                .frame(maxWidth: 600)
+                .padding(.horizontal, 22)
+                .padding(.bottom, 4)
             }
-            // iPad: Leiste nicht über die ganze Breite ziehen (GitHub #47)
-            .frame(maxWidth: 600)
-            .padding(.horizontal, 22)
-            .padding(.bottom, 4)
+            .animation(.snappy, value: optimize.showsCard)
         }
+        .sheet(isPresented: $optimize.reviewing) { OptimizeReview() }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }

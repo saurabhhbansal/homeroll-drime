@@ -1,7 +1,7 @@
 <div align="center">
   <img src="DrimeApp/Assets.xcassets/AppIcon.appiconset/CloudRoll.png" alt="CloudRoll icon" width="112" height="112">
   <h1>CloudRoll</h1>
-  <p>A native iPhone photo library backed by your own Drime account.</p>
+  <p>HomeRoll’s native iPhone interface with Drime backup.</p>
   <p>
     <a href="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ci.yml"><img alt="iOS build and tests" src="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ci.yml/badge.svg"></a>
     <a href="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ipa.yml"><img alt="Unsigned device IPA" src="https://github.com/saurabhhbansal/homeroll-drime/actions/workflows/ios-ipa.yml/badge.svg"></a>
@@ -10,7 +10,7 @@
   </p>
 </div>
 
-CloudRoll keeps the original files you can access in Apple Photos, can create smaller HEIC copies when you need space, and stores private archives in a separate encrypted Hidden vault. It uses PhotoKit, SwiftUI and UIKit, with no CloudRoll server.
+CloudRoll uses HomeRoll’s original library grid, viewer, collections, search, editor and navigation. The storage adapter reads the local Photos library and verified Drime archive. The backup panel controls original-file backup, HEIC optimization and restoration. Hidden uses a separate encrypted vault.
 
 ## What you can do
 
@@ -57,6 +57,10 @@ Run `swift test` for the portable suite. The [simulator workflow](https://github
 - [Archive format, encryption and recovery](docs/DRIME-SECURITY.md)
 - [Verification results, device checklist and current limitations](docs/DRIME-QA.md)
 
+## Service-dependent features
+
+The HomeRoll screens retain local browsing, metadata search, favorites, album browsing and the native editing tools. The Drime adapter can save rendered edits as separate files. Face recognition, semantic search, server transcoding, partner libraries, server-generated share links, and the original Immich-side extensions require capabilities outside the current adapter. Some album, caption and edit metadata changes are session-local in this build.
+
 ## Credits and license
 
-CloudRoll is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll), with its native grid layout and zoom viewer carried forward. The `homeroll-audited` tag pins the upstream revision. CloudRoll is distributed under [GPL-3.0](LICENSE).
+CloudRoll is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll). Its native interface comes from HomeRoll 1.0.35. The app builds the upstream `App/` and `Resources/` trees, with a Drime catalog adapter and a backup engine in place of the original service client. The app’s interface can browse local photos before connecting to Drime. The `homeroll-audited` tag pins the upstream revision. CloudRoll is distributed under [GPL-3.0](LICENSE).

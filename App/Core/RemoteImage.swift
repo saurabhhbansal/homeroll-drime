@@ -12,7 +12,13 @@ final class ImageCache: @unchecked Sendable {
     /// Abmelden: alle Bilder und Fassungen des Kontos vergessen
     func purge() {
         cache.removeAllObjects()
-        lock.withLock { hashes = [:]; missing = []; versions = [:]; videos = []; noFrame = [] }
+        let tasks = lock.withLock {
+            let tasks = inflight.values.map(\.task)
+            inflight = [:]
+            hashes = [:]; missing = []; versions = [:]; videos = []; noFrame = []
+            return tasks
+        }
+        tasks.forEach { $0.cancel() }
         UserDefaults.standard.removeObject(forKey: "thumbVersions")
         try? FileManager.default.removeItem(at: Self.frameFolder)
     }
@@ -117,13 +123,14 @@ final class ImageCache: @unchecked Sendable {
                 defer { self?.lock.withLock { if self?.inflight[key]?.token == token { self?.inflight.removeValue(forKey: key) } } }
                 if id.hasPrefix(LocalPending.prefix) {
                     let img = await LocalPending.image(String(id.dropFirst(LocalPending.prefix.count)), size)
+                    guard !Task.isCancelled else { return nil }
                     if let img { self?.set(key, img) }
                     return img
                 }
                 if let i = await self?.loadStored(id, size) { return i }
                 guard !Task.isCancelled, let self else { return nil }
                 if !self.isMissing(id), let url = MediaClient.shared.thumbnailURL(id, size),
-                   let data = try? await MediaClient.shared.data(url) {
+                   let data = try? await MediaClient.shared.data(url), !Task.isCancelled {
                     if let k = self.kind(size), OfflineSync.enabledFlag { OfflineStore.shared.store(k, id, data) }
                     guard let ready = await Task.detached(priority: .userInitiated, operation: { Self.decode(data) }).value else { return nil }
                     self.set(key, ready)

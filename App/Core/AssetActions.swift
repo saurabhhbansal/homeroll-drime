@@ -212,9 +212,12 @@ enum AssetActions {
     }
 
     static func hide(_ ids: [String], app: AppModel, timeline: TimelineStore) {
-        ids.forEach(timeline.remove)
-        Task { try? await MediaClient.shared.update(ids, ["visibility": "archive"]) }
-        app.toast(ids.count == 1 ? String(localized: "Ausgeblendet") : String(localized: "\(ids.count) ausgeblendet"))
+        Task {
+            do {
+                try await MediaClient.shared.update(ids, ["visibility": "archive"])
+                app.toast("Private archive started. Check Hidden for its status.")
+            } catch { app.toast(RollError.message(error)) }
+        }
     }
 
     static func unhide(_ ids: [String], app: AppModel, timeline: TimelineStore) {

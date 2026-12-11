@@ -2,9 +2,9 @@
 
 Upstream baseline is HomeRoll `bea9453af89c01a849a4cf6ad73f8918362daf35` (tag `homeroll-audited`), GPL-3.0. The fork keeps upstream history, copyright and license. Publish corresponding source, including packaging scripts, alongside any distributed binaries. App Store terms and installation restrictions require a separate GPL and Apple review before distribution.
 
-The retained native components are the UIKit grid layout and zoom viewer, under `DrimeApp/HomeRoll`. PhotoGrid proper is coupled to Immich models, remote image loading, timeline and selection. The original HTTP client supports LAN HTTP and custom trust, and the widget, Spotlight, share and offline stores carry assumptions incompatible with a private archive. No upstream server, old entitlements or Immich-based target is included in the Drime build. The current upstream tree is available by checkout of the baseline tag.
+The app builds the original HomeRoll UI sources under `App/` and its resources under `Resources/`. `App/API/HomeRollCatalog.swift` and `MediaClient.swift` adapt the original screen data contracts to the catalog. The original requests become local catalog operations. Only `DrimeProvider` sends service traffic. `App/Backup/BackupEngine.swift` exposes the verified Drime backup queue to HomeRoll's original status panel. The earlier CloudRoll shell remains outside the iOS target, and existing records and Keychain items stay in the same app container.
 
-To integrate an upstream release, fetch `upstream`, review the range from the last audited SHA, and port independently useful native changes into `DrimeApp/HomeRoll`. Resolve model and privacy differences at the boundary with the new provider. Keep the baseline used for each import in this document. The Drime core does not import upstream types.
+To integrate a HomeRoll release, fetch `upstream`, inspect its changes relative to the audited tag, and merge UI and resource changes. Review adaptations in the root, timeline, media adapter, context actions and backup paths before building. The Drime API, verified archive, protected ledger and vault live under `DrimeApp/Core` and `DrimeApp/Platform`.
 
 ## Drime contracts
 

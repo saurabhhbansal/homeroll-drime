@@ -7,7 +7,7 @@ final class BackupEngine {
     static let shared = BackupEngine()
     static let library = LibraryStore()
 
-    enum Phase: Equatable { case idle, scanning, uploading, failed(String) }
+    enum Phase: Equatable { case idle, scanning, uploading, done, failed(String) }
     private let defaults = UserDefaults.standard
     private var library: LibraryStore { Self.library }
     var enabled = UserDefaults.standard.bool(forKey: "auto-backup") {
@@ -36,6 +36,10 @@ final class BackupEngine {
     }
     var phase: Phase {
         if running { return .uploading }
+        if let summary = library.backupSummary {
+            if summary.succeeded == 0 && summary.failed > 0, let problem = library.status { return .failed(problem) }
+            return .done
+        }
         return .idle
     }
     var pending: Int? { total > 0 ? total - finished : nil }

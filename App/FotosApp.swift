@@ -4,6 +4,7 @@ import SwiftUI
 
 @main
 struct FotosApp: App {
+    @UIApplicationDelegateAdaptor(HomeRollAppDelegate.self) private var delegate
     @State private var app = AppModel()
     @State private var timeline = TimelineStore()
     @State private var store = BackupEngine.library

@@ -12,7 +12,10 @@ final class LocalPending {
     nonisolated static let prefix = "local:"
     enum Badge: Equatable { case waiting, uploading(Double), processing }
 
-    var badges: [String: Badge] { [:] }
+    var badges: [String: Badge] {
+        guard let current = BackupEngine.library.backupBatch?.current else { return [:] }
+        return [Self.prefix + current: .uploading(0)]
+    }
 
     nonisolated static func image(_ lid: String, _ size: MediaClient.Size) async -> UIImage? {
         let id = prefix + lid

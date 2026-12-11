@@ -50,7 +50,7 @@ struct ViewerView: View {
 
     private var current: Asset? { assets.first { $0.id == selection } }
 
-    var body: some View {
+    private var galleryLayers: some View {
         ZStack {
             Color.black.opacity(blackLevel * Double(max(0, 1 - dragProgress * 2.5))).ignoresSafeArea()   // Raster scheint schnell durch (#63)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
@@ -104,6 +104,10 @@ struct ViewerView: View {
                 .opacity(shown)
             }
         }
+    }
+
+    var body: some View {
+        galleryLayers
         .statusBarHidden(!chrome)
         .onChange(of: selection, initial: true) { _, id in
             app.zoomID = id   // beim Schließen zur gerade gezeigten Kachel zurückzoomen
@@ -232,6 +236,11 @@ struct ViewerView: View {
                         if !store.connected { app.toast("Connect Drime in Backup first."); return }
                         if item.record == nil { store.backUp([item]) }
                         else { store.originalFiles(for: item, restore: true) }
+                    }
+                }
+                if a.isLocalOnly {
+                    Button("Hide Privately", systemImage: "lock") {
+                        AssetActions.hide([a.id], app: app, timeline: timeline)
                     }
                 }
                 if !a.isLocalOnly && a.isImage {

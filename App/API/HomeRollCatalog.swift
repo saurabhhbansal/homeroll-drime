@@ -130,7 +130,8 @@ final class HomeRollCatalog {
                     if let row = rows[id] { return try json(detail(row)) }
                     if id.hasSuffix("/edits") { return try json([]) }
                     if let range = id.range(of: "/metadata/", options: .backwards) {
-                        return try json(metadata[String(id[..<range.lowerBound])]?[String(id[range.upperBound...])] ?? [:])
+                        let stored = metadata[String(id[..<range.lowerBound])]?[String(id[range.upperBound...])]
+                        return try json(stored.map { ["value": $0] } ?? [:])
                     }
                 }
                 if path.hasPrefix("albums/") {
@@ -172,7 +173,16 @@ final class HomeRollCatalog {
         }
         if path.hasPrefix("assets/"), method == "PUT" {
             let suffix = String(path.dropFirst(7))
-            if let part = suffix.range(of: "/metadata/", options: .backwards) {
+            if suffix.hasSuffix("/metadata"), let entries = fields["items"] as? [[String: Any]] {
+                let id = String(suffix.dropLast(9))
+                guard rows[id] != nil else { throw RollError.missing }
+                for entry in entries {
+                    guard let key = entry["key"] as? String, let value = entry["value"] as? [String: Any] else {
+                        throw RollError.invalidResponse
+                    }
+                    metadata[id, default: [:]][key] = value
+                }
+            } else if let part = suffix.range(of: "/metadata/", options: .backwards) {
                 let id = String(suffix[..<part.lowerBound])
                 guard rows[id] != nil else { throw RollError.missing }
                 metadata[id, default: [:]][String(suffix[part.upperBound...])] = fields

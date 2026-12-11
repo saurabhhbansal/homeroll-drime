@@ -25,7 +25,10 @@ final class MediaClient: @unchecked Sendable {
     let authHeaders: [String: String] = [:]
     enum Size: String { case thumbnail, preview, fullsize, original }
 
-    @MainActor func logout() { BackupEngine.library.disconnect() }
+    @MainActor func logout() {
+        BackupEngine.library.disconnect()
+        HomeRollCatalog.shared.reset()
+    }
 
     func request<T: Decodable>(_ path: String, query: [String: String] = [:], method: String = "GET",
                                body: Data? = nil, auth: Bool = true) async throws -> T {
@@ -93,7 +96,7 @@ final class MediaClient: @unchecked Sendable {
     func addActivity(album: String, asset: String, comment: String?) async throws -> ActivityDTO {
         var b: [String: Any] = ["albumId": album, "assetId": asset, "type": comment == nil ? "like" : "comment"]
         if let comment { b["comment"] = comment }
-        return try decoder.decode(ActivityDTO.self, from: try await raw("activities", method: "POST", body: json(b)))
+        return try JSONDecoder().decode(ActivityDTO.self, from: try await raw("activities", method: "POST", body: json(b)))
     }
     func deleteActivity(_ id: String) async throws { _ = try await raw("activities/\(id)", method: "DELETE") }
 
@@ -217,21 +220,8 @@ final class MediaClient: @unchecked Sendable {
         try await raw("assets", method: "PUT", body: json(body))
     }
 
-    /// Aufnahmezeit mit Zeitzone (z. B. 2026-11-12T20:05:22-08:00) für ein frisch hochgeladenes Objekt setzen.
-    /// Der Server liest die Metadaten der Datei erst einige Sekunden nach dem Hochladen aus und überschreibt dabei
-    /// einen zu früh gesetzten Wert (Datei ohne Datum → UTC). Deshalb: setzen, prüfen, bei Bedarf wiederholen.
-    /// Läuft für sich, damit Sichern/Bearbeiten nicht warten müssen.
     nonisolated func setCaptureTime(_ id: String, _ when: String) {
-        let wall = String(when.prefix(19))   // Ortszeit ohne Versatz, z. B. 2026-11-12T20:05:22
-        Task.detached {
-            for wait in [0, 3, 6, 12, 30] {
-                if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-                try? await self.update([id], ["dateTimeOriginal": when])
-                try? await Task.sleep(for: .seconds(2))
-                if let dto = try? await self.asset(id), dto.localDateTime?.hasPrefix(wall) == true,
-                   dto.exifInfo?.timeZone != nil { return }
-            }
-        }
+        Task { try? await self.update([id], ["dateTimeOriginal": when]) }
     }
 
     func addToAlbum(_ albumID: String, _ ids: [String]) async throws {

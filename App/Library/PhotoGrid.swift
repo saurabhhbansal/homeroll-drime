@@ -293,6 +293,7 @@ final class AssetCell: UICollectionViewCell {
         heart.isHidden = !a.isFavorite
         shared.isHidden = !sharedFromOther
         update(selected: selected, highlighted: highlighted, hidden: hidden)
+        accessibilityIdentifier = a.id
         accessibilityLabel = (a.isVideo ? String(localized: "Video, ") : String(localized: "Foto, ")) + Fmt.dayLongMonthYear.string(from: a.date)
             + (a.isLocalOnly ? String(localized: ", noch nicht gesichert") : "")
         updateCloud()

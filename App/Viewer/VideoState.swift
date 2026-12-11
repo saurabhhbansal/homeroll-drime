@@ -33,6 +33,7 @@ final class VideoState {
     @ObservationIgnored private var watchers: [NSKeyValueObservation] = []
     @ObservationIgnored private var stallObserver: NSObjectProtocol?
     @ObservationIgnored private var source = ""
+    @ObservationIgnored private var downloadedVideo: URL?
 
     /// Neues Video zeigen (alter Player wird angehalten und freigegeben).
     func attach(_ asset: Asset) {
@@ -64,6 +65,7 @@ final class VideoState {
             }
             guard let playable else { self.unplayable = true; return }
             self.source = "Verified Drime original"
+            self.downloadedVideo = playable.url
             self.begin(asset, av: playable, local: true)
         }
     }
@@ -198,6 +200,8 @@ final class VideoState {
         timeObserver = nil; endObserver = nil
         framesTask?.cancel(); framesTask = nil
         player = nil; playing = false; time = 0; frames = []; id = ""; slowMo = nil; unplayable = false; pendingPlay = false
+        if let downloadedVideo { try? FileManager.default.removeItem(at: downloadedVideo.deletingLastPathComponent()) }
+        downloadedVideo = nil
         seeking = false; pendingSeek = nil; scrubbing = false
         watchers = []
         if let o = stallObserver { NotificationCenter.default.removeObserver(o) }

@@ -171,15 +171,25 @@ enum PhotoLibrary {
     }
 
     static func approvedRemoval(id: String, expected: AssetInfo) async throws {
+        try await approvedRemoval(expected: [id: expected])
+    }
+
+    static func approvedRemoval(expected: [String: AssetInfo]) async throws {
         try Task.checkCancellation()
+        guard !expected.isEmpty else { throw RollError.missing }
         let requested = IdentifierBox()
         try await PHPhotoLibrary.shared().performChanges {
-            guard let current = asset(id), info(current) == expected else { return }
-            requested.set(id)
-            PHAssetChangeRequest.deleteAssets([current] as NSArray)
+            guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { return }
+            let assets = expected.compactMap { id, version -> PHAsset? in
+                guard let current = asset(id), info(current) == version else { return nil }
+                return current
+            }
+            guard assets.count == expected.count else { return }
+            requested.set("approved")
+            PHAssetChangeRequest.deleteAssets(assets as NSArray)
         }
         guard requested.get() != nil else { throw RollError.changed }
-        guard asset(id) == nil else { throw RollError.integrity }
+        guard expected.keys.allSatisfy({ asset($0) == nil }) else { throw RollError.integrity }
     }
 }
 

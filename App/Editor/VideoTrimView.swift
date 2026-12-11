@@ -175,8 +175,8 @@ struct VideoTrimView: View {
     // MARK: Ablauf
 
     private func load() async {
-        guard let url = MediaClient.shared.videoURL(asset.id) else { return }
-        let av = MediaClient.shared.avAsset(url)
+        guard let url = ImmichClient.shared.videoURL(asset.id) else { return }
+        let av = ImmichClient.shared.avAsset(url)
         source = av
         let s = await SlowMo.detect(av)
         slow = s; slowDefault = s
@@ -227,7 +227,7 @@ struct VideoTrimView: View {
     /// Original laden, schneiden (Passthrough, ohne Qualitätsverlust), hochladen, mit Original stapeln.
     private func save() async {
         player?.pause(); playing = false
-        let api = MediaClient.shared
+        let api = ImmichClient.shared
         do {
             saving = String(localized: "Original wird geladen …")
             guard let ourl = api.originalURL(asset.id, edited: false) else { return }

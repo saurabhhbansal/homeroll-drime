@@ -168,7 +168,7 @@ final class AssetCell: UICollectionViewCell {
     private let ring = CAShapeLayer()
     private let ringTrack = CAShapeLayer()
     private(set) var id = ""
-    private var size: MediaClient.Size = .thumbnail
+    private var size: ImmichClient.Size = .thumbnail
     private var task: Task<Void, Never>?
     /// Automatisches Abspielen im Raster (Videos/Live Photos, stumm) – wie Apple in großen Zoomstufen
     private var playerLayer: AVPlayerLayer?
@@ -257,9 +257,9 @@ final class AssetCell: UICollectionViewCell {
 
     /// Stumm in Schleife abspielen (Video bzw. Live-Teil eines Live Photos), Vorschau bleibt darunter.
     func startPlayback(videoID: String) {
-        guard !playing, let url = MediaClient.shared.videoURL(videoID) else { return }
+        guard !playing, let url = ImmichClient.shared.videoURL(videoID) else { return }
         playing = true
-        let av = MediaClient.shared.avAsset(url)
+        let av = ImmichClient.shared.avAsset(url)
         let p = AVQueuePlayer(); p.isMuted = true; p.preventsDisplaySleepDuringVideoPlayback = false
         looper = AVPlayerLooper(player: p, templateItem: AVPlayerItem(asset: av))
         let l = AVPlayerLayer(player: p); l.videoGravity = .resizeAspectFill; l.frame = contentView.bounds
@@ -284,7 +284,7 @@ final class AssetCell: UICollectionViewCell {
         playerLayer = nil; looper = nil; playing = false
     }
 
-    func show(_ a: Asset, size: MediaClient.Size, fit: Bool, selected: Bool?, highlighted: Bool, sharedFromOther: Bool, hidden: Bool = false) {
+    func show(_ a: Asset, size: ImmichClient.Size, fit: Bool, selected: Bool?, highlighted: Bool, sharedFromOther: Bool, hidden: Bool = false) {
         let changed = id != a.id || self.size != size
         id = a.id; self.size = size
         image.contentMode = fit ? .scaleAspectFit : .scaleAspectFill
@@ -293,7 +293,6 @@ final class AssetCell: UICollectionViewCell {
         heart.isHidden = !a.isFavorite
         shared.isHidden = !sharedFromOther
         update(selected: selected, highlighted: highlighted, hidden: hidden)
-        accessibilityIdentifier = a.id
         accessibilityLabel = (a.isVideo ? String(localized: "Video, ") : String(localized: "Foto, ")) + Fmt.dayLongMonthYear.string(from: a.date)
             + (a.isLocalOnly ? String(localized: ", noch nicht gesichert") : "")
         updateCloud()
@@ -710,7 +709,7 @@ struct PhotoGrid: UIViewRepresentable {
             let type = a.isVideo ? UTType.mpeg4Movie : UTType.jpeg
             p.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { done in
                 Task {
-                    let api = MediaClient.shared
+                    let api = ImmichClient.shared
                     let url = a.isVideo ? api.originalURL(a.id) : api.thumbnailURL(a.id, .fullsize)
                     if let url, let d = try? await api.data(url) { done(d, nil) } else { done(nil, URLError(.cannotLoadFromNetwork)) }
                 }

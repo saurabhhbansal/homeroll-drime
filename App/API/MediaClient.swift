@@ -23,6 +23,44 @@ final class MediaClient: @unchecked Sendable {
     nonisolated(unsafe) static var freshAPI = false
     var baseURL: URL? { URL(string: "https://app.drime.cloud") }
     let authHeaders: [String: String] = [:]
+    @MainActor var isLoggedIn: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["FOTOS_TEST_ASK_PHOTOS"] != nil { return true }
+        #endif
+        return (try? Secrets.read(Secrets.token)) != nil
+    }
+
+    // The upstream login view retains its original fields. The server field is
+    // validated locally and the password field supplies a Drime personal token.
+    struct LoginOptions: Sendable { let password: Bool; let sso: Bool; let ssoTitle: String? }
+    struct SSOFlow { let url: URL }
+    static let ssoScheme = "homeroll"
+    func loginOptions(server: String) async throws -> LoginOptions {
+        try Self.validateServer(server)
+        return LoginOptions(password: true, sso: false, ssoTitle: nil)
+    }
+    func ssoStart(server: String) async throws -> SSOFlow { throw RollError.unsupported }
+    func ssoFinish(_ flow: SSOFlow, callback: URL) async throws -> LoginResponse { throw RollError.unsupported }
+
+    @MainActor func login(server: String, email: String, password: String) async throws -> LoginResponse {
+        try Self.validateServer(server)
+        let store = BackupEngine.library
+        store.start()
+        let account = try await store.authenticateDrime(token: password, email: email)
+        return LoginResponse(accessToken: "", name: account.email, userId: String(account.id), userEmail: account.email)
+    }
+
+    private static func validateServer(_ input: String) throws {
+        let entered = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = entered.contains("://") ? entered : "https://" + entered
+        guard let url = URLComponents(string: address),
+              url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              url.host?.lowercased() == "app.drime.cloud",
+              url.path.isEmpty || ["/", "/api", "/api/v1"].contains(url.path),
+              url.query == nil, url.fragment == nil else {
+            throw APIError.http(0, "Enter https://app.drime.cloud in the server field.")
+        }
+    }
     enum Size: String { case thumbnail, preview, fullsize, original }
 
     @MainActor func logout() {
@@ -411,3 +449,6 @@ final class MediaClient: @unchecked Sendable {
 extension Notification.Name {
     static let sessionExpired = Notification.Name("sessionExpired")
 }
+
+// HomeRoll UI source continues to use its upstream type name.
+typealias ImmichClient = MediaClient

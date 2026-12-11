@@ -25,12 +25,15 @@ targets:
     info:
       path: CloudRoll-Info.plist
       properties:
-        CFBundleDisplayName: CloudRoll
+        CFBundleDisplayName: HomeRoll
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, de, ru]
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: net.cloudroll.photos
+            CFBundleURLSchemes: [homeroll]
         NSPhotoLibraryUsageDescription: CloudRoll backs up the original resources you can access in Photos and can replace a verified original with your approval.
         NSPhotoLibraryAddUsageDescription: CloudRoll can save optimized copies and restore verified originals to Photos.
         NSFaceIDUsageDescription: CloudRoll uses Face ID to unlock your private encrypted archive.
@@ -43,7 +46,13 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+    entitlements:
+      path: App/HomeRoll.entitlements
+      properties:
+        com.apple.security.application-groups: [group.net.cloudroll.photos]
     dependencies:
+      - target: FotosShare
+      - target: FotosWidget
       - sdk: libsqlite3.tbd
     settings:
       base:
@@ -71,6 +80,62 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.cloudroll.photos.ui-tests
         GENERATE_INFOPLIST_FILE: YES
+  FotosShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Share
+      - path: Shared
+      - path: DrimeApp/Core
+    entitlements:
+      path: Share/FotosShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.net.cloudroll.photos]
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: HomeRoll
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de, ru]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 50
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.cloudroll.photos.share
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+  FotosWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+      - path: Shared
+    entitlements:
+      path: Widget/FotosWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.net.cloudroll.photos]
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: HomeRoll
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, de, ru]
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.cloudroll.photos.widget
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
 schemes:
   CloudRoll:
     build:

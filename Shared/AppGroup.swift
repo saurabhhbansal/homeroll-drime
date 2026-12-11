@@ -1,10 +1,11 @@
 import Foundation
+import Security
 
 /// Gemeinsamer Speicher von App, Widget und Teilen-Erweiterung.
 /// SideStore/AltStore hängen beim Installieren die Team-ID an die Gruppe an und schreiben die echte ID
 /// in die Info.plist (Schlüssel „ALTAppGroups“) – im Simulator gilt der Name aus den Berechtigungen.
 enum AppGroup {
-    static let base = "group.org.homeroll.app"
+    static let base = "group.net.cloudroll.photos"
     static let id: String = {
         let info = Bundle.main.infoDictionary ?? [:]
         // AltStore-Quelltext: Bundle.Info.appGroups = "ALTAppGroups" (geprüft 05.11.2026); zur Sicherheit jeden
@@ -18,19 +19,45 @@ enum AppGroup {
     }()
     static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: id) }
 
-    /// Server + Token für die Teilen-Erweiterung (nur eine Datei im Gruppen-Ordner, bei Abmelden gelöscht).
-    struct Access: Codable { let server: String; let token: String }
-    private static var accessFile: URL? { container?.appendingPathComponent("zugang.json") }
-
-    static func saveAccess(_ a: Access?) {
-        guard let f = accessFile else { return }
-        guard let a, let d = try? JSONEncoder().encode(a) else { try? FileManager.default.removeItem(at: f); return }
-        // auch vor dem ersten Entsperren nach Neustart lesbar (Widgets/Erweiterungen laufen dann schon)
-        try? d.write(to: f, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    struct Access: Codable {
+        let root: String
+        let token: String
+        let cellular: Bool
     }
+
+    private static var accessQuery: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "net.cloudroll.photos.extension",
+            kSecAttrAccount as String: "drime-backup",
+            kSecAttrAccessGroup as String: id
+        ]
+    }
+
+    static func saveAccess(_ access: Access?) {
+        guard container != nil else { return }
+        let query = accessQuery
+        guard let access, let data = try? JSONEncoder().encode(access) else {
+            SecItemDelete(query as CFDictionary)
+            return
+        }
+        let attributes: [String: Any] = [kSecValueData as String: data]
+        if SecItemUpdate(query as CFDictionary, attributes as CFDictionary) == errSecItemNotFound {
+            var item = query.merging(attributes) { _, new in new }
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            SecItemAdd(item as CFDictionary, nil)
+        }
+    }
+
     static func loadAccess() -> Access? {
-        guard let f = accessFile, let d = try? Data(contentsOf: f) else { return nil }
-        return try? JSONDecoder().decode(Access.self, from: d)
+        guard container != nil else { return nil }
+        var query = accessQuery
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return try? JSONDecoder().decode(Access.self, from: data)
     }
 
     /// Erscheinungsbild der App (auto/light/dark) für die Teilen-Erweiterung, damit sie dasselbe zeigt wie die App.

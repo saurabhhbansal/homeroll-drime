@@ -56,7 +56,7 @@ enum ContactLinks {
         var out = Set<String>()
         for p in people {
             if let c = cache[p] { out.formUnion(c); continue }
-            guard let list = try? await MediaClient.shared.search(filter: ["personIds": ["any": [p]]], size: 200_000) else { continue }
+            guard let list = try? await ImmichClient.shared.search(filter: ["personIds": ["any": [p]]], size: 200_000) else { continue }
             let ids = Set(list.map(\.id)); cache[p] = ids; out.formUnion(ids)
         }
         return out

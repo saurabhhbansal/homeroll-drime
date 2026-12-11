@@ -12,7 +12,7 @@ enum LockedFolder {
 
     /// Sitzung entsperren – mit gemerkter PIN, wenn es eine gibt.
     static func prepare() async -> State {
-        let api = MediaClient.shared
+        let api = ImmichClient.shared
         guard let s = try? await api.authStatus() else { return .needsPin }
         if s.isElevated { return .open }
         if !s.pinCode { return .needsSetup }
@@ -24,18 +24,18 @@ enum LockedFolder {
 
     /// PIN prüfen und merken; false = falsche PIN.
     static func unlock(_ pin: String) async -> Bool {
-        guard (try? await MediaClient.shared.unlockSession(pin)) != nil else { return false }
+        guard (try? await ImmichClient.shared.unlockSession(pin)) != nil else { return false }
         Keychain.set(pin, for: key)
         return true
     }
 
     /// Erste PIN für das Konto anlegen (gilt dann auch in Immich im Browser und in der Immich-App).
     static func setup(_ pin: String) async -> Bool {
-        guard (try? await MediaClient.shared.setupPin(pin)) != nil else { return false }
+        guard (try? await ImmichClient.shared.setupPin(pin)) != nil else { return false }
         return await unlock(pin)
     }
 
-    static func lock() async { await MediaClient.shared.lockSession() }
+    static func lock() async { await ImmichClient.shared.lockSession() }
 
     /// „In gesperrten Ordner bewegen“: braucht eine entsperrte Sitzung, also eine schon einmal eingegebene PIN.
     static func move(_ ids: [String], app: AppModel, timeline: TimelineStore) async -> Bool {
@@ -44,7 +44,7 @@ enum LockedFolder {
             return false
         }
         defer { Task { await lock() } }
-        guard (try? await MediaClient.shared.update(ids, ["visibility": "locked"])) != nil else {
+        guard (try? await ImmichClient.shared.update(ids, ["visibility": "locked"])) != nil else {
             app.toast(String(localized: "Konnte nicht bewegt werden")); return false
         }
         ids.forEach(timeline.remove)
@@ -56,7 +56,7 @@ enum LockedFolder {
     static func moveOut(_ ids: [String], app: AppModel, timeline: TimelineStore) {
         app.toast(ids.count == 1 ? String(localized: "Aus gesperrtem Ordner entfernt") : String(localized: "\(ids.count) aus gesperrtem Ordner entfernt"))
         Task {
-            try? await MediaClient.shared.update(ids, ["visibility": "timeline"])
+            try? await ImmichClient.shared.update(ids, ["visibility": "timeline"])
             await timeline.reload()
         }
     }

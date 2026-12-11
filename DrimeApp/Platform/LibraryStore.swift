@@ -242,42 +242,55 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     func connect(_ input: String, root name: String) {
-        guard hasSecureStorage else {
-            status = "Drime and Hidden require access to the iOS Keychain."
-            return
+        perform("Connecting to Drime") {
+            _ = try await self.connectVerified(token: input, root: name)
         }
+    }
+
+    func authenticateDrime(token: String, email: String) async throws -> CloudAccount {
+        guard operation == nil else { throw RollError.busy }
+        return try await connectVerified(token: token, root: rootName, expectedEmail: email)
+    }
+
+    private func connectVerified(token input: String, root folder: String,
+                                 expectedEmail: String? = nil) async throws -> CloudAccount {
+        guard hasSecureStorage else { throw RollError.locked }
         let token = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = folder.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !token.isEmpty, !token.contains(where: { $0.isWhitespace }),
               !name.isEmpty, name.count <= 100, !name.contains("/"), name != ".", name != ".." else {
-            status = "Enter a Drime token and a valid folder name."
-            return
+            throw RollError.connectionRequired
         }
-        perform("Connecting to Drime") {
-            let provider = DrimeProvider(token: token, cellular: self.cellular)
-            let account = try await provider.account()
-            let root = try await provider.folder(named: name, in: nil)
-            let originals = try await provider.folder(named: "Originals", in: root)
-            let vaultParent = try await provider.folder(named: "Vault", in: root)
-            try Task.checkCancellation()
-            try Secrets.save(Data(token.utf8), name: Secrets.token)
-            self.lock()
-            self.rootName = name
-            self.account = account
-            self.cloud = provider
-            self.vaultParent = vaultParent
-            self.normal = NormalArchive(cloud: provider, root: originals)
-            self.records = [:]
-            self.proxy = nil
-            self.email = account.email
-            self.connected = true
-            self.items.removeAll { $0.record != nil || $0.mapping != nil }
-            self.galleryRevision = UUID()
-            self.refreshLibrary()
-            self.quota = try? await provider.quota()
-            self.autoAfterRefresh = true
-            try await self.reloadCloud()
+        let provider = DrimeProvider(token: token, cellular: cellular)
+        let account = try await provider.account()
+        if let expectedEmail,
+           account.email.caseInsensitiveCompare(expectedEmail.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame {
+            throw RollError.http(401)
         }
+        let root = try await provider.folder(named: name, in: nil)
+        let originals = try await provider.folder(named: "Originals", in: root)
+        let vaultParent = try await provider.folder(named: "Vault", in: root)
+        try Task.checkCancellation()
+        try Secrets.save(Data(token.utf8), name: Secrets.token)
+        AppGroup.saveAccess(.init(root: name, token: token, cellular: cellular))
+        lock()
+        rootName = name
+        self.account = account
+        cloud = provider
+        self.vaultParent = vaultParent
+        normal = NormalArchive(cloud: provider, root: originals)
+        records = [:]
+        proxy = nil
+        email = account.email
+        connected = true
+        items.removeAll { $0.record != nil || $0.mapping != nil }
+        galleryRevision = UUID()
+        refreshLibrary()
+        quota = try? await provider.quota()
+        autoAfterRefresh = true
+        do { try await reloadCloud() }
+        catch { status = RollError.message(error) }
+        return account
     }
 
     func setCellular(_ allowed: Bool) {
@@ -327,6 +340,7 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
         guard operation == nil else { status = RollError.busy.localizedDescription; return }
         do {
             try Secrets.remove(Secrets.token)
+            AppGroup.saveAccess(nil)
             lock()
             records = [:]
             normal = nil
@@ -508,6 +522,58 @@ final class LibraryStore: NSObject, PHPhotoLibraryChangeObserver {
 
     private func tryIsQuarantined(_ id: String, ledger: AssetLedger) throws -> Bool {
         try ledger.isQuarantined(id, in: ledger.quarantined())
+    }
+
+    struct RemovableOriginal {
+        let account: Int64
+        let asset: PHAsset
+        let record: NormalRecord
+
+        var bytes: Int64 { record.manifest.resources.reduce(0) { $0 + $1.digest.length } }
+    }
+
+    func removableOriginals(olderThan date: Date?, keepFavorites: Bool) -> [RemovableOriginal] {
+        guard let account, PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { return [] }
+        return items.compactMap { item in
+            guard let asset = item.local, let mapping = item.mapping, let record = item.record,
+                  mapping.account == account.id, mapping.source == asset.localIdentifier,
+                  mapping.state == .verified, mapping.replacement == nil,
+                  mapping.revision == record.manifest.revision,
+                  mapping.info == record.manifest.info,
+                  date.map({ (asset.creationDate ?? .distantFuture) <= $0 }) ?? true,
+                  !keepFavorites || !asset.isFavorite else { return nil }
+            return RemovableOriginal(account: account.id, asset: asset, record: record)
+        }
+    }
+
+    func removeApprovedOriginals(_ originals: [RemovableOriginal]) async throws {
+        guard !originals.isEmpty, operation == nil, let account, let normal, foreground,
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw RollError.changed }
+        let ledger = try needLedger()
+        var expected: [String: AssetInfo] = [:]
+        for original in originals {
+            let record = original.record
+            let id = original.asset.localIdentifier
+            let info = record.manifest.info
+            guard original.account == account.id, records[record.manifest.asset] == record,
+                  try !tryIsQuarantined(id, ledger: ledger),
+                  let current = PhotoLibrary.asset(id), PhotoLibrary.info(current) == info else { throw RollError.changed }
+            let work = try stage()
+            defer { try? FileManager.default.removeItem(at: work) }
+            let restored = try await normal.restore(record, to: work)
+            let source = try await PhotoLibrary.originals(current, in: work, network: fetchICloud)
+            guard source.map(\.descriptor) == restored.map(\.descriptor),
+                  source.map(\.digest) == restored.map(\.digest) else { throw RollError.changed }
+            expected[id] = info
+        }
+        guard foreground, self.account?.id == account.id, operation == nil,
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { throw RollError.changed }
+        for original in originals {
+            guard records[original.record.manifest.asset] == original.record,
+                  try !tryIsQuarantined(original.asset.localIdentifier, ledger: ledger) else { throw RollError.changed }
+        }
+        try await PhotoLibrary.approvedRemoval(expected: expected)
+        refreshLibrary()
     }
 
     func prepareProxy(_ item: GalleryItem, edge: Int, quality: Double) {

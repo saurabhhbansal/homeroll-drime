@@ -15,6 +15,10 @@ struct FotosApp: App {
                 if app.loggedIn { RootView() } else { LoginView() }
             }
             #if DEBUG && targetEnvironment(simulator)
+            .task {
+                if ProcessInfo.processInfo.environment["FOTOS_TEST_ASK_PHOTOS"] == "1",
+                   store.authorization == .notDetermined { store.requestPhotos() }
+            }
             .task(id: store.authorization) {
                 guard ProcessInfo.processInfo.arguments.contains("--seed-permission-test-photo"),
                       store.authorization == .authorized else { return }
@@ -85,12 +89,13 @@ struct ViewerRequest: Identifiable {
 
 @MainActor @Observable
 final class AppModel {
-    var loggedIn = true
+    var loggedIn = ImmichClient.shared.isLoggedIn
     /// Abmelden (Konto-Menü, oder „Server nicht erreichbar“ in der Mediathek → anderen Server wählen)
     func signOut(_ timeline: TimelineStore) {
         MediaClient.shared.logout(); timeline.clearCache(); MemoryCenter.shared.reset(); SpotlightIndex.clear(); LocalCopy.reset()
         // alles vom Konto vom Gerät löschen: Offline-Vorschauen, Bild-Speicher, Widget-Bilder (GitHub-Issue #8)
         OfflineSync.shared.stop(); OfflineStore.shared.clear(); ImageCache.shared.purge()
+        WidgetFeeder.clear()
         FolderStore.shared.reset()   // gemerkte Ordner-Titelbilder gehören zum Konto
         for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("featured.cache.") {
             UserDefaults.standard.removeObject(forKey: k)
@@ -106,6 +111,7 @@ final class AppModel {
     /// Erscheinungsbild: Automatisch (wie das iPhone), Hell oder Dunkel – bleibt gespeichert (Einstellungen)
     var theme = AppTheme.saved { didSet {
         UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.key)
+        AppGroup.saveTheme(theme.rawValue)
     } }
     /// Einstellungen-Bogen (aus dem Mediathek-Menü und dem Konto-Menü der Sammlungen)
     var showSettings = false

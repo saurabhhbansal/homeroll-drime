@@ -116,7 +116,7 @@ enum CategoryLoader {
     private static var tagIDs: [String: String] = [:]
 
     static func load(_ c: Category, timeline: TimelineStore) async -> [Asset] {
-        let api = MediaClient.shared
+        let api = ImmichClient.shared
         func s(_ f: [String: Any], _ size: Int = 5000) async -> [Asset] {
             ((try? await api.search(filter: f, size: size)) ?? []).map(\.asset)
         }
@@ -162,7 +162,7 @@ enum CategoryLoader {
 
     static func tagID(_ name: String) async -> String? {
         if tagIDs.isEmpty || tagIDs["Kategorie/\(name)"] == nil {
-            for t in (try? await MediaClient.shared.tags()) ?? [] { tagIDs[t.value] = t.id }
+            for t in (try? await ImmichClient.shared.tags()) ?? [] { tagIDs[t.value] = t.id }
         }
         return tagIDs["Kategorie/\(name)"]
     }
@@ -345,7 +345,7 @@ struct LargeVideosScreen: View {
         .background(Color.appBackground)
         .task {
             // Immich sortiert nicht nach Größe → alle Videos mit Dateigröße holen (in Seiten), hier sortieren
-            let all = (try? await MediaClient.shared.search(filter: ["type": ["eq": "VIDEO"]], size: 50_000)) ?? []
+            let all = (try? await ImmichClient.shared.search(filter: ["type": ["eq": "VIDEO"]], size: 50_000)) ?? []
             loaded = all.count
             videos = all.compactMap { d in d.exifInfo?.fileSizeInByte.map { (d.asset, $0) } }
                 .sorted { $0.1 > $1.1 }.prefix(200).map { $0 }
@@ -404,14 +404,14 @@ struct DuplicatesScreen: View {
         .overlay(alignment: .top) { ScreenHeader(title: String(localized: "Duplikate"), subtitle: groups.map { String(localized: "\($0.count) Gruppen") } ?? "") }
         .overlay { if groups?.isEmpty == true { ContentUnavailableView(String(localized: "Keine Duplikate"), systemImage: "square.on.square") } }
         .toolbar(.hidden, for: .navigationBar)
-        .task { if groups == nil { groups = (try? await MediaClient.shared.duplicates()) ?? [] } }
+        .task { if groups == nil { groups = (try? await ImmichClient.shared.duplicates()) ?? [] } }
         .confirmationDialog(String(localized: "Duplikate zusammenführen?"), isPresented: .init(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             titleVisibility: .visible) {
             Button(String(localized: "Zusammenführen")) {
                 guard let g = confirm else { return }
                 let keep = g.suggestedKeepAssetIds?.isEmpty == false ? g.suggestedKeepAssetIds! : [g.assets[0].id]
                 Task {
-                    try? await MediaClient.shared.resolveDuplicate(g, keep: keep)
+                    try? await ImmichClient.shared.resolveDuplicate(g, keep: keep)
                     groups?.removeAll { $0.id == g.id }
                 }
             }

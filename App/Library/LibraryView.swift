@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct LibraryView: View {
-    @State private var store = BackupEngine.library
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var monthsSubtitle = ""
@@ -36,16 +35,7 @@ struct LibraryView: View {
         }
         .overlay {
             if timeline.buckets.isEmpty {
-                if store.isLoadingLibrary || timeline.loading { ProgressView().tint(Color.primary) }
-                else if store.authorization == .notDetermined {
-                    ContentUnavailableView {
-                        Label("Photos Library", systemImage: "photo.on.rectangle")
-                    } description: {
-                        Text("Allow Photos access to browse the library on this iPhone.")
-                    } actions: {
-                        Button("Allow Photos Access") { store.requestPhotos() }.buttonStyle(.glassProminent)
-                    }
-                }
+                if timeline.loading { ProgressView().tint(Color.primary) }
                 else if let e = timeline.error {
                     ContentUnavailableView {
                         Label(String(localized: "Server nicht erreichbar"), systemImage: "wifi.exclamationmark")
@@ -84,7 +74,6 @@ struct LibraryHeader: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(localized: "Mediathek"))
-                    .accessibilityIdentifier("native-library-title")
                     .font(.system(size: 34, weight: .bold))
                 Text(app.filter != .all ? app.filter.title : status ?? subtitle)
                     .font(.system(size: 17, weight: .semibold))
@@ -238,7 +227,7 @@ struct AllGrid: View {
             }
             // Objekt liegt in einem Stapel und ist nicht die sichtbare Fassung → zur sichtbaren springen
             var target = id
-            if cellIndex[id] == nil, let p = (try? await MediaClient.shared.asset(id))?.stack?.primaryAssetId { target = p }
+            if cellIndex[id] == nil, let p = (try? await ImmichClient.shared.asset(id))?.stack?.primaryAssetId { target = p }
             guard let i = cellIndex[target] else { app.revealID = nil; return }
             try? await Task.sleep(for: .milliseconds(120))
             grid.scroll(to: i, anchor: .center)
@@ -413,7 +402,7 @@ final class LibraryQuery {
         case .edited: let s = await ids(.recentlyEdited); all = all.filter { s.contains($0.id) }
         case .shared: all = all.filter { $0.ownerId != nil && $0.ownerId != app.userID }
         case .notInAlbum:
-            let inAlbum = Set(((try? await MediaClient.shared.search(filter: ["hasAlbums": ["eq": true]], size: 100_000)) ?? []).map(\.id))
+            let inAlbum = Set(((try? await ImmichClient.shared.search(filter: ["hasAlbums": ["eq": true]], size: 100_000)) ?? []).map(\.id))
             all.removeAll { inAlbum.contains($0.id) }
         }
         if app.sortByAdded { all.sort { ($0.addedAt ?? $0.date) < ($1.addedAt ?? $1.date) } }

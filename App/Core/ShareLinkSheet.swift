@@ -269,11 +269,11 @@ struct ShareLinkSheet: View {
     }
 
     private func reload() async {
-        if let l = try? await MediaClient.shared.sharedLinks(containing: ids, album: album) { links = l }
+        if let l = try? await ImmichClient.shared.sharedLinks(containing: ids, album: album) { links = l }
     }
 
     private func linkURL(_ link: SharedLinkDTO) async -> URL? {
-        await MediaClient.shared.linkURL(key: link.key, slug: link.slug)
+        await ImmichClient.shared.linkURL(key: link.key, slug: link.slug)
     }
 
     private func copy(_ link: SharedLinkDTO) async {
@@ -289,7 +289,7 @@ struct ShareLinkSheet: View {
 
     private func delete(_ link: SharedLinkDTO) async {
         do {
-            try await MediaClient.shared.deleteSharedLink(link.id)
+            try await ImmichClient.shared.deleteSharedLink(link.id)
             links.removeAll { $0.id == link.id }
             app.toast(String(localized: "Link gelöscht"))
         } catch { self.error = error.localizedDescription }
@@ -299,7 +299,7 @@ struct ShareLinkSheet: View {
         working = true
         defer { working = false }
         do {
-            let url = try await MediaClient.shared.createShareLink(ids, album: album, options: o)
+            let url = try await ImmichClient.shared.createShareLink(ids, album: album, options: o)
             o.remember()
             o.description = ""; o.password = ""; o.slug = ""
             UIPasteboard.general.url = url
@@ -369,7 +369,7 @@ struct ShareLinkEditView: View {
         working = true
         defer { working = false }
         do {
-            try await MediaClient.shared.updateSharedLink(link.id, options: o, hadSlug: !(link.slug ?? "").isEmpty)
+            try await ImmichClient.shared.updateSharedLink(link.id, options: o, hadSlug: !(link.slug ?? "").isEmpty)
             app.toast(String(localized: "Link aktualisiert"))
             onChange()
             dismiss()
@@ -386,7 +386,7 @@ struct ShareLinkEditView: View {
         working = true
         defer { working = false }
         do {
-            try await MediaClient.shared.deleteSharedLink(link.id)
+            try await ImmichClient.shared.deleteSharedLink(link.id)
             app.toast(String(localized: "Link gelöscht"))
             onChange()
             dismiss()

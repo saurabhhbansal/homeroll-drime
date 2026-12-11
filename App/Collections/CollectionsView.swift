@@ -116,9 +116,7 @@ struct CollectionsView: View {
     @State private var editPinned = false
     @State private var reorder = false
     @State private var newAlbum = false
-    @State private var showBackup = false
-    @State private var showShared = false
-    @State private var confirmSignOut = false
+    @State private var showAccount = false
     @State private var recentDays: [DayGroup] = []
     /// Titelbild je Tag ohne Bildschirmfotos/Dokumente (wie Apple), sonst das erste Foto des Tages
     @State private var dayCovers: [Date: String] = [:]
@@ -174,8 +172,9 @@ struct CollectionsView: View {
         .sheet(isPresented: $editPinned) { PinnedEditor(raw: $pinnedRaw) }
         .sheet(isPresented: $reorder) { SectionOrderEditor(raw: $orderRaw) }
         .sheet(isPresented: $newAlbum) { NewAlbumSheet() }
-        .sheet(isPresented: $showBackup) { BackupView() }
-        .sheet(isPresented: $showShared) { SharedLibraryView() }
+        .sheet(isPresented: $showAccount) {
+            AccountSheet(name: model.userName) { await model.load(); await timeline.reload(); await timeline.loadAll() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
         .onReceive(NotificationCenter.default.publisher(for: .notFeaturedChanged)) { _ in
             Task { await model.load(); await memories.rebuild(timeline: timeline, server: model.memories, force: true) }
@@ -230,33 +229,10 @@ struct CollectionsView: View {
                         .foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(.rect)
                 }
                 .glassEffect(.regular.interactive(), in: .circle)
-                Menu {
-                    Section(model.userName) {
-                        Button(String(localized: "Backup"), systemImage: "arrow.triangle.2.circlepath.icloud") { showBackup = true }
-                        Button(String(localized: "Geteilte Mediathek"), systemImage: "person.2") { showShared = true }
-                        Button(String(localized: "Einstellungen", table: "Theme"), systemImage: "gearshape") { app.showSettings = true }
-                        Button(String(localized: "Aktualisieren"), systemImage: "arrow.clockwise") {
-                            Task { await model.load(); await timeline.reload(); await timeline.loadAll() }
-                        }
-                        // Abmelden löscht Offline-Vorschauen und Zwischenspeicher → vorher nachfragen (wie im Mediathek-Menü)
-                        Button(String(localized: "Abmelden"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                            confirmSignOut = true
-                        }
-                    }
-                    // leere Abschnitte zeigt das Menü nicht an → als Textzeilen (nicht antippbar)
-                    Section {
-                        Text(String(localized: "\(timeline.totalCount.formatted()) Objekte auf deinem Server"))
-                        Text(verbatim: "HomeRoll \(AppInfo.version)")   // installierte Version (GitHub-Issue #12)
-                    }
-                } label: {
-                    Circle().fill(LinearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .frame(width: 44, height: 44)
-                        .overlay { Text(String(model.userName.prefix(1))).font(.system(size: 19, weight: .semibold)).foregroundStyle(.white) }
-                }
-                .confirmationDialog(String(localized: "Abmelden"), isPresented: $confirmSignOut, titleVisibility: .visible) {
-                    Button(String(localized: "Abmelden"), role: .destructive) { app.signOut(timeline) }
-                    Button(String(localized: "Abbrechen"), role: .cancel) {}
-                }
+                // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
+                Button { showAccount = true } label: { AccountAvatar(name: model.userName, size: 44) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Account"))
             }
         }
         .padding(.horizontal, 16)

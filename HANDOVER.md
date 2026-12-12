@@ -91,6 +91,10 @@ Swift 5 language mode. `simctl privacy grant` doesn't give full photo access on 
 - Free Up Space keeps a small 540p copy of each video (`VideoCopies`, toggle in Settings) and only removes an item
   once its thumbnail and preview are stored; videos stream from Drime when online, the small copy plays offline.
 - `CLAUDE.md`: the rule that updates must keep the owner's data.
+- Viewer: the "fitted photo" (scaled between the bars) is gone – the photo always fits the whole screen with the
+  bars over it, fitted to the loaded picture's real aspect ratio. Viewing/zooming never downloads a Drime
+  original (`OriginalImages` only for photos on this iPhone). Sharing prepares files two at a time with a
+  progress sheet and Cancel; the Drime originals cache is ≤ 500 MB and ≤ 24 h, share folders go when the sheet closes.
 
 ## Open items (next steps)
 
@@ -100,7 +104,7 @@ Swift 5 language mode. `simctl privacy grant` doesn't give full photo access on 
    ≥ 3 photos – the test seeds 4 crops of one portrait). Log `faces with vectors` in the summary to tell.
 2. **Review the UI screenshots** of the last smoke run (viewer inline info `4a-info`, Months/Years, Collections,
    account sheet, Search start page) – the four agents' work compiled but was not yet visually checked.
-3. Things the agents left: staged editor entry (now one cross-fade), rounded corners on the fitted photo,
+3. Things the agents left: staged editor entry (now one cross-fade),
    paging while info is open, "Ask Siri" in the menu; the presenting side of the viewer transition
    (grid dims without scaling, tab bar morphs into the toolbar) is in Library/RootView.
 4. On a real iPhone: backup into album folders without re-uploads, a night on the charger (analysis, People,

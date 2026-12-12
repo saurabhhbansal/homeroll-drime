@@ -311,6 +311,18 @@ struct PeopleScreen: View {
             }
         }
         .task { all = try? await ImmichClient.shared.allPeople(withHidden: true) }
+        // new people grouped while the screen is open (faces recognised again, the night's analysis)
+        .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in
+            Task { if let p = try? await ImmichClient.shared.allPeople(withHidden: true) { all = p } }
+        }
+    }
+}
+
+extension CollectionsModel {
+    /// The people row again, after People was grouped anew (`peopleChanged`): named first, like `load()`.
+    func reloadPeople() async {
+        guard let p = try? await ImmichClient.shared.people() else { return }
+        people = p.filter { !$0.name.isEmpty } + p.filter { $0.name.isEmpty }
     }
 }
 

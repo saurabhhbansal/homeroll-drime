@@ -1183,18 +1183,20 @@ private struct InfoPanel: View {
                 .preferredColorScheme(.dark)
             }
         }
-        .alert(String(localized: "Name"), isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-            TextField(String(localized: "Name"), text: $newName)
-            Button(String(localized: "Abbrechen"), role: .cancel) {}
-            Button(String(localized: "Sichern")) {
-                guard let p = naming else { return }
-                let name = newName.trimmingCharacters(in: .whitespaces)
+        // naming with contact suggestions (the same prompt as on the person's page)
+        .sheet(item: $naming) { p in
+            PersonNamePrompt(title: String(localized: "Name hinzufügen"), text: "") { n, contact in
+                if let contact { ContactLinks.set(contact.id, for: p.id) }
+                var f: [String: String] = [:]
+                if !n.isEmpty { f["name"] = n }
+                if let b = contact?.birthDate { f["birthDate"] = b }
+                let id = p.id, fields = f
                 Task {
-                    try? await ImmichClient.shared.updatePerson(p.id, ["name": name])
+                    if !fields.isEmpty { try? await ImmichClient.shared.updatePerson(id, fields) }
                     dto = try? await ImmichClient.shared.asset(asset.id)
                 }
             }
-        } message: { Text(String(localized: "Wie heißt diese Person?")) }
+        }
     }
 
     /// Photos: weekday • date • time

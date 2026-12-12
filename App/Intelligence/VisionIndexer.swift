@@ -149,7 +149,12 @@ final class VisionIndexer {
             let (image, orientation) = picture
             let found = await Task.detached(priority: .utility) { try? VisionAnalyzer.faces(image, orientation: orientation) }.value
             guard let found else { failed.insert(id); continue }
-            FaceStore.shared.put(asset: id, found)
+            if found.isEmpty {
+                // no face this time (a smaller picture than before?): keep the faces and who they are, not again
+                FaceStore.shared.update(FaceStore.shared.faces(of: id).map { r -> FaceRecord in var r = r; r.face.tried = true; return r })
+            } else {
+                FaceStore.shared.put(asset: id, found)
+            }
             // still without a vector (the model could not load): not again in this session
             if FaceStore.shared.needsEmbedding(id) { failed.insert(id) }
             if found.contains(where: \.usable) { quickNew += 1 }

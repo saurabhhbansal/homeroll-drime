@@ -282,10 +282,10 @@ struct CollectionsView: View {
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showAccount = true } label: { AccountAvatar(name: model.userName, size: 34) }
+                // the picture sits in the toolbar's own glass, like the account button in Photos
+                Button { showAccount = true } label: { AccountAvatar(name: model.userName, size: 30) }
                     .accessibilityLabel(String(localized: "Account"))
             }
-            .sharedBackgroundVisibility(.hidden)
         }
     }
 

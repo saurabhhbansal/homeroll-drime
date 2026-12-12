@@ -51,7 +51,10 @@ struct RootView: View {
             }
         }
         .tabBarMinimizeBehavior(.onScrollUp)   // the library scrolls up towards older photos
-        .scaleAccessory(app.tab == .library && !app.showSearch && !app.selecting && !app.hideTabBar)
+        // Like Photos: no Years/Months/All above the full tab bar at the newest photos; it appears once the library
+        // is scrolled away (the bar minimises and the control sits inline next to it), and in Months/Years
+        .scaleAccessory(app.tab == .library && !app.showSearch && !app.selecting && !app.hideTabBar
+                        && (!app.libraryAtBottom || app.scale != .all))
         .sheet(isPresented: $optimize.reviewing) { OptimizeReview() }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
@@ -290,7 +293,8 @@ enum RootTab: Hashable { case library, collections, search }
 extension View {
     /// Selecting (and reordering Collections) shows its own bar instead of the tab bar, like Photos.
     func tabChrome(app: AppModel) -> some View {
-        toolbar(app.selecting || app.hideTabBar ? .hidden : .visible, for: .tabBar)
+        // .automatic, not .visible: the tab bar stays the system's to lay out and animate
+        toolbar(app.selecting || app.hideTabBar ? .hidden : .automatic, for: .tabBar)
             .overlay(alignment: .bottom) {
                 if app.selecting { SelectionBar().padding(.horizontal, 22).padding(.bottom, 4) }
             }

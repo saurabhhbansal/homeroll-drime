@@ -26,9 +26,12 @@ struct PhotoAlbum {
 enum Albums {
     static func id(_ c: PHAssetCollection) -> String { "album-" + PhotoIndex.assetID(forLocal: c.localIdentifier) }
 
+    /// The own albums' kinds (iCloud Shared Albums are listed apart, view-only: `sharedJSON`).
+    static let subtypes: [PHAssetCollectionSubtype] = [.albumRegular, .albumSyncedAlbum, .albumImported]
+
     static func collections() -> [PHAssetCollection] {
         var out: [PHAssetCollection] = []
-        for sub in [PHAssetCollectionSubtype.albumRegular, .albumSyncedAlbum, .albumImported] {
+        for sub in subtypes {
             PHAssetCollection.fetchAssetCollections(with: .album, subtype: sub, options: nil).enumerateObjects { c, _, _ in out.append(c) }
         }
         return out
@@ -40,7 +43,7 @@ enum Albums {
             if let a = MediaSource.shared.phAsset(assetID) {
                 var out: [PhotoAlbum] = []
                 PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in
-                    out.append(ref(c, freed: freed))
+                    if subtypes.contains(c.assetCollectionSubtype) { out.append(ref(c, freed: freed)) }
                 }
                 return out
             }
@@ -90,6 +93,19 @@ enum Albums {
         o.fetchLimit = 1
         return PHAsset.fetchAssets(in: a.collection, options: o).firstObject.flatMap { PhotoIndex.shared.id(forLocal: $0.localIdentifier) }
     }
+    /// An iCloud Shared Album in the server's album shape (`shared`: the screens offer no changes).
+    static func sharedJSON(_ s: SharedAlbum) -> [String: Any] {
+        var d: [String: Any] = ["id": s.id, "albumName": s.title, "assetCount": s.members.count, "shared": true]
+        let chosen = UserDefaults.standard.string(forKey: "album.cover.\(s.id)").flatMap { s.members.contains($0) ? $0 : nil }
+        if let cover = chosen ?? s.members.last { d["albumThumbnailAssetId"] = cover }
+        // like Photos: a shared album reads oldest to newest
+        d["order"] = UserDefaults.standard.string(forKey: "album.order.\(s.id)") ?? "asc"
+        let f = LocalServer.utc
+        if let st = s.start { d["createdAt"] = f.string(from: st) + ".000Z" }
+        if let e = s.end { d["endDate"] = f.string(from: e) + ".000Z"; d["updatedAt"] = f.string(from: e) + ".000Z" }
+        return d
+    }
+
     static func setCover(_ id: String, _ asset: String) { UserDefaults.standard.set(asset, forKey: "album.cover.\(id)") }
     static func setOrder(_ id: String, _ order: String) { UserDefaults.standard.set(order, forKey: "album.order.\(id)") }
 
@@ -142,6 +158,8 @@ enum Albums {
 @MainActor
 enum Actions {
     static func update(_ ids: [String], _ f: [String: Any]) async throws {
+        // items of iCloud Shared Albums: PhotoKit can't change them, and nothing is kept for them here
+        if ids.contains(where: { PhotoIndex.shared.isShared($0) }) { throw LocalServer.Failure.readOnly }
         let items = ids.compactMap { PhotoIndex.shared.item($0) }
         let local = items.compactMap(\.localID)
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: local, options: PhotoIndex.fetchOptions(hidden: true))
@@ -181,6 +199,7 @@ enum Actions {
     /// Like iCloud Photos: removed from the iPhone (Photos asks; "Recently Deleted" keeps it 30 days) and the Drime
     /// copy moves to the Drime trash (restorable there).
     static func delete(_ ids: [String]) async throws {
+        if ids.contains(where: { PhotoIndex.shared.isShared($0) }) { throw LocalServer.Failure.readOnly }
         let items = ids.compactMap { PhotoIndex.shared.item($0) }
         let local = items.compactMap(\.localID)
         if !local.isEmpty {
@@ -209,8 +228,25 @@ enum Actions {
 
     /// "Revert to Original" (Photos keeps the original under every edit).
     static func revert(_ id: String) async throws {
+        if PhotoIndex.shared.isShared(id) { throw LocalServer.Failure.readOnly }
         guard let a = MediaSource.shared.phAsset(id) else { throw LocalServer.Failure.unsupported }
         try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest(for: a).revertAssetContentToOriginal() }
+    }
+
+    /// "Save to Library" for items of an iCloud Shared Album: a copy of the file (with its capture date and place)
+    /// becomes a new photo in the iPhone's library – then it is the owner's own and is backed up like any other.
+    /// Returns how many were saved.
+    static func saveToLibrary(_ ids: [String]) async -> Int {
+        var n = 0
+        for id in ids {
+            guard let it = PhotoIndex.shared.anyItem(id), PhotoIndex.shared.isShared(id),
+                  let file = try? await MediaSource.shared.originalFile(id) else { continue }
+            defer { try? FileManager.default.removeItem(at: file) }
+            let place = it.latitude.flatMap { la in it.longitude.map { lo in CLLocation(latitude: la, longitude: lo) } }
+            if (try? await add(file: file, video: it.asset.isVideo, created: it.taken, location: place)) != nil { n += 1 }
+        }
+        if n > 0 { PhotoIndex.shared.rebuildSoon(after: 0.3) }
+        return n
     }
 
     /// New photo/video in the iPhone's library (edits saved as a copy, video frames, the share extension).

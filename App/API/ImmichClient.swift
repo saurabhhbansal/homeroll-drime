@@ -78,6 +78,9 @@ final class ImmichClient: @unchecked Sendable {
 
     func memories() async throws -> [MemoryDTO] { try await request("memories") }
     func albums() async throws -> [AlbumDTO] { try await request("albums") }
+    /// iCloud Shared Albums (view-only; not part of the library or its backup).
+    func sharedAlbums() async throws -> [AlbumDTO] { try await request("albums", query: ["shared": "true"]) }
+    func album(_ id: String) async throws -> AlbumDTO { try await request("albums/\(id)") }
     func folderPaths() async throws -> [String] { try await request("view/folder/unique-paths") }
     func folderAssets(_ path: String) async throws -> [AssetDTO] { try await request("view/folder", query: ["path": path]) }
     /// People found by the on-device face analysis (People album).

@@ -77,6 +77,8 @@ struct AlbumScreen: View {
     private static let zoomSteps = [1, 3, 5, 7]
 
     private var name: String { info?.albumName ?? ref.name }
+    /// iCloud Shared Album: view only (PhotoKit can't change it) – no adding, removing, renaming or deleting
+    private var readOnly: Bool { info?.shared == true || PhotoIndex.shared.sharedAlbum(ref.id) != nil }
     private var ascending: Bool { (info?.order ?? "asc") == "asc" }
     private var sorted: [Asset] {
         (assets ?? []).sorted { ascending ? $0.date < $1.date : $0.date > $1.date }
@@ -109,7 +111,7 @@ struct AlbumScreen: View {
                                 .frame(width: 360, height: 360 / max(0.5, min(2, a.ratio)))
                         }
                     }
-                    if !app.selecting && assets != nil {
+                    if !app.selecting && assets != nil && !readOnly {
                         Button { picker = true } label: {
                             Color.appFill.aspectRatio(1, contentMode: .fit)
                                 .overlay { Image(systemName: "plus").font(.system(size: 30, weight: .medium)).foregroundStyle(.blue) }
@@ -139,7 +141,7 @@ struct AlbumScreen: View {
                 ContentUnavailableView {
                     Label(name, systemImage: "rectangle.stack")
                 } description: { Text(String(localized: "Dieses Album ist leer.")) } actions: {
-                    Button(String(localized: "Fotos hinzufügen")) { picker = true }.buttonStyle(.glassProminent)
+                    if !readOnly { Button(String(localized: "Fotos hinzufügen")) { picker = true }.buttonStyle(.glassProminent) }
                 }
             }
         }
@@ -171,7 +173,10 @@ struct AlbumScreen: View {
 
     /// Seitenweise wie bei Personen (GitHub #70): große Alben zeigen die ersten Fotos sofort.
     private func load() async {
-        Task { if let found = (try? await ImmichClient.shared.albums())?.first(where: { $0.id == ref.id }) { info = found } }
+        Task {
+            if let found = (try? await ImmichClient.shared.albums())?.first(where: { $0.id == ref.id }) { info = found }
+            else if let found = try? await ImmichClient.shared.album(ref.id) { info = found }   // shared album
+        }
         if assets == nil { loadingRest = true }
         defer { loadingRest = false }
         var fresh: [Asset] = [], shown = false
@@ -249,12 +254,20 @@ struct AlbumScreen: View {
 
     @ViewBuilder private var albumMenu: some View {
         Section(name + " · " + countText) {
-            Button(String(localized: "Titel bearbeiten"), systemImage: "pencil") { newName = name; renaming = true }
+            if !readOnly { Button(String(localized: "Titel bearbeiten"), systemImage: "pencil") { newName = name; renaming = true } }
         }
         Button(String(localized: "Teilen"), systemImage: "square.and.arrow.up") { Task { await ShareService.share(sorted.map(\.id), app: app) } }
             .disabled(sorted.isEmpty)
-        Button(String(localized: "Album als Link teilen"), systemImage: "link") { app.sheet = .albumLink(ref.id) }
-        Button(String(localized: "Fotos hinzufügen"), systemImage: "plus") { picker = true }
+        if readOnly {
+            Button(String(localized: "Save All to Library"), systemImage: "square.and.arrow.down") {
+                let ids = sorted.map(\.id)
+                Task { await SharedItems.save(ids, app: app) }
+            }
+            .disabled(sorted.isEmpty)
+        } else {
+            Button(String(localized: "Album als Link teilen"), systemImage: "link") { app.sheet = .albumLink(ref.id) }
+            Button(String(localized: "Fotos hinzufügen"), systemImage: "plus") { picker = true }
+        }
         // wie Fotos (REA: PXPhotoKitAssetCollectionPlayMovieActionPerformer): Album im Rückblick-Player
         Button("Als Rückblick abspielen", systemImage: "play.rectangle.on.rectangle") {
             let picked = MemoryEngine.curate(sorted, max: 60)
@@ -278,8 +291,10 @@ struct AlbumScreen: View {
                 Text(String(localized: "Neueste zuerst")).tag(false)
             }
         } label: { Label(String(localized: "Sortieren"), systemImage: "arrow.up.arrow.down") }
-        Divider()
-        Button(String(localized: "Album löschen"), systemImage: "trash", role: .destructive) { confirmDelete = true }
+        if !readOnly {
+            Divider()
+            Button(String(localized: "Album löschen"), systemImage: "trash", role: .destructive) { confirmDelete = true }
+        }
     }
 
     @ViewBuilder private func photoMenu(_ a: Asset) -> some View {
@@ -289,9 +304,11 @@ struct AlbumScreen: View {
                 Task { await AlbumActions.setCover(ref.id, a.id) }
                 app.toast(String(localized: "Schlüsselfoto festgelegt"))
             }
-            Button(String(localized: "Aus Album entfernen"), systemImage: "rectangle.stack.badge.minus") {
-                withAnimation(.snappy) { assets?.removeAll { $0.id == a.id } }
-                Task { await AlbumActions.remove(ref.id, [a.id]) }
+            if !readOnly {
+                Button(String(localized: "Aus Album entfernen"), systemImage: "rectangle.stack.badge.minus") {
+                    withAnimation(.snappy) { assets?.removeAll { $0.id == a.id } }
+                    Task { await AlbumActions.remove(ref.id, [a.id]) }
+                }
             }
         }
     }
@@ -308,12 +325,12 @@ struct AlbumScreen: View {
                     app.toast(String(localized: "Schlüsselfoto festgelegt")); app.endSelection()
                 }
             }
-            Button(String(localized: "Aus Album entfernen"), systemImage: "rectangle.stack.badge.minus") {
+            if !readOnly { Button(String(localized: "Aus Album entfernen"), systemImage: "rectangle.stack.badge.minus") {
                 let ids = chosen.map(\.id)
                 withAnimation(.snappy) { assets?.removeAll { ids.contains($0.id) }; app.endSelection() }
                 Task { await AlbumActions.remove(ref.id, ids) }
                 app.toast(ids.count == 1 ? String(localized: "Aus Album entfernt") : String(localized: "\(ids.count) aus Album entfernt"))
-            }
+            } }
         }
     }
 }
@@ -455,6 +472,53 @@ final class AlbumFolders {
         for i in folders.indices { folders[i].albums.removeAll { $0 == album } }
         if let folder, let i = folders.firstIndex(where: { $0.id == folder }) { folders[i].albums.append(album) }
         save()
+    }
+}
+
+/// All iCloud Shared Albums (Collections → Shared Albums): view-only, so no folders, no new album.
+struct SharedAlbumsListScreen: View {
+    let model: CollectionsModel
+    @AppStorage("albumSort") private var sortRaw = AlbumSort.modified.rawValue
+
+    var body: some View {
+        let list = (AlbumSort(rawValue: sortRaw) ?? .modified).apply(model.sharedAlbums)
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)], spacing: 18) {
+                ForEach(list) { a in
+                    NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Group { if let t = a.albumThumbnailAssetId { AssetThumb(id: t, size: .preview) } else { Color.appFill } }
+                                .aspectRatio(1, contentMode: .fit)
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            Text(a.albumName).font(.system(size: 16, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+                            Text("\(a.assetCount)").font(.system(size: 14)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(20)
+            .padding(.bottom, 90)
+        }
+        .background(Color.appBackground)
+        .navigationTitle(String(localized: "Shared Albums"))
+        .overlay {
+            if list.isEmpty {
+                ContentUnavailableView(String(localized: "No Shared Albums"), systemImage: "person.2.crop.square.stack",
+                                       description: Text(String(localized: "Shared albums from iCloud appear here.")))
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker(String(localized: "Sortieren"), selection: $sortRaw) {
+                        ForEach(AlbumSort.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.menu)
+                } label: { Image(systemName: "ellipsis") }
+            }
+        }
+        .task { await model.reloadAlbums() }
     }
 }
 

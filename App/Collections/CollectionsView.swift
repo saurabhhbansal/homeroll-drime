@@ -5,7 +5,7 @@ enum CollectionRoute: Hashable {
     case assets(title: String, ids: [String])
     case category(Category)
     case album(AlbumRef), person(PersonRef)
-    case allAlbums, allPeople, allTrips, allMemories, allMediaTypes, allOthers, allPinned
+    case allAlbums, allSharedAlbums, allPeople, allTrips, allMemories, allMediaTypes, allOthers, allPinned
     case albumFolder(String)
     /// Server-Ordner (GitHub #42): Übersicht eines Ordners bzw. nur seine Fotos
     case folder(String), folderPhotos(String)
@@ -27,6 +27,8 @@ struct Trip: Identifiable, Hashable {
 final class CollectionsModel {
     var memories: [MemoryDTO] = []
     var albums: [AlbumDTO] = []
+    /// iCloud Shared Albums (view-only, own section like in Photos)
+    var sharedAlbums: [AlbumDTO] = []
     var people: [PersonDTO] = []
     var featured: [Asset] = []
     var markers: [MapMarkerDTO] = []
@@ -54,12 +56,14 @@ final class CollectionsModel {
         guard let a = try? await ImmichClient.shared.albums() else { return }
         albums = a
         AlbumNames.byID = Dictionary(a.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x })
+        if let s = try? await ImmichClient.shared.sharedAlbums() { sharedAlbums = s }
     }
 
     func load() async {
         let c = ImmichClient.shared
         async let m = try? c.memories()
         async let a = try? c.albums()
+        async let sa = try? c.sharedAlbums()
         async let p = try? c.people()
         async let r = try? c.random(size: 12)
         async let mk = try? c.mapMarkers()
@@ -67,6 +71,7 @@ final class CollectionsModel {
         async let folders: Void = FolderStore.shared.load()
         memories = (await m ?? []).filter { !$0.assets.isEmpty }
         if let a = await a { albums = a; AlbumNames.byID = Dictionary(a.map { ($0.id, $0.albumName) }, uniquingKeysWith: { x, _ in x }) }
+        if let s = await sa { sharedAlbums = s }
         people = (await p ?? []).filter { !$0.name.isEmpty } + (await p ?? []).filter { $0.name.isEmpty }
         let account = (await me)?.id ?? ""
         let random = (await r ?? []).map(\.asset)
@@ -125,8 +130,12 @@ struct CollectionsView: View {
     @State private var albumName = ""
 
     private var order: [Sec] {
-        let saved = orderRaw.split(separator: ",").compactMap { Sec(rawValue: String($0)) }
-        return saved + Sec.allCases.filter { !saved.contains($0) }
+        var out = orderRaw.split(separator: ",").compactMap { Sec(rawValue: String($0)) }
+        // a section added in an update goes after its neighbour in the default order, not to the end
+        for (i, sec) in Sec.allCases.enumerated() where !out.contains(sec) {
+            if i > 0, let j = out.firstIndex(of: Sec.allCases[i - 1]) { out.insert(sec, at: j + 1) } else { out.append(sec) }
+        }
+        return out
     }
 
     var body: some View {
@@ -236,6 +245,10 @@ struct CollectionsView: View {
         case .memories: section(String(localized: "Rückblicke"), route: .allMemories) { memoriesRow }
         case .pinned: section(String(localized: "Angepinnt"), route: .allPinned, edit: true) { pinnedRow }
         case .albums: section(String(localized: "Alben"), route: model.albums.isEmpty ? nil : .allAlbums) { albumsRow }
+        case .sharedAlbums:
+            if !model.sharedAlbums.isEmpty {
+                section(String(localized: "Shared Albums"), route: .allSharedAlbums) { sharedAlbumsRow }
+            }
         case .folders:
             if !FolderStore.shared.paths.isEmpty {
                 section(String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
@@ -430,6 +443,18 @@ struct CollectionsView: View {
                 }
                 .buttonStyle(.plain)
                 .albumContextMenu(a)
+            }
+        }
+    }
+
+    /// Like Photos: shared albums in a row of their own, newest activity first; view-only.
+    private var sharedAlbumsRow: some View {
+        row {
+            ForEach(AlbumSort.modified.apply(model.sharedAlbums)) { a in
+                NavigationLink(value: CollectionRoute.album(AlbumRef(id: a.id, name: a.albumName))) {
+                    SmallCard(assetID: a.albumThumbnailAssetId, title: a.albumName, badge: "person.2.fill")
+                }
+                .buttonStyle(.plain)
             }
         }
     }

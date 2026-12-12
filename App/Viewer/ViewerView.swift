@@ -399,6 +399,8 @@ struct ViewerView: View {
 
     /// Photos edits in place: the bars fade out and the editor fades in over the photo.
     private func openEditor(_ a: Asset) {
+        // shared-album photos can't be edited in place (Save to Library first)
+        guard !PhotoIndex.shared.isShared(a.id) else { app.toast(String(localized: "Save to Library to edit this photo")); return }
         if a.isVideo { video.pause() }
         infoMounted = false
         withAnimation(.easeInOut(duration: 0.3)) { editing = a; info = 0 }
@@ -486,7 +488,39 @@ struct ViewerView: View {
     }
 
     @ViewBuilder private func bottomBar(_ a: Asset) -> some View {
-        if a.isLocalOnly { localBar(a) } else if a.trashedAt != nil { trashBar(a) } else { normalBar(a) }
+        if a.isLocalOnly { localBar(a) } else if a.trashedAt != nil { trashBar(a) }
+        else if PhotoIndex.shared.isShared(a.id) { sharedBar(a) } else { normalBar(a) }
+    }
+
+    /// iCloud Shared Album: view only – share, info and "Save to Library" (no favorite, edit or delete:
+    /// PhotoKit can't change other people's shared photos).
+    private func sharedBar(_ a: Asset) -> some View {
+        GlassEffectContainer {
+            HStack(spacing: 12) {
+                Button { Task { await ShareService.share([a.id], app: app) } } label: {
+                    Image(systemName: "square.and.arrow.up").frame(width: 36, height: 36).contentShape(.rect)
+                }
+                .buttonStyle(.glass).buttonBorderShape(.circle)
+                Spacer()
+                Button { setInfo(info < 0.5) } label: {
+                    Image(systemName: info > 0.5 ? "info.circle.fill" : "info.circle").frame(width: 44, height: 48).contentShape(.rect)
+                }
+                .accessibilityLabel(String(localized: "Info"))
+                .padding(.horizontal, 12).frame(height: 48)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                Spacer()
+                Button { Task { await SharedItems.save([a.id], app: app) } } label: {
+                    Image(systemName: "square.and.arrow.down").frame(width: 36, height: 36).contentShape(.rect)
+                }
+                .buttonStyle(.glass).buttonBorderShape(.circle)
+                .accessibilityLabel(String(localized: "Save to Library"))
+            }
+            .font(.system(size: 20, weight: .medium))
+            .foregroundStyle(.white)
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 28)
+        .padding(.bottom, -6)
     }
 
     /// Noch nicht gesichert: Bearbeiten, Favorit usw. gehen erst, wenn das Foto auf dem Server ist
@@ -588,6 +622,7 @@ struct ViewerView: View {
     }
 
     private func toggleFavorite(_ a: Asset) {
+        guard !PhotoIndex.shared.isShared(a.id) else { return }
         guard let i = assets.firstIndex(of: a) else { return }
         var b = a; b.isFavorite.toggle()
         assets[i] = b; timeline.update(b)
@@ -1148,6 +1183,7 @@ private struct InfoPanel: View {
                     .font(.system(size: 17))
                     .focused($editingCaption)
                     .submitLabel(.done)
+                    .disabled(PhotoIndex.shared.isShared(asset.id))   // shared albums are view-only
                     .onChange(of: editingCaption) { _, f in if !f { saveCaption() } }
                     .padding(.horizontal, 14).padding(.vertical, 13)
                     .background(Self.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))

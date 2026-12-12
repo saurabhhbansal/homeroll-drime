@@ -46,8 +46,6 @@ enum SearchToken: Hashable, Identifiable {
 /// Freitext geht an die Texterkennung und die KI-Suche des Servers (mehrsprachiges Bild-Text-Modell).
 struct SearchView: View {
     @Environment(AppModel.self) private var app
-    /// The bar appears a moment after the content, growing out of the search circle's place.
-    @State private var barShown = false
     private func dismiss() { focused = false; app.showSearch = false }
     @Environment(TimelineStore.self) private var timeline
     @State private var query = ""
@@ -94,20 +92,24 @@ struct SearchView: View {
                     if active { activeView } else { start }
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .safeAreaPadding(.bottom, 90)
-                if !active && !selecting && !ideas.isEmpty { suggestionChips.padding(.bottom, 66) }
-                if selecting { selectionBar } else if barShown {
-                    searchBar.transition(.scale(scale: 0.25, anchor: .trailing).combined(with: .opacity))
-                }
+                if !active && !selecting && !ideas.isEmpty { suggestionChips.padding(.bottom, 10) }
+                if selecting { selectionBar }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .toolbar(selecting ? .hidden : .visible, for: .tabBar)
+            // the system's search field in the tab bar (Search tab), with tokens for people, places, categories …
+            .searchable(text: $query, tokens: $tokens, placement: .automatic,
+                        prompt: Text(String(localized: "Search your library…"))) { t in
+                Label(t.title, systemImage: t.icon)
+            }
+            .searchFocused($focused)
+            .onSubmit(of: .search) { remember() }
             .navigationDestination(for: CollectionRoute.self) { r in CollectionDetail(route: r, model: model) }
         }
         .actionSheets($sheet)
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .task { if !FolderStore.shared.loaded { await FolderStore.shared.load() } }
         .task { await ClipSearch.warm() }   // load the sentence model while the person starts typing
-        .onAppear { withAnimation(.snappy(duration: 0.25)) { barShown = true } }
         .task {
             focused = true
             async let c = try? ImmichClient.shared.cities()
@@ -131,69 +133,6 @@ struct SearchView: View {
             if Task.isCancelled { return }
             await run()
         }
-    }
-
-    // MARK: Suchleiste
-
-    private var searchBar: some View {
-        HStack(spacing: focused ? 9 : 12) {
-            // back to the tab Search was opened from (hidden while typing, like Photos)
-            if !focused {
-                Button { dismiss() } label: {
-                    Image(systemName: app.tab == .library ? "photo.on.rectangle.angled" : "square.stack.fill")
-                        .font(.system(size: 19)).foregroundStyle(.primary).frame(width: 48, height: 48).contentShape(.rect)
-                }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .transition(.scale.combined(with: .opacity))
-            }
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                ForEach(tokens) { t in
-                    Button { withAnimation(.snappy) { tokens.removeAll { $0 == t } } } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: t.icon).font(.system(size: 12))
-                            // ab drei Kärtchen nur noch das Symbol, sonst passt das Tippfeld nicht mehr
-                            if tokens.count < 3 { Text(t.title).font(.system(size: 15, weight: .semibold)).lineLimit(1) }
-                        }
-                        .fixedSize()
-                        .padding(.horizontal, 9).frame(height: 30)
-                        .background(Capsule().fill(Color.blue.opacity(0.35)))
-                    }
-                    .buttonStyle(.plain)
-                }
-                TextField(tokens.isEmpty ? String(localized: "Search your library…") : "", text: $query)
-                    .focused($focused)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
-                    .frame(minWidth: 50)
-                    .onSubmit { remember() }
-                    .onKeyPress(.delete) {
-                        // wie Apple: Löschen im leeren Feld entfernt das letzte Kärtchen
-                        guard query.isEmpty, !tokens.isEmpty else { return .ignored }
-                        _ = withAnimation(.snappy) { tokens.removeLast() }; return .handled
-                    }
-                if active {
-                    // Suchbegriff löschen und gleich weitertippen (GitHub #49): große Trefferfläche, sonst nahm auf dem
-                    // iPhone die Glasfläche drumherum den Fingertipp
-                    Button { query = ""; tokens = []; focused = true } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            .frame(width: 44, height: 48).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, -12)
-                    .accessibilityLabel(String(localized: "Löschen"))
-                }
-            }
-            .padding(.horizontal, 16).frame(height: 48)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary).frame(width: 48, height: 48).contentShape(.rect)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-        }
-        // Photos: 8 pt from the sides above the keyboard, 28 pt when it is down
-        .padding(.horizontal, focused ? 8 : 28).padding(.bottom, focused ? 8 : 0)
-        .animation(.snappy(duration: 0.25), value: focused)
     }
 
     // MARK: Startseite (leeres Feld)

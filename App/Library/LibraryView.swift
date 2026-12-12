@@ -176,28 +176,24 @@ struct LibraryHeader: View {
                         }
                         .padding(.horizontal, 4)
                         .glassEffect(.regular.interactive(), in: .capsule)
-                        Button { withAnimation(.snappy) { app.endSelection() } } label: {
-                            Image(systemName: "xmark").font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(.primary).frame(width: 46, height: 46).contentShape(.rect)
-                        }
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        Button(role: .close) { withAnimation(.snappy) { app.endSelection() } }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.circle)
+                            .controlSize(.large)
                     } else {
+                        // the system's glass buttons (iOS 26), like Photos' own header
                         Menu { libraryMenu } label: {
                             Image(systemName: "line.3.horizontal.decrease")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(app.libraryCustomized ? Color.black : Color.primary)
-                                .frame(width: 44, height: 44)
-                                .background { if app.libraryCustomized { Circle().fill(.blue).padding(3) } }
-                        }
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        Button { withAnimation(.snappy) { app.selecting = true } } label: {
-                            Text(String(localized: "Auswählen"))
                                 .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 18)
-                                .frame(height: 44)
+                                .frame(width: 30, height: 32)
                         }
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .tint(app.libraryCustomized ? .blue : nil)
+                        Button(String(localized: "Auswählen")) { withAnimation(.snappy) { app.selecting = true } }
+                            .font(.system(size: 17, weight: .semibold))
+                            .buttonStyle(.glass)
+                            .controlSize(.large)
                     }
                 }
             }

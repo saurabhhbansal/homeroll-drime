@@ -136,10 +136,10 @@ struct CollectionsView: View {
                 if reordering { reorderList.transition(.opacity) } else { sectionsScroll.transition(.opacity) }
             }
             .background(Color.appBackground)
-            .overlay(alignment: .top) {
-                header.padding(.bottom, 26).background(alignment: .top) { TopBlur() }
-            }
-            .toolbar(.hidden, for: .navigationBar)
+            // the system's large title and toolbar buttons (Liquid Glass, scroll edge effect) – no hand-made header
+            .navigationTitle(String(localized: "Sammlungen"))
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar { headerItems }
             .navigationDestination(for: CollectionRoute.self) { r in
                 if r == .allPinned { PinnedScreen(items: PinItem.parse(pinnedRaw), model: model) }
                 else { CollectionDetail(route: r, model: model) }
@@ -183,7 +183,6 @@ struct CollectionsView: View {
     private var sectionsScroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                Color.clear.frame(height: 64)
                 ForEach(order, id: \.self) { sec in sectionView(sec) }
                 // like Photos: a blue "Reorder" at the end of the page
                 Button(String(localized: "Neu anordnen")) { startReorder() }
@@ -250,23 +249,15 @@ struct CollectionsView: View {
 
     // MARK: Kopf
 
-    private var header: some View {
-        HStack(alignment: .top) {
-            Text(String(localized: "Sammlungen")).font(.system(size: 34, weight: .bold))
-            Spacer()
-            if reordering {
-                // "…" and the avatar merge into one blue ✓ that ends reordering
-                Button { endReorder() } label: {
-                    Image(systemName: "checkmark").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 44, height: 44).contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.tint(.blue).interactive(), in: .circle)
-                .accessibilityLabel(String(localized: "Fertig"))
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
-            } else {
-                HStack(spacing: 12) {
-                    Menu {
+    @ToolbarContentBuilder private var headerItems: some ToolbarContent {
+        if reordering {
+            // "…" and the avatar give way to one ✓ that ends reordering, like Photos
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .confirm) { endReorder() }
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
                         Section {
                             // like Photos: a palette that shows the current layout and keeps the menu open
                             Picker(String(localized: "Layout"), selection: Binding(get: { cardSize },
@@ -284,21 +275,18 @@ struct CollectionsView: View {
                         }
                         Divider()
                         Button(String(localized: "Neu anordnen")) { startReorder() }
-                    } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(.primary).frame(width: 44, height: 44).contentShape(.rect)
-                    }
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
-                    Button { showAccount = true } label: { AccountAvatar(name: model.userName, size: 44) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Account"))
+                } label: {
+                    Label(String(localized: "More"), systemImage: "ellipsis")
                 }
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            // like Photos: the avatar opens an account sheet (counts, settings, sign out), not a menu
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showAccount = true } label: { AccountAvatar(name: model.userName, size: 34) }
+                    .accessibilityLabel(String(localized: "Account"))
+            }
+            .sharedBackgroundVisibility(.hidden)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
     }
 
     // MARK: Abschnitts-Gerüst (einklappbar wie in Fotos)

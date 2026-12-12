@@ -13,6 +13,9 @@ final class VisionIndexer {
 
     /// Analyzed / analyzable items in the current library (for Settings).
     private(set) var analyzed = 0
+    /// Of those, the photos in this iPhone's Photos library (the rest only live in Drime)
+    private(set) var localTotal = 0
+    private(set) var localAnalyzed = 0
     private(set) var total = 0
     private(set) var running = false
     /// Bumped while a run makes progress so open search results can refresh.
@@ -175,6 +178,9 @@ final class VisionIndexer {
         let ids = PhotoIndex.shared.items.keys.filter { !hidden.contains($0) }
         total = ids.count
         analyzed = ids.filter { VisionStore.shared.isDone($0) }.count
+        let local = ids.filter { PhotoIndex.shared.items[$0]?.isLocal == true }
+        localTotal = local.count
+        localAnalyzed = local.filter { VisionStore.shared.isDone($0) }.count
         writeStatus()
     }
 

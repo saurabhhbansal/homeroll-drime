@@ -80,6 +80,18 @@ Swift 5 language mode. `simctl privacy grant` doesn't give full photo access on 
 - Live Drime: upload/dedupe/verify/multipart/metadata; analysis copy round trip (7 365 and 30 000 photos;
   vectors survive 8-bit packing with cosine ≥ 0.9996).
 
+## Since v2 (12 Dec)
+
+- GitHub issues #1–#4 addressed: Drime files that are another form of an iPhone photo (edited/converted by Drime's
+  app, `IMG_E1234`, HEIC→JPG; same stem + same capture moment) are matched to it (`BackupRecord.alternates`), so
+  they no longer show twice or cause the original to upload again; photos Drime has only in another form are kept
+  as backed up but never freed (`alternateOnly`). Backup status separates new originals from Live Photo motion /
+  edits. Settings totals explained (analysis: whole library / this iPhone / only in Drime; offline previews counted
+  among items not on the iPhone only).
+- Free Up Space keeps a small 540p copy of each video (`VideoCopies`, toggle in Settings) and only removes an item
+  once its thumbnail and preview are stored; videos stream from Drime when online, the small copy plays offline.
+- `CLAUDE.md`: the rule that updates must keep the owner's data.
+
 ## Open items (next steps)
 
 1. **People shows no person in the simulator test** (summary: 30 analyzed, 5 faces, 0 people). The face model

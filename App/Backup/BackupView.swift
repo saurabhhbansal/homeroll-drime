@@ -92,7 +92,9 @@ struct BackupView: View {
     }
     private var subtitle: String {
         var parts: [String] = []
-        if engine.uploaded > 0 { parts.append(String(localized: "\(engine.uploaded) hochgeladen")) }
+        // originals Drime did not have vs. only a Live Photo's motion / an edit of a photo already there
+        if engine.uploadedOriginals > 0 { parts.append(String(localized: "\(engine.uploadedOriginals) new originals")) }
+        if engine.uploadedCompanions > 0 { parts.append(String(localized: "\(engine.uploadedCompanions) Live Photo videos or edits")) }
         if engine.duplicates > 0 { parts.append(String(localized: "\(engine.duplicates) schon da")) }
         if engine.failed > 0 { parts.append(String(localized: "\(engine.failed) fehlgeschlagen")) }
         if parts.isEmpty, let l = engine.lastRun { parts.append(String(localized: "Zuletzt \(l.formatted(.relative(presentation: .named).locale(.autoupdatingCurrent)))")) }
@@ -124,7 +126,7 @@ private struct OfflineSection: View {
             }
             Button(String(localized: "Offline-Speicher leeren"), role: .destructive) { confirmClear = true }
         } header: { Text(String(localized: "Ohne Internet")) } footer: {
-            Text(String(localized: "Ohne Verbindung zum Server siehst du alle Fotos als Vorschau; Videos und Originale brauchen den Server. Kleine Vorschauen sind für das Raster, große für die Einzelansicht. Geladen wird nur im WLAN, und das iPhone behält mindestens 10 GB frei."))
+            Text(String(localized: "Counted among the items that are not in this iPhone’s Photos library – removed by Free Up Space or only in Drime. Photos on the iPhone need no stored preview. Small previews are for the grid, large ones for the single view; each item counts once per size. Loaded on Wi-Fi only, and the iPhone keeps at least 10 GB free."))
         }
         .confirmationDialog(String(localized: "Gespeicherte Vorschauen löschen?"), isPresented: $confirmClear, titleVisibility: .visible) {
             Button(String(localized: "Löschen"), role: .destructive) { sync.stop(); OfflineStore.shared.clear(); sync.refreshStats() }
@@ -157,6 +159,14 @@ private struct AnalysisSection: View {
                         if indexer.running { ProgressView().controlSize(.mini) }
                         Text(String(localized: "\(indexer.analyzed.formatted()) of \(indexer.total.formatted())")).monospacedDigit()
                     }
+                }
+                // what the total is made of: the whole library = this iPhone + what only Drime has
+                LabeledContent(String(localized: "On This iPhone")) {
+                    Text(String(localized: "\(indexer.localAnalyzed.formatted()) of \(indexer.localTotal.formatted())")).monospacedDigit()
+                }
+                LabeledContent(String(localized: "Only in Drime")) {
+                    Text(String(localized: "\((indexer.analyzed - indexer.localAnalyzed).formatted()) of \((indexer.total - indexer.localTotal).formatted())"))
+                        .monospacedDigit()
                 }
             }
         } header: { Text(String(localized: "On-Device Search")) } footer: {

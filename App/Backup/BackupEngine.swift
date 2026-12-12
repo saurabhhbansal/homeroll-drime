@@ -64,6 +64,10 @@ final class BackupEngine {
     var finished = 0
     var uploaded = 0
     var duplicates = 0
+    /// What "uploaded" was made of in the last run: originals Drime did not have vs. only a Live Photo's motion
+    /// or an edited version of a photo whose original was already there.
+    var uploadedOriginals = 0
+    var uploadedCompanions = 0
     var failed = 0
     var current = ""
     var problems: [String] = []
@@ -197,6 +201,7 @@ final class BackupEngine {
     func run() async {
         guard !running, !paused, enabled, connected else { return }
         problems = []; total = 0; finished = 0; uploaded = 0; duplicates = 0; failed = 0; current = ""
+        uploadedOriginals = 0; uploadedCompanions = 0
         phase = .scanning
         DrimeAPI.shared.allowsCellular = !wifiOnly
         let auth = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -345,6 +350,10 @@ final class BackupEngine {
         r.editedModified = edited != nil ? r.modified : nil
         r.verified = photo.verified
         Ledger.shared.save(r)
+        if photo.isNew { uploadedOriginals += 1 } else if live?.isNew == true || edited?.isNew == true { uploadedCompanions += 1 }
+        if photo.isNew || live?.isNew == true || edited?.isNew == true {
+            Log.note("backup: sent \(photo.isNew ? "original" : "") \(live?.isNew == true ? "live-motion" : "") \(edited?.isNew == true ? "edit" : "")")
+        }
         return photo.isNew || live?.isNew == true || edited?.isNew == true
     }
 
@@ -368,6 +377,7 @@ final class BackupEngine {
         if let old = r.editedEntryID, old != sent.entry.id { try? await DrimeAPI.shared.trash([old]) }
         r.editedEntryID = sent.entry.id; r.editedEntryHash = sent.entry.hash; r.editedModified = mod; r.modified = mod
         Ledger.shared.save(r)
+        if sent.isNew { uploadedCompanions += 1 }
         return sent.isNew
     }
 
@@ -486,6 +496,7 @@ final class BackupEngine {
         Ledger.shared.replaceCloud(items)
         lastListing = Date(); UserDefaults.standard.set(lastListing, forKey: "backup.lastListing")
         await matchByNameAndSize(items)
+        await matchAlternates(items)
         PhotoIndex.shared.ledgerChanged()
         current = ""
     }
@@ -525,6 +536,70 @@ final class BackupEngine {
             return out
         }.value
         for r in found { Ledger.shared.save(r) }
+    }
+
+    /// Drime files that are an iPhone photo in another form – same name stem (IMG_E1234 → IMG_1234, any extension)
+    /// and taken at the same moment (whole-hour offsets allowed: some uploaders store local time as UTC) – belong to
+    /// that photo. Without this they showed as a second item, and the photo's original was uploaded again.
+    private func matchAlternates(_ items: [CloudItem]) async {
+        let claimed = Ledger.shared.claimedEntries
+        let loose = items.filter { !claimed.contains($0.entryID) && $0.captured != nil }
+        guard !loose.isEmpty else { return }
+        let records = Ledger.shared.records
+        let found = await Task.detached(priority: .utility) { () -> [String: [Int64]] in
+            var byStem: [String: [CloudItem]] = [:]
+            for c in loose { byStem[Self.stem(c.name), default: []].append(c) }
+            var out: [String: [Int64]] = [:]
+            var used = Set<Int64>()
+            PHAsset.fetchAssets(with: PhotoIndex.fetchOptions(hidden: true)).enumerateObjects { a, _, _ in
+                guard let taken = a.creationDate else { return }
+                autoreleasepool {
+                    let res = PHAssetResource.assetResources(for: a)
+                    let mainType: PHAssetResourceType = a.mediaType == .video ? .video : .photo
+                    guard let main = res.first(where: { $0.type == mainType }),
+                          let candidates = byStem[Self.stem(main.originalFilename)] else { return }
+                    for c in candidates where !used.contains(c.entryID) && Self.sameMoment(taken, c.captured!) {
+                        // a photo's alternates are pictures, a video's are videos (a Live Photo's motion is matched separately)
+                        let isLiveMotion = c.isVideo && a.mediaType == .image && a.mediaSubtypes.contains(.photoLive)
+                        guard c.isVideo == (a.mediaType == .video) || isLiveMotion else { continue }
+                        out[a.localIdentifier, default: []].append(c.entryID); used.insert(c.entryID)
+                    }
+                }
+            }
+            return out
+        }.value
+        guard !found.isEmpty else { return }
+        var claimedNow = 0, alternateOnly = 0
+        for (lid, ids) in found {
+            if var r = records[lid] ?? Ledger.shared.record(local: lid) {
+                r.alternates = Array(Set((r.alternates ?? []) + ids)); Ledger.shared.save(r); claimedNow += ids.count
+            } else if let c = items.first(where: { $0.entryID == ids[0] }),
+                      let a = PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject {
+                // Drime has this photo only in another form: count it as backed up, don't upload the original again
+                var r = BackupRecord(localID: lid, assetID: PhotoIndex.assetID(forLocal: lid),
+                                     modified: (a.modificationDate ?? a.creationDate ?? Date()).timeIntervalSince1970,
+                                     entryID: c.entryID, entryHash: c.hash, sha256: nil, size: c.size, name: c.name)
+                r.alternates = Array(ids.dropFirst()); r.alternateOnly = true
+                Ledger.shared.save(r); claimedNow += ids.count; alternateOnly += 1
+            }
+        }
+        Log.note("reconcile: \(claimedNow) Drime files matched as another form of an iPhone photo (\(alternateOnly) without the original)")
+    }
+
+    /// "IMG_E1234.JPG" / "img_1234 (1).heic" → "img_1234"
+    nonisolated static func stem(_ name: String) -> String {
+        var s = (name as NSString).deletingPathExtension.lowercased()
+        if let r = s.range(of: #" \(\d+\)$"#, options: .regularExpression) { s.removeSubrange(r) }
+        if s.hasPrefix("img_e"), s.dropFirst(5).allSatisfy(\.isNumber) { s = "img_" + s.dropFirst(5) }
+        return s
+    }
+
+    /// Same capture moment within 2 s, allowing a whole-hour time-zone shift of up to 14 h.
+    nonisolated static func sameMoment(_ a: Date, _ b: Date) -> Bool {
+        let d = abs(a.timeIntervalSince(b))
+        guard d <= 14 * 3600 + 2 else { return false }
+        let r = d.truncatingRemainder(dividingBy: 3600)
+        return r <= 2 || r >= 3598
     }
 
     // MARK: For the screens

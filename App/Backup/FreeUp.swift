@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import AVFoundation
 
 /// "Free Up Space" – like iCloud's "Optimize iPhone Storage": the original stays in Drime, the iPhone keeps a
 /// small and a screen-size preview so the library looks exactly the same; zooming, sharing or editing downloads the
@@ -24,6 +25,8 @@ final class FreeUp {
         fetched.enumerateObjects { a, _, _ in
             if days > 0, (a.creationDate ?? Date()) > limit { return }
             if keepFavorites, a.isFavorite { return }
+            // Drime holds another form of it only (edited/converted by Drime's app): the original can't be proven
+            if Ledger.shared.record(local: a.localIdentifier)?.alternateOnly == true { return }
             if !BackupEngine.shared.currentVersionBackedUp(a) { return }
             ok.append(a)
         }
@@ -54,7 +57,10 @@ final class FreeUp {
                 r.verified = true
                 Ledger.shared.save(r)
             }
-            await keepPreviews(a, r)
+            // nothing is removed unless its previews (and, for videos, the small copy if wanted) are really stored
+            guard await keepPreviews(a, r) else { return false }
+            if a.mediaType == .video, VideoCopies.enabled, let id = PhotoIndex.shared.id(forLocal: a.localIdentifier),
+               !(await VideoCopies.make(a, id: id)) { return false }
             return true
         } catch {
             return false
@@ -109,14 +115,16 @@ final class FreeUp {
     }
 
     /// Thumbnail and screen-size preview stay on the iPhone (like iCloud's optimized versions).
-    private func keepPreviews(_ a: PHAsset, _ r: BackupRecord) async {
-        guard let id = PhotoIndex.shared.id(forLocal: a.localIdentifier), let it = PhotoIndex.shared.item(id) else { return }
+    /// true when both are stored – without a thumbnail the item would show as an empty tile once the original is gone.
+    private func keepPreviews(_ a: PHAsset, _ r: BackupRecord) async -> Bool {
+        guard let id = PhotoIndex.shared.id(forLocal: a.localIdentifier), let it = PhotoIndex.shared.item(id) else { return false }
         ImageCache.shared.setHash(id, it.token, video: a.mediaType == .video)
         for (kind, size) in [(OfflineStore.Kind.thumbnail, ImmichClient.Size.thumbnail), (.preview, .preview)] where !OfflineStore.shared.has(kind, id) {
             if let img = await MediaSource.shared.image(id, size), let d = img.jpegData(compressionQuality: kind == .thumbnail ? 0.8 : 0.85) {
                 OfflineStore.shared.store(kind, id, d)
             }
         }
+        return OfflineStore.shared.has(.thumbnail, id) && OfflineStore.shared.has(.preview, id)
     }
 
     private static func snapshot(_ a: PHAsset, _ r: BackupRecord) -> ItemSnapshot {
@@ -148,6 +156,7 @@ struct FreeUpSection: View {
     @State private var free = FreeUp.shared
     @AppStorage("freeup.days") private var days = 30
     @AppStorage("freeup.keepFavorites") private var keepFavorites = true
+    @AppStorage(VideoCopies.key) private var videoCopies = true
     @State private var plan: FreeUp.Plan?
     @State private var optimize = OptimizeStorage.shared
 
@@ -178,6 +187,7 @@ struct FreeUpSection: View {
                 Text(String(localized: "1 Jahr")).tag(365); Text(String(localized: "Alle")).tag(0)
             }
             Toggle(String(localized: "Favoriten auf dem iPhone behalten"), isOn: $keepFavorites)
+            Toggle(String(localized: "Keep Small Video Copies"), isOn: $videoCopies)
             Button {
                 Task { plan = await free.plan(olderThan: days, keepFavorites: keepFavorites) }
             } label: {
@@ -210,5 +220,47 @@ struct FreeUpSection: View {
         guard let p = plan else { return "" }
         let size = ByteCountFormatter.string(fromByteCount: p.bytes, countStyle: .file)
         return String(localized: "\(p.assets.count) Objekte vom iPhone löschen (\(size))?")
+    }
+}
+
+
+/// Small copies of videos removed by Free Up Space (540p, a few MB per minute): they play without a connection;
+/// with one, the original streams from Drime. Kept with the backup ledger (Application Support, not a cache).
+enum VideoCopies {
+    static let key = "freeup.videoCopies"
+    static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+
+    static let dir: URL = {
+        let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Drime/video-copies", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        var u = d; var v = URLResourceValues(); v.isExcludedFromBackup = true; try? u.setResourceValues(v)
+        return d
+    }()
+
+    static func url(_ id: String) -> URL { dir.appendingPathComponent("\(id).mp4") }
+
+    /// Exports the small copy from the iPhone's video (never downloads from iCloud). true when it exists afterwards.
+    static func make(_ a: PHAsset, id: String) async -> Bool {
+        let out = url(id)
+        if FileManager.default.fileExists(atPath: out.path) { return true }
+        let o = PHVideoRequestOptions()
+        o.version = .current
+        o.deliveryMode = .mediumQualityFormat
+        o.isNetworkAccessAllowed = false
+        final class Box: @unchecked Sendable { let av: AVAsset?; init(_ av: AVAsset?) { self.av = av } }
+        let box: Box = await withCheckedContinuation { c in
+            PHImageManager.default().requestAVAsset(forVideo: a, options: o) { av, _, _ in c.resume(returning: Box(av)) }
+        }
+        guard let av = box.av, let session = AVAssetExportSession(asset: av, presetName: AVAssetExportPreset960x540) else { return false }
+        let tmp = dir.appendingPathComponent("\(id)-\(UUID().uuidString).mp4")
+        do {
+            try await session.export(to: tmp, as: .mp4)
+            try FileManager.default.moveItem(at: tmp, to: out)
+            return true
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+            return false
+        }
     }
 }

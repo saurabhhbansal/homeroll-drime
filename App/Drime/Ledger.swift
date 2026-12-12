@@ -40,6 +40,13 @@ struct BackupRecord: Codable, Sendable, Hashable {
     /// Removed from the iPhone by Free Up Space; shown from `snapshot` + Drime.
     var freed: Bool = false
     var snapshot: ItemSnapshot?
+    /// Other files in Drime that are this photo in another form (edited or converted by Drime's app,
+    /// "IMG_E1234", HEIC → JPG): shown as one item, never uploaded again.
+    /// Optional on purpose: records saved by earlier versions decode unchanged (new fields must stay optional).
+    var alternates: [Int64]? = nil
+    /// Drime holds only such another form, not these exact original bytes: kept as backed up (no re-upload),
+    /// but Free Up Space never removes it (it could not prove the original).
+    var alternateOnly: Bool? = nil
 }
 
 /// A media file in the Drime library folders (e.g. "Camera uploads"), from the last listing.
@@ -139,6 +146,7 @@ final class Ledger {
             s.insert(r.entryID)
             if let l = r.liveEntryID { s.insert(l) }
             if let e = r.editedEntryID { s.insert(e) }
+            for a in r.alternates ?? [] { s.insert(a) }
         }
         return s
     }

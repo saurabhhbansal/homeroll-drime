@@ -231,7 +231,10 @@ final class MediaSource: @unchecked Sendable {
             let ext = ((it.filename ?? "") as NSString).pathExtension
             let cached = originals.appendingPathComponent("\(hash).\(ext.isEmpty ? "mov" : ext)")
             if FileManager.default.fileExists(atPath: cached.path) { return AVURLAsset(url: cached) }
-            return stream(hash)
+            // the original streams from Drime when there is a connection; offline the small copy kept by Free Up plays
+            let small = VideoCopies.url(id)
+            if Connectivity.shared.serverOffline, FileManager.default.fileExists(atPath: small.path) { return AVURLAsset(url: small) }
+            return stream(hash) ?? (FileManager.default.fileExists(atPath: small.path) ? AVURLAsset(url: small) : nil)
         }
     }
 

@@ -36,6 +36,26 @@ struct CatalogItem: Sendable {
     var localID: String? { if case .local(let l) = source { return l }; return nil }
 }
 
+/// An iCloud Shared Album (view-only): shown under "Shared Albums", never part of the library – not in the
+/// timeline or its counts, never backed up, analysed or freed. Its items live in `PhotoIndex.sharedItems`.
+struct SharedAlbum: Sendable {
+    let id: String
+    /// the PHAssetCollection's localIdentifier
+    let localID: String
+    let title: String
+    /// item IDs, oldest first
+    let members: [String]
+    let start: Date?
+    let end: Date?
+}
+
+/// PhotoKit objects of the shared-album items (localIdentifier → asset): fetched once per build, so viewing them
+/// never depends on a fetch by identifier (which only searches the library).
+final class SharedAssets: @unchecked Sendable {
+    let map: [String: PHAsset]
+    init(_ map: [String: PHAsset] = [:]) { self.map = map }
+}
+
 /// The photo library the screens see: the iPhone's Photos library plus what lives only in Drime, with stable IDs.
 /// Built in the background (≈ 30 000 items in well under a second) and rebuilt when Photos or Drime change.
 @MainActor @Observable
@@ -50,6 +70,9 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     @ObservationIgnored private(set) var byLocal: [String: String] = [:]
     @ObservationIgnored private(set) var hiddenIDs: [String] = []
     @ObservationIgnored private(set) var tagged: [String: [String]] = [:]
+    /// Items of iCloud Shared Albums – looked up by ID only (viewer, album grid), never listed with the library.
+    @ObservationIgnored private(set) var sharedItems: [String: CatalogItem] = [:]
+    @ObservationIgnored private(set) var sharedAlbums: [SharedAlbum] = []
     /// Bumped on every finished build (observed by RootView → timeline reload).
     private(set) var version = 0
     private(set) var ready = false
@@ -113,7 +136,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                 Self.build(canRead: canRead, records: records, cloud: cloud, claimed: claimed,
                            ratios: ratios, favorites: favorites)
             }.value
-            MediaSource.shared.update(built.items)
+            MediaSource.shared.update(built.items, shared: built.shared, sharedAssets: built.sharedAssets)
             CloudThumbs.shared.set(Dictionary(cloud.values.compactMap { c in c.thumbnail.map { (c.entryID, $0) } },
                                               uniquingKeysWith: { a, _ in a }))
             self.items = built.items
@@ -122,9 +145,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             self.byLocal = built.byLocal
             self.hiddenIDs = built.hidden
             self.tagged = built.tags
+            self.sharedItems = built.shared
+            self.sharedAlbums = built.sharedAlbums
             self.builtLedger = revision
             self.ready = true
-            Log.note("index built: auth=\(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue) canRead=\(canRead) items=\(built.items.count) months=\(built.months.count) hidden=\(built.hidden.count)")
+            Log.note("index built: auth=\(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue) canRead=\(canRead) items=\(built.items.count) months=\(built.months.count) hidden=\(built.hidden.count) sharedAlbums=\(built.sharedAlbums.count) sharedItems=\(built.shared.count)")
             self.version += 1
         }
     }
@@ -137,6 +162,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
 
     func item(_ id: String) -> CatalogItem? { items[id] }
     func id(forLocal lid: String) -> String? { byLocal[lid] }
+    /// Library item or, failing that, an item of a shared album (screens that show one photo or one album).
+    func anyItem(_ id: String) -> CatalogItem? { items[id] ?? sharedItems[id] }
+    /// In an iCloud Shared Album (read-only: PhotoKit cannot change or delete it).
+    func isShared(_ id: String) -> Bool { items[id] == nil && sharedItems[id] != nil }
+    func sharedAlbum(_ id: String) -> SharedAlbum? { sharedAlbums.first { $0.id == id } }
 
     func localAsset(_ id: String) -> PHAsset? {
         guard let lid = items[id]?.localID ?? Ledger.shared.byAsset[id] else { return nil }
@@ -152,6 +182,9 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         var byLocal: [String: String] = [:]
         var hidden: [String] = []
         var tags: [String: [String]] = [:]
+        var shared: [String: CatalogItem] = [:]
+        var sharedAlbums: [SharedAlbum] = []
+        var sharedAssets = SharedAssets()
     }
 
     nonisolated static func fetchOptions(hidden: Bool) -> PHFetchOptions {
@@ -205,6 +238,63 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         return t.map { tagPrefix + $0 }
     }
 
+    /// Catalog row of a PhotoKit asset (library or shared album).
+    nonisolated static func localItem(_ a: PHAsset, id: String, record rec: BackupRecord?, tags: [String]) -> CatalogItem {
+        let lid = a.localIdentifier
+        let taken = a.creationDate ?? a.modificationDate ?? Date(timeIntervalSince1970: 0)
+        let offset = TimeZone.current.secondsFromGMT(for: taken)
+        let video = a.mediaType == .video
+        let w = a.pixelWidth, h = a.pixelHeight
+        let live = a.mediaSubtypes.contains(.photoLive)
+        let loc = a.location?.coordinate
+        let asset = Asset(id: id, isImage: !video, isFavorite: a.isFavorite,
+                          date: taken.addingTimeInterval(TimeInterval(offset)),
+                          ratio: w > 0 && h > 0 ? Double(w) / Double(h) : 1,
+                          durationMs: video ? Int(a.duration * 1000) : nil,
+                          livePhotoVideoId: live ? "live-\(id)" : nil, city: nil, country: nil,
+                          addedAt: nil, ownerId: nil, isHidden: a.isHidden)
+        return CatalogItem(asset: asset, source: .local(lid),
+                           token: token(modified: (a.modificationDate ?? taken).timeIntervalSince1970),
+                           taken: taken, offset: offset, width: w, height: h,
+                           latitude: loc?.latitude, longitude: loc?.longitude, filename: rec?.name,
+                           size: rec?.size, mime: nil, entryID: rec?.entryID, entryHash: rec?.entryHash,
+                           liveHash: rec?.liveEntryHash, tags: tags)
+    }
+
+    /// iCloud Shared Albums: their items get catalog rows (thumbnails, viewer) in a map of their own – not in
+    /// `items`, `months`, the hidden list or the tags, so the library, backup, analysis and Free Up never see them.
+    /// One fetch per album per build; shared albums are small.
+    nonisolated static func buildShared(library: [String: CatalogItem], byLocal: [String: String])
+        -> (items: [String: CatalogItem], albums: [SharedAlbum], assets: SharedAssets) {
+        var items: [String: CatalogItem] = [:]
+        var albums: [SharedAlbum] = []
+        var assets: [String: PHAsset] = [:]
+        PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumCloudShared, options: nil).enumerateObjects { c, _, _ in
+            var members: [String] = []
+            var seen = Set<String>()
+            PHAsset.fetchAssets(in: c, options: nil).enumerateObjects { a, _, _ in
+                autoreleasepool {
+                    guard a.mediaType == .image || a.mediaType == .video else { return }
+                    let lid = a.localIdentifier
+                    let id = assetID(forLocal: lid)
+                    // an ID the library already uses stays the library's
+                    guard library[id] == nil, byLocal[lid] == nil else { return }
+                    if items[id] == nil {
+                        items[id] = localItem(a, id: id, record: nil, tags: [])
+                        assets[lid] = a
+                    }
+                    if seen.insert(id).inserted { members.append(id) }
+                }
+            }
+            members.sort { (items[$0]!.taken, $0) < (items[$1]!.taken, $1) }
+            let first = members.first.flatMap { items[$0]?.taken }, last = members.last.flatMap { items[$0]?.taken }
+            albums.append(SharedAlbum(id: "album-" + assetID(forLocal: c.localIdentifier), localID: c.localIdentifier,
+                                      title: c.localizedTitle ?? "", members: members,
+                                      start: c.startDate ?? first, end: c.endDate ?? last))
+        }
+        return (items, albums, SharedAssets(assets))
+    }
+
     nonisolated static func build(canRead: Bool, records: [String: BackupRecord], cloud: [Int64: CloudItem],
                                   claimed: Set<Int64>, ratios: [String: Double], favorites: [String: Bool]) -> Built {
         var b = Built()
@@ -222,29 +312,14 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             let result = PHAsset.fetchAssets(with: fetchOptions(hidden: true))
             result.enumerateObjects { a, _, _ in
                 autoreleasepool {
+                    // never part of the library (the shared albums below list them)
+                    if a.sourceType.contains(.typeCloudShared) { return }
                     let lid = a.localIdentifier
                     present.insert(lid)
                     let id = records[lid]?.assetID ?? assetID(forLocal: lid)
-                    let taken = a.creationDate ?? a.modificationDate ?? Date(timeIntervalSince1970: 0)
-                    let offset = TimeZone.current.secondsFromGMT(for: taken)
-                    let video = a.mediaType == .video
-                    let w = a.pixelWidth, h = a.pixelHeight
-                    let live = a.mediaSubtypes.contains(.photoLive)
-                    let loc = a.location?.coordinate
-                    let asset = Asset(id: id, isImage: !video, isFavorite: a.isFavorite,
-                                      date: taken.addingTimeInterval(TimeInterval(offset)),
-                                      ratio: w > 0 && h > 0 ? Double(w) / Double(h) : 1,
-                                      durationMs: video ? Int(a.duration * 1000) : nil,
-                                      livePhotoVideoId: live ? "live-\(id)" : nil, city: nil, country: nil,
-                                      addedAt: nil, ownerId: nil, isHidden: a.isHidden)
                     let rec = records[lid]
-                    add(CatalogItem(asset: asset, source: .local(lid),
-                                    token: token(modified: (a.modificationDate ?? taken).timeIntervalSince1970),
-                                    taken: taken, offset: offset, width: w, height: h,
-                                    latitude: loc?.latitude, longitude: loc?.longitude, filename: rec?.name,
-                                    size: rec?.size, mime: nil, entryID: rec?.entryID, entryHash: rec?.entryHash,
-                                    liveHash: rec?.liveEntryHash,
-                                    tags: tags(a, selfies: selfies, animated: animated, raw: raw)), hidden: a.isHidden)
+                    add(localItem(a, id: id, record: rec, tags: tags(a, selfies: selfies, animated: animated, raw: raw)),
+                        hidden: a.isHidden)
                     b.byLocal[lid] = id
                 }
             }
@@ -286,6 +361,10 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             add(CatalogItem(asset: asset, source: .cloud(c.entryID), token: "~c\(c.entryID)", taken: taken, offset: offset,
                             width: 0, height: 0, latitude: nil, longitude: nil, filename: c.name, size: c.size, mime: c.mime,
                             entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t), hidden: false)
+        }
+        if canRead {
+            let shared = buildShared(library: b.items, byLocal: b.byLocal)
+            b.shared = shared.items; b.sharedAlbums = shared.albums; b.sharedAssets = shared.assets
         }
         for (k, ids) in b.months {
             let sorted = ids.sorted { (b.items[$0]!.asset.date, $0) < (b.items[$1]!.asset.date, $1) }

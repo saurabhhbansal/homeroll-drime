@@ -275,6 +275,8 @@ final class BackupEngine {
         var out: [Pending] = []
         let ledger = Ledger.shared
         PHAsset.fetchAssets(with: o).enumerateObjects { a, _, _ in
+            // iCloud Shared Albums are other people's photos, never backed up (a library fetch has none; belt and braces)
+            if a.sourceType.contains(.typeCloudShared) { return }
             let lid = a.localIdentifier
             let video = a.mediaType == .video
             guard let r = ledger.record(local: lid) else { out.append(Pending(lid: lid, video: video, edited: false)); return }

@@ -195,11 +195,21 @@ final class VisionIndexer {
                                 "facesWithVectors": all.filter { $0.face.embedding != nil }.count,
                                 "facesUsable": all.filter { $0.face.usable }.count,
                                 "faceQualities": all.map { "\($0.face.quality)/\($0.face.w)" }.joined(separator: " "),
-                                "faceModel": FaceEmbedder.shared == nil ? "missing" : (FaceEmbedder.shared!.works ? "ok" : "failed")]
+                                "faceModel": FaceEmbedder.shared == nil ? "missing" : (FaceEmbedder.shared!.works ? "ok" : "failed"),
+                                "faceSims": Self.pairwise(all.compactMap(\.face.embedding)),
+                                "facesInLibrary": all.filter { Self.library().contains($0.asset) }.count,
+                                "lastCluster": PeopleClusterer.lastNote]
         if let d = try? JSONSerialization.data(withJSONObject: s) {
             try? d.write(to: URL(fileURLWithPath: "/tmp/hr-analysis.json"), options: .atomic)
         }
         #endif
+    }
+
+    /// Cosine similarity of every pair (simulator diagnostics only).
+    static func pairwise(_ v: [[Float]]) -> String {
+        var out: [String] = []
+        for i in v.indices { for j in v.indices where j > i { out.append(String(format: "%.2f", FaceEmbedder.cosine(v[i], v[j]))) } }
+        return out.joined(separator: " ")
     }
 
     /// Content hash of the item's original (the key of the copy in Drime).

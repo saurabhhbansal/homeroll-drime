@@ -64,7 +64,15 @@ final class VisionIndexer {
     }
 
     /// App became active, the library changed, or the charger was plugged in.
+
     func kick() {
+        if UserDefaults.standard.integer(forKey: "analysis.faceAlignment") < AnalysisFile.faceAlignment {
+            UserDefaults.standard.set(AnalysisFile.faceAlignment, forKey: "analysis.faceAlignment")
+            if FaceStore.shared.faceCount > 0 {
+                FaceStore.shared.resetAutomaticGrouping()
+                Log.note("people: faces from the old alignment reset, analysed again")
+            }
+        }
         if observers.isEmpty {
             UIDevice.current.isBatteryMonitoringEnabled = true
             let nc = NotificationCenter.default
@@ -345,7 +353,7 @@ enum VisionSync {
             }
         }
         var adopted = 0
-        for (sha, list) in file.faces ?? [:] {
+        for (sha, list) in (file.faceAlignment ?? 1) >= AnalysisFile.faceAlignment ? (file.faces ?? [:]) : [:] {
             for id in bySHA[sha] ?? [] where faces.faces(of: id).allSatisfy({ $0.face.embedding == nil }) {
                 let records = list.enumerated().map { i, f in
                     FaceRecord(id: "\(id)#\(i)", asset: id,
@@ -391,7 +399,9 @@ enum VisionSync {
             let (packed, count) = try await Task.detached(priority: .utility) { () -> (Data, Int) in
                 var out = fromDrime
                 for (k, v) in mine { out.items[k] = v }
-                var faces = out.faces ?? [:]
+                // faces from the old alignment are dropped from the copy, this iPhone's new ones written
+                var faces = (out.faceAlignment ?? 1) >= AnalysisFile.faceAlignment ? (out.faces ?? [:]) : [:]
+                out.faceAlignment = AnalysisFile.faceAlignment
                 let store = FaceStore.shared
                 for (id, s) in ids {
                     let list = store.faces(of: id)

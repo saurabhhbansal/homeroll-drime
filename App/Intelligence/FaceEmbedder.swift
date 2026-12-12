@@ -71,22 +71,40 @@ final class FaceEmbedder: @unchecked Sendable {
     /// The five points of a face in pixel coordinates of the picture, origin bottom left (Vision and Core Image):
     /// image-left eye, image-right eye, nose tip, image-left and image-right mouth corner.
     static func points(_ f: VNFaceObservation, width: Int, height: Int) -> [CGPoint]? {
-        guard let l = f.landmarks else { return nil }
-        let size = CGSize(width: width, height: height)
+        let W = CGFloat(width), H = CGFloat(height), bb = f.boundingBox
+        // Landmark points are normalized to the face's bounding box (origin bottom left): map them into the picture
+        // ourselves (VNImagePointForFaceLandmarkPoint's formula) – pointsInImage gave rotated, far too small
+        // layouts on iOS, so the model saw a single eye instead of a face.
+        func img(_ p: CGPoint) -> CGPoint { CGPoint(x: (bb.minX + p.x * bb.width) * W, y: (bb.minY + p.y * bb.height) * H) }
         func centre(_ r: VNFaceLandmarkRegion2D?) -> CGPoint? {
             guard let r, r.pointCount > 0 else { return nil }
-            let p = r.pointsInImage(imageSize: size)
+            let p = r.normalizedPoints.map(img)
             return CGPoint(x: p.map(\.x).reduce(0, +) / CGFloat(p.count), y: p.map(\.y).reduce(0, +) / CGFloat(p.count))
         }
-        guard let e1 = centre(l.leftPupil) ?? centre(l.leftEye), let e2 = centre(l.rightPupil) ?? centre(l.rightEye),
-              let lips = l.outerLips, lips.pointCount >= 2 else { return nil }
-        let mouth = lips.pointsInImage(imageSize: size)
-        guard let m1 = mouth.min(by: { $0.x < $1.x }), let m2 = mouth.max(by: { $0.x < $1.x }) else { return nil }
-        // nose tip: the lowest point of the nose crest (Vision's y grows upwards), else the nose outline's centre
-        let nose = l.noseCrest.flatMap { r in r.pointsInImage(imageSize: size).min(by: { $0.y < $1.y }) } ?? centre(l.nose)
-        guard let n = nose else { return nil }
-        let eyes = [e1, e2].sorted { $0.x < $1.x }
-        return [eyes[0], eyes[1], n, m1, m2]
+        if let l = f.landmarks,
+           let e1 = centre(l.leftPupil) ?? centre(l.leftEye), let e2 = centre(l.rightPupil) ?? centre(l.rightEye),
+           let lips = l.outerLips, lips.pointCount >= 2 {
+            let mouth = lips.normalizedPoints.map(img)
+            if let m1 = mouth.min(by: { $0.x < $1.x }), let m2 = mouth.max(by: { $0.x < $1.x }),
+               let n = l.noseCrest.flatMap({ r in r.normalizedPoints.map(img).min(by: { $0.y < $1.y }) }) ?? centre(l.nose) {
+                let eyes = [e1, e2].sorted { $0.x < $1.x }
+                let pts = [eyes[0], eyes[1], n, m1, m2]
+                if plausible(pts, box: CGRect(x: bb.minX * W, y: bb.minY * H, width: bb.width * W, height: bb.height * H)) { return pts }
+            }
+        }
+        // No usable landmarks: the five points where they sit in a typical frontal face box
+        let fx: [CGFloat] = [0.31, 0.69, 0.50, 0.35, 0.65], fy: [CGFloat] = [0.40, 0.40, 0.60, 0.80, 0.80]   // from the top
+        return (0..<5).map { CGPoint(x: (bb.minX + fx[$0] * bb.width) * W, y: (bb.maxY - fy[$0] * bb.height) * H) }
+    }
+
+    /// Eyes a sensible distance apart, above the nose and the mouth, everything near the face box.
+    static func plausible(_ p: [CGPoint], box: CGRect) -> Bool {
+        let eyeDist = hypot(p[1].x - p[0].x, p[1].y - p[0].y)
+        guard eyeDist > box.width * 0.2, eyeDist < box.width * 0.8 else { return false }
+        let eyeY = (p[0].y + p[1].y) / 2, mouthY = (p[3].y + p[4].y) / 2
+        guard eyeY > p[2].y, p[2].y > mouthY else { return false }   // y grows upwards
+        let near = box.insetBy(dx: -box.width * 0.3, dy: -box.height * 0.3)
+        return p.allSatisfy { near.contains($0) }
     }
 
     /// Least-squares similarity transform (scale, rotation, shift) taking `src` onto `dst`.

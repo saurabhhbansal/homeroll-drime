@@ -6,6 +6,8 @@ import CryptoKit
 enum AnalysisFile {
     static let folderName = "HomeRoll Drime"
     static let fileName = "analysis-v1.lzfse"
+    /// Face alignment version: 2 = landmarks mapped from the face box (version 1 fed the model wrong crops).
+    static let faceAlignment = 2
 
     struct SyncFace: Codable, Sendable, Equatable {
         var x: Float, y: Float, w: Float, h: Float, q: Float
@@ -22,6 +24,9 @@ enum AnalysisFile {
         var people: [PersonRecord]?
         /// MobileCLIP picture vectors (CLIPEncoder.pack), base64
         var clip: [String: String]?
+        /// Face alignment the vectors were made with; files without it (version 1 alignment) carry unusable face
+        /// vectors and are not adopted for faces (labels, text and picture vectors still are).
+        var faceAlignment: Int?
     }
 
     static func pack(_ v: [Float]) -> String {

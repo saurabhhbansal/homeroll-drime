@@ -122,6 +122,21 @@ final class FaceStore: @unchecked Sendable {
 
     /// Analyzed before the face model was there: the faces need their identity vectors. (Faces the model already
     /// looked at without result – no landmarks found – are not tried again on every run.)
+    /// Faces were aligned wrongly before (the model saw an eye, not a face), so their vectors and the automatic
+    /// grouping are worthless: drop both and let the analysis run again for photos with faces. Kept: faces put
+    /// to a person by hand, "Not this person", and every named person.
+    func resetAutomaticGrouping() {
+        let changed = allFaces().map { r -> FaceRecord in
+            var r = r
+            r.face.embedding = nil; r.face.tried = nil
+            if !r.manual { r.person = nil }
+            return r
+        }
+        update(changed)
+        let used = Set(changed.compactMap(\.person))
+        removePeople(allPeople().filter { $0.name.isEmpty && !used.contains($0.id) }.map(\.id))
+    }
+
     func needsEmbedding(_ asset: String) -> Bool {
         lock.withLock {
             (byAsset[asset] ?? []).compactMap { faces[$0] }.contains { $0.face.embedding == nil && $0.face.wantsEmbedding && $0.face.tried != true }

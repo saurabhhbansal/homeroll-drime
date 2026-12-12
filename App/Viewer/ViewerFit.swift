@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Render transform about the screen centre, leaving UIKit zoom and paging at full size.
 struct PageFit: Equatable {

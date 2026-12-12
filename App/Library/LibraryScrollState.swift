@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// The header changes on a small scroll. The tabs fold after a deliberate pull toward
 /// older photos and stay folded until the grid settles back at the newest row.

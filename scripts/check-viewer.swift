@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 // Compile alongside ViewerFit.swift and LibraryScrollState.swift. Runs without a simulator.
 @main

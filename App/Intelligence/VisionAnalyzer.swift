@@ -63,6 +63,18 @@ enum VisionAnalyzer {
         return Output(analysis: a, faces: found, clip: clip?.embed(image: image))
     }
 
+    /// Faces only (detection, landmarks, identity vector) – for photos whose labels, text and picture vector are
+    /// already there and only the faces need their vectors again (a new face model or alignment). A fraction of
+    /// the full analysis: no classification, Live Text, codes, animals or picture vector.
+    static func faces(_ source: CGImage, orientation: CGImagePropertyOrientation = .up,
+                      embedder: FaceEmbedder? = FaceEmbedder.shared) throws -> [DetectedFace] {
+        let image = upright(source, orientation)
+        let faces = VNDetectFaceLandmarksRequest()
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
+        try handler.perform([faces])
+        return FaceEmbedder.faces(faces.results ?? [], in: image, embedder: embedder)
+    }
+
     /// The picture as it is seen (EXIF orientation applied), so face boxes and crops need no further turning.
     static func upright(_ cg: CGImage, _ o: CGImagePropertyOrientation) -> CGImage {
         guard o != .up else { return cg }

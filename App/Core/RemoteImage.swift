@@ -321,6 +321,10 @@ struct PersonThumb: View {
             .onReceive(NotificationCenter.default.publisher(for: .personThumbChanged)) { n in
                 if n.object as? String == id { reload += 1 }
             }
+            // a person without a face picture yet (named, faces still being recognised) gets one after grouping
+            .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in
+                if image == nil { reload += 1 }
+            }
             .task(id: "\(id)-\(reload)") {
                 let key = "person-\(id)"
                 if let c = ImageCache.shared.get(key) { image = c; return }

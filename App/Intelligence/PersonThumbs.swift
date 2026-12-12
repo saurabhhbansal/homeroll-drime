@@ -12,6 +12,12 @@ enum PersonThumbs {
 
     /// `visible`: the photos still in the library (a deleted photo's face is not shown).
     static func jpeg(_ person: String, visible: Set<String>? = nil) async -> Data? {
+        // the linked contact's photo, when chosen as the person's picture (and Contacts may be read)
+        if ContactLinks.usesPhoto(person), let contact = ContactLinks.contact(for: person) {
+            let key = "\(person)|contact"
+            if let d = cache[key] { return d }
+            if let d = await ContactSearch.photo(contact) { cache[key] = d; return d }
+        }
         guard let f = FaceStore.shared.coverFace(person, visible: visible) ?? FaceStore.shared.coverFace(person) else { return nil }
         let key = "\(person)|\(f.id)"
         if let d = cache[key] { return d }

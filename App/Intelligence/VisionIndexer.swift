@@ -20,6 +20,12 @@ final class VisionIndexer {
     private(set) var running = false
     /// Bumped while a run makes progress so open search results can refresh.
     private(set) var revision = 0
+    /// Photos whose faces still need their identity vectors (People waits for them).
+    private(set) var facesDue = 0
+    /// The faces-only pass while it runs: photos done / photos in this pass.
+    private(set) var faceProgress: (done: Int, total: Int)?
+    /// People shown in Collections (enough photos, or named).
+    private(set) var peopleShown = 0
 
     var enabled = UserDefaults.standard.object(forKey: "analysis.enabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(enabled, forKey: "analysis.enabled"); enabled ? kick() : stop() }
@@ -108,19 +114,61 @@ final class VisionIndexer {
 
     // MARK: Run
 
+    /// Photos analysed on battery with the app open that only need their faces again (faces-only pass, about
+    /// 0.1–0.3 s each on the Neural Engine). The full analysis on battery stays at the recent 200.
+    static let facesOnlyBudget = 600
+
     private func run(background: Bool) async {
         guard enabled, !running, conditionsOK else { return }
         running = true
-        defer { running = false; refreshCounts() }
+        defer { running = false; faceProgress = nil; refreshCounts() }
         let everything = background || charging
-        var todo = candidates()
-        Log.note("analysis: \(todo.count) due, \(everything ? "all" : "recent only")")
+        let due = candidates()
+        // Photos analysed before that only need their face vectors again (new alignment, face model added later):
+        // a quick faces-only pass, first and also on battery, so People fills again without waiting for a night.
+        var quick = due.filter { Self.facesOnly($0.asset.id) }
+        let quickIDs = Set(quick.map(\.asset.id))
+        var todo = due.filter { !quickIDs.contains($0.asset.id) }
+        Log.note("analysis: \(due.count) due, \(quick.count) faces only, \(everything ? "all" : "recent only")")
         if !everything {
             // On battery with the app open: only what was taken lately (it is what people search for first).
             let recent = Date().addingTimeInterval(-30 * 86_400)
             todo = Array(todo.filter { $0.taken >= recent }.prefix(200))
+            quick = Array(quick.prefix(Self.facesOnlyBudget))
         }
         var done = 0, newFaces = 0
+
+        // 1. faces only
+        if !quick.isEmpty { faceProgress = (0, quick.count) }
+        var quickDone = 0, quickNew = 0
+        for it in quick {
+            if Task.isCancelled || !conditionsOK { break }
+            if !background, UIApplication.shared.applicationState != .active { break }
+            let id = it.asset.id
+            guard let picture = await Self.picture(it) else { failed.insert(id); continue }
+            let (image, orientation) = picture
+            let found = await Task.detached(priority: .utility) { try? VisionAnalyzer.faces(image, orientation: orientation) }.value
+            guard let found else { failed.insert(id); continue }
+            if found.isEmpty {
+                // no face this time (a smaller picture than before?): keep the faces and who they are, not again
+                FaceStore.shared.update(FaceStore.shared.faces(of: id).map { r -> FaceRecord in var r = r; r.face.tried = true; return r })
+            } else {
+                FaceStore.shared.put(asset: id, found)
+            }
+            // still without a vector (the model could not load): not again in this session
+            if FaceStore.shared.needsEmbedding(id) { failed.insert(id) }
+            if found.contains(where: \.usable) { quickNew += 1 }
+            quickDone += 1; done += 1; sinceExport += 1
+            faceProgress = (quickDone, quick.count)
+            // group as it goes, so the first people show up within a minute or two
+            if quickDone % 150 == 0, quickNew > 0 { await cluster(); quickNew = 0 }
+        }
+        if quickDone > 0 { Log.note("analysis: faces again for \(quickDone) of \(quick.count) photos") }
+        faceProgress = nil
+        if !(background && Task.isCancelled), quickNew > 0 || (quickDone > 0 && !clusteredOnce) { await cluster() }
+
+        // 2. the full analysis
+        var fullDone = 0
         for it in todo {
             if Task.isCancelled || !conditionsOK { break }
             if !background, UIApplication.shared.applicationState != .active { break }
@@ -138,17 +186,17 @@ final class VisionIndexer {
             if let v = result.clip { VisionStore.shared.putCLIP(id, CLIPEncoder.pack(v)) }
             FaceStore.shared.put(asset: id, faces)
             if faces.contains(where: \.usable) { newFaces += 1 }
-            done += 1; sinceExport += 1
-            if done <= 3 || !faces.isEmpty {
-                Log.note("analysis: photo \(done) of \(todo.count) took \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(image.width)×\(image.height) px, \(faces.count) faces")
+            done += 1; fullDone += 1; sinceExport += 1
+            if fullDone <= 3 || !faces.isEmpty {
+                Log.note("analysis: photo \(fullDone) of \(todo.count) took \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(image.width)×\(image.height) px, \(faces.count) faces")
             }
-            if done % 25 == 0 { refreshCounts(); revision += 1; Log.note("analysis: \(done) of \(todo.count)") }
-            if done % 500 == 0 { await cluster(); if await VisionSync.export() { sinceExport = 0 } }
+            if fullDone % 25 == 0 { refreshCounts(); revision += 1; Log.note("analysis: \(fullDone) of \(todo.count)") }
+            if fullDone % 500 == 0 { await cluster(); if await VisionSync.export() { sinceExport = 0 } }
         }
         // after an expired night run the rest waits for the next start (iOS wants the task to end quickly)
         if !(background && Task.isCancelled), newFaces > 0 || (done > 0 && !clusteredOnce) { await cluster() }
         if done > 0 { revision += 1 }
-        if sinceExport >= 100 || (done > 0 && todo.count == done) {
+        if sinceExport >= 100 || (done > 0 && todo.count + quick.count == done) {
             if await VisionSync.export() { sinceExport = 0 }
         }
         Log.note("analysis: \(done) new, \(VisionStore.shared.count) total")
@@ -163,17 +211,30 @@ final class VisionIndexer {
     }
 
     /// Group new faces into people (off the main thread). Faces of deleted or hidden photos take no part.
+    /// Collections and People reload their list afterwards (`peopleChanged`).
     private func cluster() async {
         clusteredOnce = true
         let library = Self.library()
-        let r = await Task.detached(priority: .utility) { PeopleClusterer.run(library: library) }.value
-        Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged")
+        let (r, removed) = await Task.detached(priority: .utility) { () -> (PeopleClusterer.Result, Int) in
+            let r = PeopleClusterer.run(library: library)
+            return (r, FaceStore.shared.removeEmptyUnnamedPeople())
+        }.value
+        Log.note("people: \(r.joined) joined, \(r.created) new, \(r.merged) merged, \(removed) empty removed")
+        refreshPeople()
         writeStatus()
+        NotificationCenter.default.post(name: .peopleChanged, object: nil)
     }
 
     /// The photos People counts: in the library and not hidden.
     static func library() -> Set<String> {
         Set(PhotoIndex.shared.items.keys).subtracting(PhotoIndex.shared.hiddenIDs)
+    }
+
+    /// Analysed already (labels, text, picture vector): only the faces need their identity vectors again, which the
+    /// faces-only pass does in a fraction of the time.
+    static func facesOnly(_ id: String) -> Bool {
+        guard FaceEmbedder.shared?.works ?? false, VisionStore.shared.isDone(id), FaceStore.shared.needsEmbedding(id) else { return false }
+        return VisionStore.shared.hasCLIP(id) || !(CLIPEncoder.shared?.imageWorks ?? false)
     }
 
     /// Not analyzed with the current analyzer, or analyzed before the face model (or the picture model) was there.
@@ -191,7 +252,18 @@ final class VisionIndexer {
         let local = ids.filter { PhotoIndex.shared.items[$0]?.isLocal == true }
         localTotal = local.count
         localAnalyzed = local.filter { VisionStore.shared.isDone($0) }.count
+        if FaceEmbedder.shared?.works ?? false {
+            let waiting = FaceStore.shared.assetsNeedingEmbedding()
+            facesDue = waiting.isEmpty ? 0 : ids.filter { waiting.contains($0) && !failed.contains($0) }.count
+        } else {
+            facesDue = 0
+        }
+        refreshPeople()
         writeStatus()
+    }
+
+    private func refreshPeople() {
+        peopleShown = FaceStore.shared.shown(withHidden: false, visible: Self.library()).count
     }
 
     /// Simulator smoke test: progress where the UI test can read it (it waits for the analysis instead of sleeping).
@@ -285,6 +357,11 @@ final class VisionIndexer {
     }
 }
 
+extension Notification.Name {
+    /// People were grouped again (new people, faces joined): lists of people reload.
+    static let peopleChanged = Notification.Name("peopleChanged")
+}
+
 /// Resumes a continuation once, whatever PhotoKit calls back.
 final class Once: @unchecked Sendable {
     private let lock = NSLock()
@@ -345,15 +422,18 @@ enum VisionSync {
         }
         let n = VisionStore.shared.merge(take)
         let faces = FaceStore.shared
+        // faces from an older alignment are not taken over, nor the unnamed people only they made up
+        let remoteFaces = (file.faceAlignment ?? 1) >= AnalysisFile.faceAlignment ? (file.faces ?? [:]) : [:]
+        let remoteUsed = Set(remoteFaces.values.flatMap { $0.compactMap(\.p) })
         for p in file.people ?? [] {
             if let mine = faces.person(p.id) {
                 if mine.name.isEmpty, !p.name.isEmpty { faces.updatePerson(p.id) { $0.name = p.name; $0.birthDate = $0.birthDate ?? p.birthDate } }
-            } else {
+            } else if !p.name.isEmpty || remoteUsed.contains(p.id) {
                 faces.save(p)
             }
         }
         var adopted = 0
-        for (sha, list) in (file.faceAlignment ?? 1) >= AnalysisFile.faceAlignment ? (file.faces ?? [:]) : [:] {
+        for (sha, list) in remoteFaces {
             for id in bySHA[sha] ?? [] where faces.faces(of: id).allSatisfy({ $0.face.embedding == nil }) {
                 let records = list.enumerated().map { i, f in
                     FaceRecord(id: "\(id)#\(i)", asset: id,

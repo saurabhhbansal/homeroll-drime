@@ -175,6 +175,8 @@ struct CollectionsView: View {
         }
         .onDisappear { if reordering { endReorder() } }
         .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in Task { await model.reloadAlbums() } }
+        // people found by the on-device analysis show up while the app is open
+        .onReceive(NotificationCenter.default.publisher(for: .peopleChanged)) { _ in Task { await model.reloadPeople() } }
         .onReceive(NotificationCenter.default.publisher(for: .notFeaturedChanged)) { _ in
             Task { await model.load(); await memories.rebuild(timeline: timeline, server: model.memories, force: true) }
         }
@@ -448,7 +450,7 @@ struct CollectionsView: View {
     @ViewBuilder private var peopleRow: some View {
         if model.people.isEmpty {
             EmptyCard(icon: "person.crop.circle", title: String(localized: "Noch keine Personen"),
-                      text: String(localized: "Personen erscheinen hier, sobald der Server Gesichter in deinen Fotos erkannt hat."))
+                      text: String(localized: "People appear here once this iPhone has recognised faces in your photos – mostly while it is charging."))
         } else { peopleList }
     }
 

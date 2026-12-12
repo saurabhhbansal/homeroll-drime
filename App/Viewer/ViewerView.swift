@@ -2,10 +2,33 @@ import SwiftUI
 import AVKit
 import MapKit
 
-/// Scale and offset of a page's photo (render transform about the screen centre; used while the info slides up)
+/// Render transform about the screen centre, leaving UIKit zoom and paging at full size.
 struct PageFit: Equatable {
     var scale: CGFloat = 1
     var offset: CGSize = .zero
+}
+
+/// Use the same resting frame for the loaded media, the flight to/from the grid and the info transition.
+private struct ViewerFit {
+    let screen: CGSize
+    let top: CGFloat
+    let bottom: CGFloat
+
+    func transform(ratio: CGFloat) -> PageFit {
+        let height = min(screen.height, screen.width / ratio)
+        let margin = (screen.height - height) / 2
+        // Leave an ordinary photo exactly where it is if it already clears both bars.
+        guard height > 0, bottom - top > 16, margin < top || margin < screen.height - bottom else { return PageFit() }
+        let scale = min(1, (bottom - top - 16) / height)  // 8 pt clear of each bar
+        return PageFit(scale: scale, offset: CGSize(width: 0, height: (top + bottom - screen.height) / 2))
+    }
+
+    func frame(ratio: CGFloat) -> CGRect {
+        let fit = transform(ratio: ratio)
+        let height = min(screen.height, screen.width / ratio) * fit.scale
+        return CGRect(x: (screen.width - height * ratio) / 2, y: (screen.height - height) / 2 + fit.offset.height,
+                      width: height * ratio, height: height)
+    }
 }
 
 /// Closes the editor the viewer shows in place (Photos fades it in and out instead of a slide-up cover).
@@ -54,6 +77,8 @@ struct ViewerView: View {
     @State private var safe = EdgeInsets()
     /// Top edge of the top bar = the safe area's top (measured; the proxy's insets are only the fallback)
     @State private var barTop: CGFloat = 0
+    @State private var barBottom: CGFloat = 0
+    @State private var stripTop: CGFloat = 0
     private var safeTop: CGFloat { barTop > 0 ? barTop : safe.top }
     /// Closing via back: the bars go at once (Photos: in one frame)
     @State private var closing = false
@@ -104,7 +129,7 @@ struct ViewerView: View {
             TabView(selection: $selection) {
                 ForEach(assets) { a in
                     let t = infoTransform(a)
-                    Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
+                    Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video, fit: fit(a),
                          live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero)
                         // info: full width, slid up above the info
                         .scaleEffect(t.scale)
@@ -187,7 +212,7 @@ struct ViewerView: View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
                 topBar(a)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { barTop = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barTop = $0.minY; barBottom = $0.maxY }
                 if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
             }
             .opacity(chrome ? Double(1 - info) : 0)
@@ -209,6 +234,7 @@ struct ViewerView: View {
                 }
                 bottomBar(a)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { stripTop = $0 }
         }
         .ignoresSafeArea(.keyboard)   // the caption field in the info must not lift the toolbar
         .transition(.opacity)
@@ -230,7 +256,7 @@ struct ViewerView: View {
     /// Where the photo and the info sit when the info is open: the photo full width, the info from about
     /// the middle of the screen; short photos sit centred above it, tall ones slide up behind the top edge.
     private func infoLayout(_ a: Asset) -> (photo: CGRect, panel: CGFloat) {
-        let w = screen.width, h = screen.width / ViewerRatio.of(a)
+        let w = screen.width, h = screen.width / ratio(a)
         let panel = (screen.height * 0.5).rounded()
         let y: CGFloat = safeTop + h <= panel
             ? safeTop + (panel - safeTop - h) / 2
@@ -313,18 +339,24 @@ struct ViewerView: View {
 
     // MARK: Geometry
 
-    /// Photo fitted to the whole screen (aspect fit) – what ZoomScroll shows at zoom 1. Like Photos the photo
-    /// always rests there; the bars lie over it and never move or shrink it.
-    private func fullRect(_ a: Asset) -> CGRect {
-        let ratio = ViewerRatio.of(a)
-        let fit = screen.width / max(1, screen.height) > ratio
-            ? CGSize(width: screen.height * ratio, height: screen.height)
-            : CGSize(width: screen.width, height: screen.width / ratio)
-        return CGRect(x: (screen.width - fit.width) / 2, y: (screen.height - fit.height) / 2, width: fit.width, height: fit.height)
+    private func ratio(_ a: Asset) -> CGFloat {
+        if video.id == a.id, let r = video.presentationRatio { return r }
+        return ViewerRatio.of(a)
     }
 
-    /// Where the photo rests on the screen: always the whole screen, bars shown or not
-    private func baseRect(_ a: Asset) -> CGRect { fullRect(a) }
+    private func fit(_ a: Asset) -> ViewerFit {
+        guard chrome, editing == nil, screen.height > screen.width else {
+            return ViewerFit(screen: screen, top: 0, bottom: screen.height)
+        }
+        // Reserve the extra rows per page, so the next video is already fitted during a swipe.
+        let live: CGFloat = a.isLivePhoto && a.isImage ? 42 : 0  // 8 spacing + 34 Live menu
+        let playback: CGFloat = a.isVideo && !(video.id == a.id && video.unplayable) ? 48 : 0
+        let top = barBottom > 0 ? barBottom : safeTop + 44
+        let bottom = stripTop > 0 ? stripTop : screen.height - safe.bottom - (assets.count > 1 || a.isVideo ? 92 : 42)
+        return ViewerFit(screen: screen, top: top + live, bottom: bottom - playback)
+    }
+
+    private func baseRect(_ a: Asset) -> CGRect { fit(a).frame(ratio: ratio(a)) }
 
     /// Page transform from the resting place towards the info layout (by `info`)
     private func infoTransform(_ a: Asset) -> PageFit {
@@ -575,6 +607,8 @@ struct ViewerView: View {
                     Image(systemName: "square.and.arrow.up").frame(width: 36, height: 36).contentShape(.rect)
                 }
                 .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
+                .accessibilityLabel(String(localized: "Teilen"))
+                .accessibilityIdentifier("viewer.share")
                 Spacer()
                 HStack(spacing: 2) {
                     // Tippfläche 44 × 52 (Apple: mindestens 44 pt), sonst traf man nur das 20-pt-Symbol
@@ -594,6 +628,7 @@ struct ViewerView: View {
                     .accessibilityLabel(analysis.hasLookUp(a.id) ? String(localized: "Info, Nachschlagen verfügbar") : String(localized: "Info"))
                     Button { openEditor(a) } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 48).contentShape(.rect) }
                         .accessibilityLabel(String(localized: "Bearbeiten"))
+                        .accessibilityIdentifier("viewer.edit")
                 }
                 .padding(.horizontal, 12).frame(height: 48)
                 .glassEffect(.regular.interactive(), in: .capsule)
@@ -662,6 +697,7 @@ private struct Page: View {
     let isCurrent: Bool
     @Binding var chrome: Bool
     let video: VideoState
+    let fit: ViewerFit
     let live: LiveMode
     let analysis: PhotoAnalysis
     var dragging = false
@@ -669,9 +705,9 @@ private struct Page: View {
     var body: some View {
         Group {
             if asset.isVideo {
-                VideoPage(asset: asset, video: video, chrome: $chrome)
+                VideoPage(asset: asset, video: video, chrome: $chrome, fit: fit, isCurrent: isCurrent)
             } else {
-                ZoomableImage(asset: asset, chrome: $chrome, live: isCurrent ? live : .live,
+                ZoomableImage(asset: asset, chrome: $chrome, fit: fit, live: isCurrent ? live : .live,
                               analysis: isCurrent ? analysis : nil, dragging: dragging)
             }
         }
@@ -821,6 +857,7 @@ final class OriginalImages {
 private struct ZoomableImage: View {
     let asset: Asset
     @Binding var chrome: Bool
+    let fit: ViewerFit
     var live: LiveMode = .live
     var analysis: PhotoAnalysis? = nil
     /// Wischen nach unten läuft: 3D-Knopf weg (GitHub #63)
@@ -843,16 +880,12 @@ private struct ZoomableImage: View {
         // Zoom wie in Fotos über eine UIScrollView (GitHub #52): Pinch am Fingerpunkt, gezoomt frei schieben mit
         // Schwung und Abfedern am Rand, Doppeltipp zoomt an die getippte Stelle. Ungezoomt ist das Schieben aus,
         // damit Blättern (TabView) und Wischen zum Schließen wie bisher gehen.
-        // Like Photos the photo always fits the whole screen and stays put: a tap only fades the bars, which lie
-        // over the photo; pinching or double-tapping zooms at once and fades the bars out.
-        ZoomScroll(ratio: shownRatio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale, active: analysis != nil,
+        let ratio = shownRatio
+        ZoomScroll(ratio: ratio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale, active: analysis != nil,
                    onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
             layers.environment(app)
         }
-        .ignoresSafeArea()
-        .onChange(of: scale > 1.01) { _, zoomed in
-            if zoomed, chrome { withAnimation(.easeInOut(duration: 0.2)) { chrome = false } }
-        }
+        .restingFit(fit.transform(ratio: ratio), zoomed: scale > 1.01, chrome: $chrome)
         .overlay(alignment: .bottom) {
             // ohne Server: gespeicherte Vorschau statt Original (wie Apple bei „Speicher optimieren“)
             if Connectivity.shared.serverOffline && chrome && scale <= 1.01 && !OriginalImages.canLoad(asset.id) {
@@ -948,13 +981,15 @@ private struct VideoPage: View {
     let asset: Asset
     let video: VideoState
     @Binding var chrome: Bool
+    let fit: ViewerFit
+    let isCurrent: Bool
     @State private var scale: CGFloat = 1
     @State private var preview: UIImage?
 
     var body: some View {
         // Videos zoomen wie Fotos (GitHub #64): dieselbe Zoom-Ansicht, Hinweise bleiben ungezoomt obenauf
-        ZoomScroll(ratio: ViewerRatio.of(preview ?? ImageCache.shared.get("\(asset.id)-preview")) ?? max(0.05, CGFloat(asset.ratio)),
-                   scale: $scale, active: video.id == asset.id || video.id.isEmpty,
+        let ratio = (video.id == asset.id ? video.presentationRatio : nil) ?? ViewerRatio.of(preview) ?? ViewerRatio.of(asset)
+        ZoomScroll(ratio: ratio, scale: $scale, active: isCurrent,
                    onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
             ZStack {
                 ViewerStill(id: asset.id, image: $preview)
@@ -963,10 +998,7 @@ private struct VideoPage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
         }
-        .ignoresSafeArea()
-        .onChange(of: scale > 1.01) { _, zoomed in
-            if zoomed, chrome { withAnimation(.easeInOut(duration: 0.2)) { chrome = false } }
-        }
+        .restingFit(fit.transform(ratio: ratio), zoomed: scale > 1.01, chrome: $chrome)
         .overlay {
             if video.id == asset.id, video.unplayable { UnplayableVideoNote() }
             else if video.id != asset.id, Connectivity.shared.serverOffline {
@@ -980,6 +1012,25 @@ private struct VideoPage: View {
         .onChange(of: Connectivity.shared.serverOffline) { _, off in
             if !off, video.id.isEmpty || video.id == asset.id { video.attach(asset); video.play() }
         }
+    }
+}
+
+private extension View {
+    /// Keep the zoomed image full-size even when the user brings the controls back.
+    /// Taps in the margins beside a fitted image still toggle the controls.
+    func restingFit(_ fit: PageFit, zoomed: Bool, chrome: Binding<Bool>) -> some View {
+        ignoresSafeArea()
+            .scaleEffect(zoomed ? 1 : fit.scale)
+            .offset(zoomed ? .zero : fit.offset)
+            .animation(.easeInOut(duration: 0.2), value: zoomed)
+            .background {
+                Color.clear.contentShape(.rect).ignoresSafeArea().onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.2)) { chrome.wrappedValue.toggle() }
+                }
+            }
+            .onChange(of: zoomed) { _, zoomed in
+                if zoomed, chrome.wrappedValue { withAnimation(.easeInOut(duration: 0.2)) { chrome.wrappedValue = false } }
+            }
     }
 }
 

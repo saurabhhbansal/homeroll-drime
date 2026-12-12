@@ -11,6 +11,7 @@ struct EditorView: View {
     @State private var current: DialItem? = .adjust(.exposure)
     @State private var scrubbing = false
     @State private var confirmDiscard = false
+    @State private var saveError: String?
     @State private var geo: Geo = .straighten
     @State private var showOriginal = false
     @State private var aspect: AspectChoice = .free
@@ -40,6 +41,9 @@ struct EditorView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+            if session.savesCopy {
+                Text("Edits will be saved as a new photo.").font(.footnote).foregroundStyle(.secondary)
+            }
             ZStack {
                 if mode == .cleanup, let img = session.cleanupPreview ?? session.fullOriginal {
                     CleanupCanvas(image: img, strokes: session.state.cleanup, brush: brush) { st in
@@ -57,6 +61,8 @@ struct EditorView: View {
                     .padding(28)
                 } else if let img = showOriginal ? session.fullOriginal : session.preview {
                     Image(uiImage: img).resizable().scaledToFit()
+                        .accessibilityLabel("Photo")
+                        .accessibilityIdentifier("editor.ready")
                         .overlay {
                             // Fokus per Tippen (nur ohne Drehen/Spiegeln, damit der Punkt eindeutig im Original liegt)
                             if depthMode, portraitActive, session.state.angle % 360 == 0, !session.state.mirrored {
@@ -84,13 +90,20 @@ struct EditorView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            controls
-            modeBar.opacity(scrubbing ? 0 : 1)
+            controls.disabled(session.preview == nil)
+            modeBar.opacity(scrubbing ? 0 : 1).disabled(session.preview == nil)
         }
+        .disabled(session.saving)
+        .alert("Couldn’t Save Changes", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(saveError ?? "") }
         .animation(.easeInOut(duration: 0.2), value: scrubbing)
         .background(Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255).ignoresSafeArea())   // Photos' editor: #1C1C1E
         .preferredColorScheme(.dark)
-        .task { await session.load(); committed = session.state }
+        .task { if session.loading { await session.load() } }
+        .onChange(of: session.loading) { _, loading in
+            if !loading { committed = session.initial }
+        }
         // Bereinigen: bei jedem neuen/entfernten Strich (auch Widerrufen) neu rechnen lassen
         .task(id: session.state.cleanup) { if !session.loading { await session.applyCleanup() } }
         .task(id: session.state) {
@@ -110,7 +123,10 @@ struct EditorView: View {
         }
         .confirmationDialog(String(localized: "Original wiederherstellen?"), isPresented: $confirmRestore, titleVisibility: .visible) {
             Button(String(localized: "Original wiederherstellen"), role: .destructive) {
-                Task { if let a = try? await session.restore() { onDone(a) }; dismiss() }
+                Task {
+                    do { onDone(try await session.restore()); dismiss() }
+                    catch { saveError = error.localizedDescription }
+                }
             }
         } message: { Text(String(localized: "Alle Änderungen an diesem Foto werden entfernt.")) }
     }
@@ -164,11 +180,12 @@ struct EditorView: View {
                 Spacer()
                 Menu { moreMenu } label: { capsuleLabel("ellipsis").frame(width: 46) }
                     .glassEffect(.regular.interactive(), in: .circle)
+                    .disabled(session.preview == nil)
             }
             Button {
                 Task {
-                    if let a = try? await session.save() { onDone(a) }
-                    dismiss()
+                    do { onDone(try await session.save()); dismiss() }
+                    catch { saveError = error.localizedDescription }
                 }
             } label: {
                 Image(systemName: "checkmark").font(.system(size: 18, weight: .bold))
@@ -176,7 +193,7 @@ struct EditorView: View {
                     .background { if session.changed { Circle().fill(Color.yellow) } }
             }
             .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(!session.changed || session.saving)
+            .disabled(!session.changed || session.preview == nil)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
@@ -212,8 +229,11 @@ struct EditorView: View {
         Divider()
         Button(String(localized: "Als Duplikat sichern"), systemImage: "plus.square.on.square") {
             Task {
-                if (try? await session.saveAsDuplicate()) != nil { app.toast(String(localized: "Als Duplikat gesichert")) }
-                dismiss()
+                do {
+                    _ = try await session.saveAsDuplicate()
+                    app.toast(String(localized: "Als Duplikat gesichert"))
+                    dismiss()
+                } catch { saveError = error.localizedDescription }
             }
         }
         .disabled(!session.changed)

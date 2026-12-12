@@ -415,7 +415,7 @@ struct PhotoGrid: UIViewRepresentable {
     /// Schneller Rollbalken mit Datumsblase (ersetzt die iOS-Leiste): Text für das oberste sichtbare Objekt
     var scrubLabel: ((Int) -> String?)? = nil
     /// First and last visible object and whether the grid rests at its end (header date range, tab bar state)
-    var onRange: ((Int, Int, Bool) -> Void)? = nil
+    var onRange: ((Int, Int, Bool, Bool) -> Void)? = nil
     /// SwiftUI-Fußzeile unter dem letzten Objekt (wie Apples Mediathek-Fußzeile)
     var footer: AnyView? = nil
     var footerHeight: CGFloat = 92
@@ -439,7 +439,11 @@ struct PhotoGrid: UIViewRepresentable {
         v.alwaysBounceVertical = true
         let c = context.coordinator
         c.view = v; c.layout = layout; controller.view = v
-        v.onLayout = { [weak c] in c?.checkTop(); c?.scrubber?.update(scrolling: false) }
+        v.onLayout = { [weak c] in
+            c?.checkTop()
+            c?.checkRange()   // after visible cells settle, including initial layout and size changes
+            c?.scrubber?.update(scrolling: false)
+        }
         if scrubLabel != nil {
             let s = GridScrubber()
             s.scrollView = v
@@ -489,7 +493,9 @@ struct PhotoGrid: UIViewRepresentable {
         controller.view = v
         if old.autoplay != autoplay { c.updateAutoplay() }
         if let footer, let h = c.footerHost { h.rootView = footer }
-        let bottom = 96 + (v.window?.safeAreaInsets.bottom ?? 34) + (c.footerHost != nil ? footerHeight + 6 : 0)
+        // The full-screen Library grid already extends through the home indicator area.
+        let clearance: CGFloat = onRange == nil ? 96 + (v.window?.safeAreaInsets.bottom ?? 34) : 95
+        let bottom = clearance + (c.footerHost != nil ? footerHeight + 6 : 0)
         if v.contentInset.top != topInset || v.contentInset.bottom != bottom {
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
             v.verticalScrollIndicatorInsets = v.contentInset
@@ -808,31 +814,31 @@ struct PhotoGrid: UIViewRepresentable {
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
             checkTop()
-            checkRange(sv)
             if let s = scrubber { s.update(scrolling: sv.isDragging || sv.isDecelerating || s.dragging) }
         }
 
-        private var lastRange: (Int, Int, Bool)?
+        private var lastRange: (Int, Int, Bool, Bool)?
         private var atEnd = true
 
         /// Visible rows below the header and above the tab bar; "at the end" with a little hysteresis so a
         /// bounce at the bottom does not flip the bar back and forth.
-        func checkRange(_ sv: UIScrollView) {
-            guard let report = parent.onRange, let v = view else { return }
-            let maxY = sv.contentSize.height + sv.contentInset.bottom - sv.bounds.height
-            let dist = maxY - sv.contentOffset.y
-            if atEnd, dist > 16 { atEnd = false } else if !atEnd, dist < 2 { atEnd = true }
-            let top = sv.contentOffset.y + 120, bottom = sv.contentOffset.y + sv.bounds.height - 100
+        func checkRange() {
+            guard let report = parent.onRange, let v = view, v.bounds.height > 0 else { return }
+            let maxY = v.contentSize.height + v.contentInset.bottom - v.bounds.height
+            let scrollable = maxY > -v.contentInset.top
+            let dist = maxY - v.contentOffset.y
+            if !scrollable || dist < 2 { atEnd = true } else if dist > 16 { atEnd = false }
+            let top = v.contentOffset.y + 120, bottom = v.contentOffset.y + v.bounds.height - 95
             var lo = Int.max, hi = Int.min
             for c in v.visibleCells {
                 guard c.frame.maxY > top, c.frame.minY < bottom, let i = v.indexPath(for: c)?.item else { continue }
                 lo = min(lo, i); hi = max(hi, i)
             }
             guard lo <= hi else { return }
-            let r = (lo, hi, atEnd)
-            if let l = lastRange, l.0 == r.0, l.1 == r.1, l.2 == r.2 { return }
+            let r = (lo, hi, atEnd, scrollable)
+            if let lastRange, lastRange == r { return }
             lastRange = r
-            report(lo, hi, atEnd)
+            report(lo, hi, atEnd, scrollable)
         }
 
         func checkTop() {

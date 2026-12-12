@@ -46,7 +46,8 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           mkdir -p media
-          for i in $(seq 1 18); do
+          # Enough rows to exercise the expanded and collapsed library bars.
+          for i in $(seq 1 36); do
             sips -s format jpeg -Z $((400 + i * 37)) Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out media/p$i.jpg >/dev/null
             [ $((i % 3)) = 0 ] && sips -r 90 media/p$i.jpg >/dev/null
           done
@@ -66,15 +67,33 @@ jobs:
           ls -la media
           swiftc -O -o vision-check App/Intelligence/VisionAnalyzer.swift App/Intelligence/FaceEmbedder.swift App/Intelligence/FaceStore.swift App/Intelligence/PeopleClusterer.swift App/Intelligence/CLIPEncoder.swift App/Intelligence/CLIPTokenizer.swift App/Intelligence/VisionStore.swift VisionCheck/*.swift -lsqlite3
           ./vision-check --samples media
-          xcrun simctl addmedia "$UDID" media/*.jpg media/receipt.png
-          rm -rf /tmp/hr-shots /tmp/hr-analysis.json
+          # A cached cloud PNG with distinctive end bands, plus a local portrait video.
+          sips -p 2400 1100 --padColor 00C6E0 Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out /tmp/hr-tall.png >/dev/null
+          xcrun simctl io "$UDID" recordVideo --codec=h264 media/portrait.mov &
+          recorder=$!
+          sleep 5
+          kill -INT "$recorder"
+          wait "$recorder" || test -s media/portrait.mov
+          xcrun simctl addmedia "$UDID" media/*.jpg media/receipt.png media/portrait.mov
+          rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share
+          result=0
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
-            -only-testing:HomeRollUITests test 2>&1 | grep -E "error:|Test Case|failed|passed|\*\* TEST" | head -40 || true
+            -only-testing:HomeRollUITests test >simulator.log 2>&1 || result=$?
+          grep -E "error:|Test Case|failed|passed|\*\* TEST" simulator.log | tail -80 || true
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
           echo "=====analysis and people log"; grep -E "analysis|people|face" app.log | tail -40 || true
           echo "=====app log"; tail -30 app.log || true
           ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i homeroll && head -60 ~/Library/Logs/DiagnosticReports/*HomeRoll* || echo "no crash report"
+          if [ "$result" -ne 0 ]; then tail -60 simulator.log; exit "$result"; fi
+          grep -q 'Test Case .*testWalkthrough.* passed' simulator.log
+      - name: Save walkthrough evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: simulator-walkthrough-${{ github.run_number }}
+          path: /tmp/hr-shots/
+          retention-days: 14
       - name: Print screenshots
         if: always()
         run: |

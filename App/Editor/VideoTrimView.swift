@@ -230,17 +230,15 @@ struct VideoTrimView: View {
         let api = ImmichClient.shared
         do {
             saving = String(localized: "Original wird geladen …")
-            guard let ourl = api.originalURL(asset.id, edited: false) else { return }
             let dto = try await api.asset(asset.id)
-            let ext = ((dto.originalFileName ?? "video.mov") as NSString).pathExtension.lowercased()
+            let file = try await MediaSource.shared.namedOriginal(asset.id, edited: true)
+            defer { if file.temporary { try? FileManager.default.removeItem(at: file.url) } }
+            let ext = file.temporary ? file.url.pathExtension : (file.name as NSString).pathExtension
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kuerzen", isDirectory: true)
             try? FileManager.default.removeItem(at: dir)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let src = dir.appendingPathComponent("original.\(ext.isEmpty ? "mov" : ext)")
-            let file = try await MediaSource.shared.originalFile(asset.id, edited: false)
-            try? FileManager.default.removeItem(at: src)
-            try FileManager.default.copyItem(at: file, to: src)
-            if MediaSource.shared.item(asset.id)?.isLocal == true { try? FileManager.default.removeItem(at: file) }
+            try FileManager.default.copyItem(at: file.url, to: src)
             saving = String(localized: "Video wird geschnitten …")
             let source = AVURLAsset(url: src)
             let meta = (try? await source.load(.metadata)) ?? []

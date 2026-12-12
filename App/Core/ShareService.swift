@@ -36,7 +36,12 @@ enum ShareService {
 
     /// Folder of the share folders (one per share, removed when its share sheet closes)
     nonisolated static var root: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("teilen", isDirectory: true)
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["HR_VIEWER_SAMPLE"] == "cloud" {
+            return URL(fileURLWithPath: "/tmp/hr-share", isDirectory: true)
+        }
+        #endif
+        return FileManager.default.temporaryDirectory.appendingPathComponent("teilen", isDirectory: true)
     }
 
     /// Leftovers of earlier shares (folders not changed for `age` seconds).
@@ -118,7 +123,9 @@ enum ShareService {
         // the original's name with the extension of the file really written (an edit may be JPEG or HEIC)
         var stem = (safeFilename(name, fallback: id) as NSString).deletingPathExtension
         if stem.isEmpty { stem = id }
-        let ext = source.pathExtension.isEmpty || source.pathExtension == "bin" ? (name as NSString).pathExtension : source.pathExtension
+        // A Drime cache path retains the original suffix even if an edited rendition changed format.
+        let ext = temporary && !source.pathExtension.isEmpty && source.pathExtension != "bin"
+            ? source.pathExtension : (name as NSString).pathExtension
         let base = ext.isEmpty ? stem : "\(stem).\(ext)"
         var file = dir.appendingPathComponent(base)
         if fm.fileExists(atPath: file.path) { file = dir.appendingPathComponent("\(n)-\(base)") }

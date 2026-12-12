@@ -938,7 +938,7 @@ enum EditClipboard {
     }
 }
 
-/// Lädt, merkt sich Herkunft (Server-Zuschnitt oder gestapelte Fassung) und sichert.
+/// Edits a PhotoKit input in place or saves a new photo from the full-size current rendition.
 @MainActor @Observable
 final class EditSession {
     let asset: Asset
@@ -974,58 +974,56 @@ final class EditSession {
     private(set) var originalID: String
     private(set) var isCopy = false
     private var stackID: String?
-    private var hadServerEdits = false
+    private var hadPhotoEdits = false
     /// On this iPhone: Photos' own editing input (original + our earlier settings)
     private var photoInput: PhotoEdits.Input?
     let renderer = EditRenderer()
 
     init(asset: Asset) { self.asset = asset; originalID = asset.id }
 
-    var canRestore: Bool { isCopy || hadServerEdits }
+    var canRestore: Bool { isCopy || hadPhotoEdits }
     var changed: Bool { state != initial }
 
+    var savesCopy: Bool { photoInput == nil && preview != nil }
+
     func load() async {
-        let api = ImmichClient.shared
-        // In the iPhone's library: edit through Photos (like Apple's editor), continuing from our earlier sliders.
-        if let a = MediaSource.shared.phAsset(asset.id) {
-            guard let input = await PhotoEdits.input(a), let url = input.url, let ci = PhotoEdits.preview(url) else {
+        let media = MediaSource.shared
+        if media.item(asset.id) == nil { await PhotoIndex.shared.settled() }
+        guard !media.isShared(asset.id) else {
+            error = LocalServer.Failure.readOnly.localizedDescription; loading = false; return
+        }
+        let ci: CIImage
+        if let a = media.phAsset(asset.id), a.canPerform(.content),
+           let input = await PhotoEdits.input(a), let url = input.url,
+           let image = await PhotoEdits.preview(url) {
+            // Only reapply our adjustments to PhotoKit's editing input, never to the already rendered preview.
+            photoInput = input
+            hadPhotoEdits = PhotoEdits.hasEdits(a)
+            if let st = input.state { state = st }
+            ci = image
+        } else {
+            // Drime-only items and local photos without a usable editing input are edited as copies.
+            let api = ImmichClient.shared
+            if media.item(asset.id)?.isLocal == false,
+               let meta = await api.metadata(asset.id, key: "fotos.edit"), let orig = meta["originalId"] as? String {
+                originalID = orig; isCopy = true
+                if let js = meta["state"] as? String, let d = js.data(using: .utf8), let s = try? JSONDecoder().decode(EditState.self, from: d) { state = s }
+                stackID = (try? await api.asset(asset.id))?.stack?.id
+            }
+            guard let image = await PhotoEdits.currentPreview(originalID) else {
                 error = String(localized: "Bild konnte nicht geladen werden"); loading = false; return
             }
-            photoInput = input
-            hadServerEdits = PhotoEdits.hasEdits(a)
-            if let st = input.state { state = st }
-            base = ci; sourceBase = ci
-            if state.auto && state.autoValues.isEmpty { state.autoValues = renderer.autoValues(for: ci) }
-            initial = state
-            loading = false
-            await render()
-            await renderFilterThumbs()
-            await renderStyleThumbs()
-            await loadDepth()
-            await loadLive()
-            return
-        }
-        if let meta = await api.metadata(asset.id, key: "fotos.edit"), let orig = meta["originalId"] as? String {
-            originalID = orig; isCopy = true
-            if let js = meta["state"] as? String, let d = js.data(using: .utf8), let s = try? JSONDecoder().decode(EditState.self, from: d) { state = s }
-            stackID = (try? await api.asset(asset.id))?.stack?.id
-        }
-        guard let url = try? api.url("assets/\(originalID)/thumbnail", query: ["size": "preview", "edited": "false"]),
-              let data = try? await api.data(url), let ci = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
-            error = String(localized: "Bild konnte nicht geladen werden"); loading = false; return
+            ci = image
         }
         base = ci; sourceBase = ci
-        if !isCopy, let edits = try? await serverEdits(), !edits.isEmpty {
-            hadServerEdits = true
-            state = edits.toState(imageSize: await originalPixelSize(ci))
-        }
-        // ältere Bearbeitungen kannten nur „Auto an/aus“ ohne Einzelwerte
         if state.auto && state.autoValues.isEmpty { state.autoValues = renderer.autoValues(for: ci) }
         initial = state
-        loading = false
         await render()
+        loading = false
+        guard preview != nil else { error = String(localized: "Bild konnte nicht berechnet werden"); return }
         await renderFilterThumbs()
         await renderStyleThumbs()
+        guard !Task.isCancelled else { return }
         await loadDepth()
         await loadLive()
     }
@@ -1091,10 +1089,17 @@ final class EditSession {
         await applyCleanup()
     }
 
+    /// Match the preview's source at full resolution, also for copies of photos edited elsewhere.
+    private func fullResolutionData() async throws -> Data {
+        if let url = photoInput?.url {
+            return try await Task.detached { try Data(contentsOf: url, options: .mappedIfSafe) }.value
+        }
+        return try await MediaSource.shared.originalData(originalID, edited: true)
+    }
+
     /// Porträtfotos haben im Original eine Tiefenkarte (HEIC) – nur dann zeigt der Editor die Blende.
     private func loadDepth() async {
-        guard asset.isImage, let url = ImmichClient.shared.originalURL(originalID, edited: false),
-              let data = try? await ImmichClient.shared.data(url) else { return }
+        guard asset.isImage, let data = try? await fullResolutionData() else { return }
         disparity = await Task.detached(priority: .utility) { DepthMaps(data: data) }.value
     }
 
@@ -1152,60 +1157,10 @@ final class EditSession {
 
     /// Gibt das Objekt zurück, das danach angezeigt werden soll.
     func save() async throws -> Asset {
+        guard let input = photoInput else { return try await saveAsDuplicate() }
         saving = true; defer { saving = false }
-        let api = ImmichClient.shared
-        if let input = photoInput, let a = MediaSource.shared.phAsset(asset.id) { return try await saveToPhotos(a, input) }
-        // Only in Drime (freed or from another phone): the edit becomes a new photo in the library.
-        if MediaSource.shared.item(asset.id)?.isLocal == false { return try await saveAsDuplicate() }
-        if !state.hasColor && !isCopy {
-            // Nur Geometrie → der Server bearbeitet nicht-destruktiv (gleiche ID).
-            let oldHash = try? await api.asset(asset.id).thumbhash
-            if state.hasGeometry {
-                let size = await originalPixelSize(base!)
-                try await api.setEdits(asset.id, state.serverEdits(size: size))
-                try? await api.tag([asset.id], with: "Kategorie/Bearbeitet")
-            } else if hadServerEdits {
-                try await api.removeEdits(asset.id)
-            }
-            await waitForPreview(asset.id, oldHash: oldHash ?? nil)
-            ImageCache.shared.bump(asset.id)
-            return ((try? await api.asset(asset.id))?.asset) ?? asset
-        }
-        if state.isIdentity { return try await restore() }
-        // Licht/Farbe → volle Auflösung rechnen, als neue Fassung hochladen und mit dem Original stapeln.
-        guard let ourl = api.originalURL(originalID, edited: false) else { throw APIError.badURL }
-        let data = try await api.data(ourl)
-        let s = state, r = renderer
-        let key = s.keyFrame == nil ? nil : await liveFrame(at: s.keyFrame!, preview: false)
-        var cleanedFull: CIImage?
-        if !s.cleanup.isEmpty, let src = key ?? CIImage(data: data, options: [.applyOrientationProperty: true]) {
-            cleanedFull = await Self.serverClean(src, s.cleanup, r)
-            if cleanedFull == nil { throw APIError.http(0, String(localized: "Bereinigen in voller Auflösung fehlgeschlagen")) }
-        }
-        let jpeg = await Task.detached(priority: .userInitiated) { () -> Data? in
-            guard let full = cleanedFull ?? key ?? CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
-            let depth = s.hasPortrait ? DepthMaps(data: data) : nil
-            return r.jpeg(r.apply(full, s, disparity: depth), originalData: data)
-        }.value
-        guard let jpeg else { throw APIError.http(0, String(localized: "Bild konnte nicht berechnet werden")) }
-        let orig = try await api.asset(originalID)
-        let name = ((orig.originalFileName ?? "IMG") as NSString).deletingPathExtension + Category.editedSuffix + ".jpg"
-        let newID = try await api.upload(jpeg, filename: name, created: orig.fileCreatedAt)
-        Self.keepCaptureTime(newID, of: orig)
-        if isCopy { try await dropCopy() }
-        if hadServerEdits { try? await api.removeEdits(originalID) }
-        let stateJSON = String(data: try JSONEncoder().encode(state), encoding: .utf8) ?? "{}"
-        try await api.setMetadata(newID, key: "fotos.edit", value: ["originalId": originalID, "state": stateJSON])
-        try? await api.createStack([newID, originalID])
-        try? await api.tag([newID], with: "Kategorie/Bearbeitet")
-        if !state.cleanup.isEmpty { try? await api.tag([newID], with: "Kategorie/Bereinigt") }
-        if asset.isFavorite { try? await api.setFavorite(newID, true) }
-        // Der Server liest Datum/Ort erst nach ein paar Sekunden aus → Werte vom Original übernehmen.
-        let r0 = base.map { $0.extent.width / $0.extent.height } ?? asset.ratio
-        let cropped = r0 * state.crop.width / state.crop.height
-        let ratio = state.angle % 180 == 0 ? cropped : 1 / cropped
-        return Asset(id: newID, isImage: true, isFavorite: asset.isFavorite, date: asset.date, ratio: ratio,
-                     durationMs: nil, livePhotoVideoId: nil, city: asset.city, country: asset.country)
+        guard let a = MediaSource.shared.phAsset(asset.id) else { throw LocalServer.Failure.notFound }
+        return try await saveToPhotos(a, input)
     }
 
     /// Aufnahmezeit des Originals mit Zeitzone übernehmen (wie beim Kürzen von Videos). Sonst gilt `fileCreatedAt`
@@ -1216,20 +1171,11 @@ final class EditSession {
         ImmichClient.shared.setCaptureTime(id, when)
     }
 
-    /// Der Server rechnet die neue Vorschau im Hintergrund – warten, bis sich ihr Fingerabdruck (Thumbhash) ändert.
-    private func waitForPreview(_ id: String, oldHash: String?) async {
-        for _ in 0..<20 {
-            if let dto = try? await ImmichClient.shared.asset(id), dto.thumbhash != oldHash { return }
-            try? await Task.sleep(for: .milliseconds(750))
-        }
-    }
-
     /// „Als Duplikat sichern“ – neue, eigenständige Datei; das Original bleibt unverändert.
     func saveAsDuplicate() async throws -> Asset {
         saving = true; defer { saving = false }
         let api = ImmichClient.shared
-        guard let ourl = api.originalURL(originalID, edited: false) else { throw APIError.badURL }
-        let data = try await api.data(ourl)
+        let data = try await fullResolutionData()
         let s = state, r = renderer
         let key = s.keyFrame == nil ? nil : await liveFrame(at: s.keyFrame!, preview: false)
         var cleanedFull: CIImage?
@@ -1264,15 +1210,16 @@ final class EditSession {
     private func saveToPhotos(_ a: PHAsset, _ input: PhotoEdits.Input) async throws -> Asset {
         if state.isIdentity { return try await restore() }
         let s = state, r = renderer
-        let depthData = try? Data(contentsOf: input.url!)
-        let depth = await Task.detached(priority: .utility) { s.hasPortrait ? depthData.flatMap { DepthMaps(data: $0) } : nil }.value
-        if a.mediaSubtypes.contains(.photoLive), s.keyFrame == nil {
+        let live = a.mediaSubtypes.contains(.photoLive) && s.keyFrame == nil
+        let data = live && !s.hasPortrait ? nil : try await fullResolutionData()
+        let depth = await Task.detached(priority: .utility) { s.hasPortrait ? data.flatMap { DepthMaps(data: $0) } : nil }.value
+        if live {
             try await PhotoEdits.saveLive(a, input, state: s) { r.apply($0, s, disparity: depth) }
         } else {
-            guard let url = input.url, let data = depthData else { throw APIError.badURL }
+            guard let data else { throw APIError.badURL }
             let key = s.keyFrame == nil ? nil : await liveFrame(at: s.keyFrame!, preview: false)
             let jpeg = await Task.detached(priority: .userInitiated) { () -> Data? in
-                guard let full = key ?? CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) else { return nil }
+                guard let full = key ?? CIImage(data: data, options: [.applyOrientationProperty: true]) else { return nil }
                 return r.jpeg(r.apply(full, s, disparity: depth), originalData: data)
             }.value
             guard let jpeg else { throw APIError.http(0, String(localized: "Bild konnte nicht berechnet werden")) }
@@ -1289,81 +1236,20 @@ final class EditSession {
 
     /// „Original wiederherstellen“
     func restore() async throws -> Asset {
-        if let a = MediaSource.shared.phAsset(asset.id) {
-            try await PhotoEdits.revert(a)
-            ImageCache.shared.bump(asset.id)
-            return asset
+        if isCopy {
+            let original = try await ImmichClient.shared.asset(originalID).asset
+            try await dropCopy()
+            return original
         }
-        let api = ImmichClient.shared
-        if isCopy { try await dropCopy() }
-        if hadServerEdits || !isCopy {
-            let oldHash = try? await api.asset(originalID).thumbhash
-            try? await api.removeEdits(originalID)
-            await waitForPreview(originalID, oldHash: oldHash ?? nil)
-        }
-        ImageCache.shared.bump(originalID)
-        return try await api.asset(originalID).asset
+        guard let a = MediaSource.shared.phAsset(asset.id) else { throw LocalServer.Failure.notFound }
+        try await PhotoEdits.revert(a)
+        ImageCache.shared.bump(asset.id)
+        return asset
     }
 
     private func dropCopy() async throws {
         let api = ImmichClient.shared
         if let stackID { try? await api.raw("stacks/\(stackID)", method: "DELETE") }
         try await api.trash([asset.id])
-    }
-
-    private func serverEdits() async throws -> [ServerEdit] {
-        let d = try await ImmichClient.shared.raw("assets/\(asset.id)/edits")
-        return (try JSONDecoder().decode(ServerEditsDTO.self, from: d)).edits
-    }
-
-    /// Pixelgröße des Originals (Server-Zuschnitt rechnet in Original-Pixeln).
-    private func originalPixelSize(_ preview: CIImage) async -> CGSize {
-        let dto = try? await ImmichClient.shared.asset(originalID)
-        let long = max(dto?.exifInfo?.exifImageWidth ?? 0, dto?.exifInfo?.exifImageHeight ?? 0)
-        let w = preview.extent.width, h = preview.extent.height
-        guard long > 0 else { return CGSize(width: w, height: h) }
-        return w >= h ? CGSize(width: long, height: (long * h / w).rounded()) : CGSize(width: (long * w / h).rounded(), height: long)
-    }
-}
-
-// MARK: - Server-Bearbeitungen (crop/rotate/mirror)
-
-struct ServerEditsDTO: Decodable { let edits: [ServerEdit] }
-struct ServerEdit: Decodable {
-    let action: String
-    let parameters: Params
-    struct Params: Decodable { let x: Double?; let y: Double?; let width: Double?; let height: Double?; let angle: Int?; let axis: String? }
-}
-
-extension Array where Element == ServerEdit {
-    func toState(imageSize: CGSize) -> EditState {
-        var s = EditState()
-        for e in self {
-            switch e.action {
-            case "crop":
-                let p = e.parameters
-                s.crop = CGRect(x: (p.x ?? 0) / imageSize.width, y: (p.y ?? 0) / imageSize.height,
-                                width: (p.width ?? imageSize.width) / imageSize.width, height: (p.height ?? imageSize.height) / imageSize.height)
-            case "rotate": s.angle = e.parameters.angle ?? 0
-            case "mirror": s.mirrored = true
-            default: break
-            }
-        }
-        return s
-    }
-}
-
-extension EditState {
-    /// Reihenfolge wie vom Server verlangt: Zuschnitt zuerst.
-    func serverEdits(size: CGSize) -> [[String: Any]] {
-        var out: [[String: Any]] = []
-        if !crop.isApprox(Self.unit) {
-            out.append(["action": "crop", "parameters": [
-                "x": Int((crop.minX * size.width).rounded()), "y": Int((crop.minY * size.height).rounded()),
-                "width": max(1, Int((crop.width * size.width).rounded())), "height": max(1, Int((crop.height * size.height).rounded()))]])
-        }
-        if angle % 360 != 0 { out.append(["action": "rotate", "parameters": ["angle": angle % 360]]) }
-        if mirrored { out.append(["action": "mirror", "parameters": ["axis": "horizontal"]]) }
-        return out
     }
 }

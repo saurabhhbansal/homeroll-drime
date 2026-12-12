@@ -340,7 +340,18 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                             liveHash: r.liveEntryHash, tags: t), hidden: false)
         }
         // Drime-only files: pair Live Photo stills with their video (same folder and name, like Drime's own gallery).
-        let loose = cloud.values.filter { !claimed.contains($0.entryID) }
+        var loose = cloud.values.filter { !claimed.contains($0.entryID) }
+        #if DEBUG && targetEnvironment(simulator)
+        // Exercise real cloud preview, editing and sharing without a token or a persistent ledger row.
+        if ProcessInfo.processInfo.environment["HR_VIEWER_SAMPLE"] == "cloud",
+           let data = try? Data(contentsOf: URL(fileURLWithPath: "/tmp/hr-tall.png")) {
+            let file = MediaSource.shared.originals.appendingPathComponent("hr-tall.png")
+            if (try? data.write(to: file, options: .atomic)) != nil {
+                loose.append(CloudItem(entryID: -1, hash: "hr-tall", name: "Screenshot.png",
+                                       size: Int64(data.count), folder: "", mime: "image/png"))
+            }
+        }
+        #endif
         var videosByStem: [String: CloudItem] = [:]
         for c in loose where c.isVideo { videosByStem["\(c.folder)/\(c.stem.lowercased())"] = c }
         var pairedVideos = Set<Int64>()

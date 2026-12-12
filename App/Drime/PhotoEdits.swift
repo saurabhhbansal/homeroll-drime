@@ -33,8 +33,18 @@ enum PhotoEdits {
         return Input(input: input, state: state)
     }
 
-    /// Screen-size preview of the editing input (CIImage, orientation applied).
-    static func preview(_ url: URL, edge: CGFloat = 1440) -> CIImage? {
+    /// Use the same oriented preview as the viewer, including an offline Drime preview. Only an explicit
+    /// edit may fall back to requesting the full file when there is no usable preview.
+    static func currentPreview(_ id: String) async -> CIImage? {
+        if let image = await ImageCache.shared.load(id, .preview),
+           let ci = CIImage(image: image, options: [.applyOrientationProperty: true]) { return ci }
+        guard !Task.isCancelled, let file = try? await MediaSource.shared.namedOriginal(id, edited: true) else { return nil }
+        defer { if file.temporary { try? FileManager.default.removeItem(at: file.url) } }
+        return await preview(file.url)
+    }
+
+    /// Screen-size preview of the editing input (CIImage, orientation applied), decoded off the main actor.
+    static func preview(_ url: URL, edge: CGFloat = 1440) async -> CIImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,

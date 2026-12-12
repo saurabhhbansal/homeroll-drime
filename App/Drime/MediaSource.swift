@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import Photos
 import AVFoundation
 import ImageIO
@@ -209,18 +210,55 @@ final class MediaSource: @unchecked Sendable {
             try await Self.write(r, to: f, network: true)
             let name = res.first { $0.type == (video ? .video : .photo) }?.originalFilename ?? r.originalFilename
             return (f, name, true)
-        case .freed, .cloud:
-            guard let hash = it.entryHash else { throw DrimeError.invalidResponse }
-            let ext = ((it.filename ?? "") as NSString).pathExtension
-            let f = originals.appendingPathComponent("\(hash).\(ext.isEmpty ? "bin" : ext)")
-            if FileManager.default.fileExists(atPath: f.path) {
-                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: f.path)
-                return (f, it.filename ?? "", false)
+        case .freed(let localID):
+            // The catalog's hash points to the current rendition, but its name and size describe the original.
+            let (record, rendition) = await MainActor.run {
+                let record = Ledger.shared.record(local: localID)
+                return (record, record?.editedEntryID.flatMap { Ledger.shared.cloud[$0] })
             }
-            try await DrimeAPI.shared.download(hash, to: f)
-            trimOriginals()
-            return (f, it.filename ?? "", false)
+            guard let record, record.assetID == id else { throw DrimeError.invalidResponse }
+            if edited, let hash = record.editedEntryHash {
+                let file = try await cachedOriginal(hash, name: record.name, size: rendition?.size)
+                // Keep the capture name, with the actual format of the edited resource (e.g. HEIC → JPEG).
+                var ext = ((rendition?.name ?? "") as NSString).pathExtension
+                if ext.isEmpty, it.asset.isImage, let src = CGImageSourceCreateWithURL(file as CFURL, nil),
+                   let type = CGImageSourceGetType(src) {
+                    ext = UTType(type as String)?.preferredFilenameExtension ?? ""
+                }
+                let stem = (record.name as NSString).deletingPathExtension
+                return (file, ext.isEmpty ? record.name : "\(stem).\(ext)", false)
+            }
+            return (try await cachedOriginal(record.entryHash, name: record.name, size: record.size), record.name, false)
+        case .cloud:
+            guard let hash = it.entryHash else { throw DrimeError.invalidResponse }
+            let name = it.filename ?? ""
+            return (try await cachedOriginal(hash, name: name, size: it.size), name, false)
         }
+    }
+
+    /// A Drime entry hash identifies the file. Keep the existing cache paths used by video playback.
+    private func cachedOriginal(_ hash: String, name: String, size: Int64?) async throws -> URL {
+        guard !hash.isEmpty, !hash.contains("/") else { throw DrimeError.invalidResponse }
+        let fm = FileManager.default
+        let ext = (name as NSString).pathExtension
+        let file = originals.appendingPathComponent("\(hash).\(ext.isEmpty ? "bin" : ext)")
+        func complete(_ url: URL) -> Bool {
+            guard let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes > 0 else { return false }
+            return (size ?? 0) <= 0 || size == Int64(bytes)
+        }
+        if complete(file) {
+            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
+            return file
+        }
+        // Publish only a complete file. Concurrent preview, share and edit requests can use the same entry.
+        let tmp = fm.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tmp) }
+        try await DrimeAPI.shared.download(hash, to: tmp)
+        guard complete(tmp) else { throw DrimeError.integrity }
+        try fm.createDirectory(at: originals, withIntermediateDirectories: true)
+        if rename(tmp.path, file.path) != 0 { throw CocoaError(.fileWriteUnknown) }
+        trimOriginals()
+        return file
     }
 
     func originalData(_ id: String, edited: Bool = true) async throws -> Data {
@@ -233,8 +271,8 @@ final class MediaSource: @unchecked Sendable {
             }
             if let d { return d }
         }
-        let f = try await originalFile(id, edited: edited)
-        defer { if case .local = it.source { try? FileManager.default.removeItem(at: f) } }
+        let (f, _, temporary) = try await namedOriginal(id, edited: edited)
+        defer { if temporary { try? FileManager.default.removeItem(at: f) } }
         return try Data(contentsOf: f, options: .mappedIfSafe)
     }
 

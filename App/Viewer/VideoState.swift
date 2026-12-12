@@ -7,6 +7,8 @@ import AVKit
 final class VideoState {
     private(set) var id = ""
     private(set) var player: AVPlayer?
+    /// The player's oriented size supersedes a missing or approximate poster.
+    private(set) var presentationRatio: CGFloat?
     private(set) var playing = false
     var muted = false { didSet {
         player?.isMuted = muted
@@ -190,6 +192,7 @@ final class VideoState {
         if let e = endObserver { NotificationCenter.default.removeObserver(e) }
         timeObserver = nil; endObserver = nil
         framesTask?.cancel(); framesTask = nil
+        presentationRatio = nil
         player = nil; playing = false; time = 0; frames = []; id = ""; slowMo = nil; unplayable = false; pendingPlay = false
         seeking = false; pendingSeek = nil; scrubbing = false
         watchers = []
@@ -207,6 +210,13 @@ final class VideoState {
     /// Mitschreiben, wann der Player bereit ist, wartet, spielt oder hängt.
     private func watch(_ p: AVPlayer) {
         watchers = [
+            p.observe(\.currentItem?.presentationSize, options: [.initial, .new]) { [weak self] p, _ in
+                Task { @MainActor in
+                    guard let self, self.player === p, let size = p.currentItem?.presentationSize,
+                          size.width > 0, size.height > 0 else { return }
+                    self.presentationRatio = size.width / size.height
+                }
+            },
             p.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
                 let s = p.timeControlStatus, why = p.reasonForWaitingToPlay?.rawValue ?? "-"
                 MainActor.assumeIsolated {

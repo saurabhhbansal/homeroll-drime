@@ -90,8 +90,12 @@ final class SmokeTests: XCTestCase {
             shot("4a-info")
             _ = tapFirst([app.buttons["Info"]], timeout: 3)
             sleep(1)
-            if tapFirst([app.buttons["Edit"], app.buttons["Bearbeiten"]], timeout: 5) {
-                sleep(4)
+            let edit = app.buttons["viewer.edit"]
+            XCTAssertTrue(edit.waitForExistence(timeout: 8), "Viewer must offer Edit")
+            if edit.exists {
+                edit.tap()
+                XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 15), "Local photo must render in Edit")
+                sleep(1)
                 shot("5-editor")
                 // Auto (magic wand), then Done (✓): saved into Photos as an edit of the same photo
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.775)).tap()
@@ -105,6 +109,7 @@ final class SmokeTests: XCTestCase {
                 _ = tapFirst(["Modify", "Allow", "Ändern"].map { springboard.buttons[$0] }, timeout: 4)
                 sleep(4)
                 shot("5c-saved")
+                XCTAssertTrue(edit.waitForExistence(timeout: 10), "Saving should return to the viewer")
             }
             app.swipeDown(velocity: .fast)
             usleep(150_000)
@@ -112,9 +117,32 @@ final class SmokeTests: XCTestCase {
             sleep(2)
             shot("7-back")
         }
-        _ = tapFirst([app.buttons["Years"], app.buttons["Jahre"]], timeout: 3)
-        sleep(2)
-        shot("8-years")
+        // A scroll toward older photos should reveal the scale controls. A short reverse drag
+        // should leave them in place until we actually reach the newest end.
+        let years = app.buttons["scale.years"]
+        XCTAssertTrue(app.buttons["tabs.collections"].waitForExistence(timeout: 5))
+        app.swipeDown()
+        XCTAssertTrue(years.waitForExistence(timeout: 6))
+        sleep(1)
+        shot("7a-scrolled")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        sleep(1)
+        shot("7b-reverse")
+        XCTAssertTrue(years.exists)
+        if years.exists {
+            years.tap()
+            sleep(2)
+            shot("8-years")
+            XCTAssertTrue(tapFirst([app.buttons["scale.months"]]))
+            sleep(1)
+            shot("8a-months")
+            XCTAssertTrue(tapFirst([app.buttons["scale.all"]]))
+            sleep(1)
+            if app.buttons["scale.all"].exists { app.buttons["scale.all"].tap() }
+            XCTAssertTrue(app.buttons["tabs.collections"].waitForExistence(timeout: 6))
+            shot("8b-newest")
+        }
 
         // On-device analysis of the sample photos (labels, Live Text, faces, picture vectors), then People
         let analysis = waitForAnalysis(timeout: 300)
@@ -146,6 +174,7 @@ final class SmokeTests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.94)).tap()
             collections = tapFirst(labelled(app.buttons, ["Collections", "Sammlungen"]), timeout: 4)
         }
+        XCTAssertTrue(collections)
         note("collections tab: \(collections ? "opened" : "not found")")
         sleep(3)
         shot("10-collections")
@@ -177,5 +206,52 @@ final class SmokeTests: XCTestCase {
             sleep(3)
             shot("11-people-all")
         }
+
+        // A cached cloud file, never imported into PhotoKit, exercises a different code path
+        // from the grid photo. A successful local edit alone cannot cover it.
+        func launchViewer(_ sample: String) {
+            app.terminate()
+            app.launchEnvironment["HR_VIEWER_SAMPLE"] = sample
+            app.launch()
+            _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 1)
+        }
+        launchViewer("video")
+        sleep(1)
+        shot("12-portrait-video")
+        sleep(3)
+        shot("12a-playback")
+
+        launchViewer("cloud")
+        let edit = app.buttons["viewer.edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 12))
+        sleep(2)
+        shot("13-cloud-fit")
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.tap()
+        XCTAssertTrue(edit.waitForNonExistence(timeout: 5))
+        sleep(1)
+        shot("13a-fullscreen")
+        center.tap()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        sleep(1)
+        shot("13b-restored")
+        if edit.exists {
+            edit.tap()
+            XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 15), "Drime photo must render in Edit")
+            sleep(1)
+            shot("14-cloud-editor")
+        }
+        launchViewer("cloud")
+        XCTAssertTrue(tapFirst([app.buttons["viewer.share"]], timeout: 10))
+        sleep(3)
+        shot("15-cloud-share")
+        // Don't send anything. Check the actual exported file while the activity sheet owns it.
+        let folder = URL(fileURLWithPath: "/tmp/hr-share")
+        let urls = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
+        let file = (urls?.allObjects as? [URL])?.first { $0.lastPathComponent == "Screenshot.png" }
+        let shared = try Data(contentsOf: XCTUnwrap(file))
+        let original = try Data(contentsOf: URL(fileURLWithPath: "/tmp/hr-tall.png"))
+        XCTAssertEqual(shared, original, "Default sharing must preserve every byte of the Drime file")
+        note("Drime fixture shared byte-for-byte")
     }
 }

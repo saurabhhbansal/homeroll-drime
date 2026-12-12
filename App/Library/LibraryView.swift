@@ -2,6 +2,7 @@ import SwiftUI
 import CoreImage
 
 struct LibraryView: View {
+    @Binding var canScroll: Bool
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var gridSubtitle = ""
@@ -26,7 +27,7 @@ struct LibraryView: View {
                 .opacity(current == .all ? 0 : 1)
             // Das Raster bleibt bestehen und wird nur ausgeblendet: es jedes Mal neu aufzubauen (80 000 Kacheln) ließ
             // das Umschalten Jahre/Monate/Alle ruckeln (GitHub #37) – und so bleibt auch die Scrollposition erhalten
-            AllGrid(subtitle: $gridSubtitle)
+            AllGrid(subtitle: $gridSubtitle, canScroll: $canScroll)
                 .modifier(look(.all))
                 .allowsHitTesting(current == .all)
                 .accessibilityHidden(current != .all)
@@ -281,6 +282,7 @@ struct BottomBlur: View {
 
 struct AllGrid: View {
     @Binding var subtitle: String
+    @Binding var canScroll: Bool
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var query = LibraryQuery()
@@ -377,13 +379,12 @@ struct AllGrid: View {
                       case .placeholder(let b, _): return timeline.buckets.first { $0.timeBucket == b }.map { Fmt.monthYear.string(from: $0.monthDate) }
                       }
                   },
-                  onRange: { lo, hi, atEnd in
+                  onRange: { lo, hi, atEnd, scrollable in
                       guard lo < items.count, hi < items.count else { return }
+                      if canScroll != scrollable { canScroll = scrollable }
                       if app.libraryAtBottom != atEnd {
-                          withAnimation(.snappy(duration: atEnd ? 0.16 : 0.23)) {
-                              app.libraryAtBottom = atEnd
-                              if !atEnd { app.tabsExpanded = false }
-                          }
+                          app.libraryAtBottom = atEnd
+                          app.tabsExpanded = false
                       }
                       guard app.columns < GridZoom.dense else { return }
                       // like Photos: "4,600 Items" at the newest end, the dates of the visible rows while scrolling

@@ -1,6 +1,7 @@
 import Foundation
 import os
 import CoreGraphics
+import ImageIO
 import CoreImage
 import CoreML
 import Vision
@@ -158,13 +159,30 @@ final class FaceEmbedder: @unchecked Sendable {
             var f = DetectedFace(x: Float(b.minX), y: Float(1 - b.maxY), w: Float(b.width), h: Float(b.height),
                                  quality: (o.confidence * frontal * 1000).rounded() / 1000, embedding: nil)
             if let embedder, f.wantsEmbedding {
-                if let p = points(o, width: W, height: H), let crop = aligned(ciImage, points: p) { f.embedding = embedder.embed(crop) }
+                if let p = points(o, width: W, height: H), let crop = aligned(ciImage, points: p) {
+                    f.embedding = embedder.embed(crop)
+                    #if DEBUG && targetEnvironment(simulator)
+                    debugDump(crop)   // the smoke test prints these: what the model really sees
+                    #endif
+                }
                 f.tried = embedder.works ? true : nil
             }
             out.append(f)
         }
         return out
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    nonisolated(unsafe) private static var dumped = 0
+    private static func debugDump(_ img: CGImage) {
+        guard dumped < 8 else { return }
+        dumped += 1
+        try? FileManager.default.createDirectory(atPath: "/tmp/hr-shots", withIntermediateDirectories: true)
+        let url = URL(fileURLWithPath: "/tmp/hr-shots/face-crop-\(dumped).png")
+        guard let d = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(d, img, nil); CGImageDestinationFinalize(d)
+    }
+    #endif
 
     static func cosine(_ a: [Float], _ b: [Float]) -> Float {
         var s: Float = 0

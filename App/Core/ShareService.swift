@@ -31,7 +31,8 @@ enum ShareService {
     /// Items prepared at the same time (downloads from Drime / copies out of Photos)
     private static let parallel = 2
     /// The share being prepared (one at a time)
-    private static var current: Task<[URL], Never>?
+    private typealias Prepared = (id: String, url: URL)
+    private static var current: Task<[Prepared], Never>?
 
     /// Folder of the share folders (one per share, removed when its share sheet closes)
     nonisolated static var root: URL {
@@ -66,8 +67,8 @@ enum ShareService {
         }
         let files = await work.value
         sheet.cancel()
-        current = nil
         await hideProgress()
+        current = nil
         let cancelled = work.isCancelled
         Task.detached(priority: .utility) { MediaSource.shared.trimOriginals() }
         guard !cancelled, !files.isEmpty else {
@@ -78,11 +79,11 @@ enum ShareService {
         if files.count < ids.count {
             app.toast(String(localized: "\(ids.count - files.count) items could not be prepared"))
         }
-        present(files, removing: dir)
+        present(files.map(\.url), removing: dir, sharedIDs: files.map(\.id))
     }
 
     /// All items, `parallel` at a time, in their original order.
-    private static func prepareAll(_ ids: [String], _ o: ShareOptions, _ dir: URL, _ progress: ShareProgress) async -> [URL] {
+    private static func prepareAll(_ ids: [String], _ o: ShareOptions, _ dir: URL, _ progress: ShareProgress) async -> [Prepared] {
         var out = [URL?](repeating: nil, count: ids.count)
         await withTaskGroup(of: (Int, URL?).self) { g in
             var next = 0
@@ -101,19 +102,17 @@ enum ShareService {
                 }
             }
         }
-        return out.compactMap { $0 }
+        return out.enumerated().compactMap { i, url in url.map { (ids[i], $0) } }
     }
 
     /// One item as a file in the share folder: the original from Photos (written as a file) or from Drime (the
     /// cached download, cloned), named like the original, rewritten when the options ask for it.
     private static func prepareOne(_ id: String, _ n: Int, _ o: ShareOptions, _ dir: URL) async -> URL? {
-        guard !Task.isCancelled, let it = MediaSource.shared.item(id) else { return nil }
+        guard !Task.isCancelled,
+              let (source, name, temporary) = try? await MediaSource.shared.namedOriginal(id, edited: !o.unedited) else { return nil }
         let fm = FileManager.default
-        let name = (try? await ImmichClient.shared.asset(id))?.originalFileName ?? ""
-        let source: URL
-        do { source = try await MediaSource.shared.originalFile(id, edited: !o.unedited) } catch { return nil }
         guard !Task.isCancelled else {
-            if it.isLocal { try? fm.removeItem(at: source) }
+            if temporary { try? fm.removeItem(at: source) }
             return nil
         }
         // the original's name with the extension of the file really written (an edit may be JPEG or HEIC)
@@ -125,20 +124,19 @@ enum ShareService {
         if fm.fileExists(atPath: file.path) { file = dir.appendingPathComponent("\(n)-\(base)") }
         do {
             // a copy written for this share is moved; the Drime cache keeps its file (APFS clone, no extra space)
-            if it.isLocal { try fm.moveItem(at: source, to: file) } else { try fm.copyItem(at: source, to: file) }
+            if temporary { try fm.moveItem(at: source, to: file) } else { try fm.copyItem(at: source, to: file) }
         } catch {
-            if it.isLocal { try? fm.removeItem(at: source) }
+            if temporary { try? fm.removeItem(at: source) }
             return nil
         }
         guard !Task.isCancelled else { return nil }   // the folder is removed by `share`
         if o.needsProcessing {
             await Self.rewriteGate.enter()
-            let input = file
-            let done = await Task.detached(priority: .userInitiated) { await Self.prepare(input, o) }.value
+            let done = Task.isCancelled ? nil : await Self.prepare(file, o)
             await Self.rewriteGate.leave()
-            if let done { file = done }
+            // Never fall back to the unfiltered original when metadata removal fails.
+            return done
         }
-        RecentStore.add(id, to: .recentlyShared)
         return file
     }
 
@@ -213,7 +211,7 @@ enum ShareService {
 
     /// Teilen-Fenster für fertige Dateien (z. B. Rückblick-Video). `removing`: folder deleted once the sheet has
     /// closed (it can stay open after an activity such as AirDrop; extensions get a few seconds more to read).
-    static func present(_ files: [URL], removing dir: URL? = nil) {
+    static func present(_ files: [URL], removing dir: URL? = nil, sharedIDs: [String] = []) {
         guard !files.isEmpty, let top = topController() else {
             if let dir { try? FileManager.default.removeItem(at: dir) }
             return
@@ -221,7 +219,10 @@ enum ShareService {
         let vc = UIActivityViewController(activityItems: files, applicationActivities: nil)
         vc.popoverPresentationController?.sourceView = top.view
         if let dir {
-            vc.completionWithItemsHandler = { [weak vc] _, _, _, _ in Self.removeWhenClosed(vc, dir) }
+            vc.completionWithItemsHandler = { [weak vc] _, completed, _, error in
+                if completed, error == nil { RecentStore.add(sharedIDs, to: .recentlyShared) }
+                Self.removeWhenClosed(vc, dir)
+            }
         }
         top.present(vc, animated: true)
     }

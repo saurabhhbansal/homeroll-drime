@@ -103,9 +103,16 @@ enum Category: String, CaseIterable, Hashable, Identifiable {
 enum RecentStore {
     static func ids(_ c: Category) -> [String] { UserDefaults.standard.stringArray(forKey: "recent.\(c.rawValue)") ?? [] }
     static func add(_ id: String, to c: Category) {
-        var l = ids(c).filter { $0 != id }
-        l.insert(id, at: 0)
-        UserDefaults.standard.set(Array(l.prefix(300)), forKey: "recent.\(c.rawValue)")
+        add([id], to: c)
+    }
+    static func add(_ newIDs: [String], to c: Category) {
+        var seen = Set<String>()
+        var recent: [String] = []
+        for id in newIDs + ids(c) where seen.insert(id).inserted {
+            recent.append(id)
+            if recent.count == 300 { break }
+        }
+        UserDefaults.standard.set(recent, forKey: "recent.\(c.rawValue)")
     }
     /// „Verlauf löschen“ wie bei Apple (nur die Liste, die Fotos bleiben)
     static func clear(_ c: Category) { UserDefaults.standard.removeObject(forKey: "recent.\(c.rawValue)") }

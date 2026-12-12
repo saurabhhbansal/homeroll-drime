@@ -479,8 +479,8 @@ final class LocalServer {
             ids = ids.filter { set.contains($0) }
             // the items of a shared album are not in the library: only an album's own grid lists them
             if visibility != "archive" {
-                let library = Set(ids)
-                for a in albums.compactMap({ index.sharedAlbum($0) }) { ids += a.members.filter { !library.contains($0) } }
+                var seen = Set(ids)
+                for a in albums.compactMap({ index.sharedAlbum($0) }) { ids += a.members.filter { seen.insert($0).inserted } }
             }
         }
         if let has = eq("hasAlbums") as? Bool {

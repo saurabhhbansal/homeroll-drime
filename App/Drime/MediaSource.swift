@@ -189,6 +189,11 @@ final class MediaSource: @unchecked Sendable {
     /// File with the original (or, `edited`, the current rendition) – for local items written from PhotoKit,
     /// for Drime items downloaded once and cached.
     func originalFile(_ id: String, edited: Bool = true) async throws -> URL {
+        try await namedOriginal(id, edited: edited).url
+    }
+
+    /// Sharing needs the name and file from the same resource, without a separate EXIF lookup.
+    func namedOriginal(_ id: String, edited: Bool) async throws -> (url: URL, name: String, temporary: Bool) {
         guard let it = item(id) else { throw DrimeError.invalidResponse }
         switch it.source {
         case .local:
@@ -202,18 +207,19 @@ final class MediaSource: @unchecked Sendable {
             let ext = (r.originalFilename as NSString).pathExtension
             let f = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString).\(ext.isEmpty ? "bin" : ext)")
             try await Self.write(r, to: f, network: true)
-            return f
+            let name = res.first { $0.type == (video ? .video : .photo) }?.originalFilename ?? r.originalFilename
+            return (f, name, true)
         case .freed, .cloud:
             guard let hash = it.entryHash else { throw DrimeError.invalidResponse }
             let ext = ((it.filename ?? "") as NSString).pathExtension
             let f = originals.appendingPathComponent("\(hash).\(ext.isEmpty ? "bin" : ext)")
             if FileManager.default.fileExists(atPath: f.path) {
                 try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: f.path)
-                return f
+                return (f, it.filename ?? "", false)
             }
             try await DrimeAPI.shared.download(hash, to: f)
             trimOriginals()
-            return f
+            return (f, it.filename ?? "", false)
         }
     }
 

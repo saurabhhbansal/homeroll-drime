@@ -143,6 +143,25 @@ final class FaceStore: @unchecked Sendable {
         }
     }
 
+    /// Photos with a face that still needs its identity vector (`needsEmbedding`), in one pass.
+    func assetsNeedingEmbedding() -> Set<String> {
+        lock.withLock {
+            Set(faces.values.filter { $0.face.embedding == nil && $0.face.wantsEmbedding && $0.face.tried != true }.map(\.asset))
+        }
+    }
+
+    /// Unnamed people without a single face (left over from an old grouping, or taken over from another device's
+    /// copy made before the faces were analysed again) – nothing to show, they only inflate the count.
+    /// Only people older than `age`, so one just created by hand is not removed before its face is assigned.
+    @discardableResult
+    func removeEmptyUnnamedPeople(olderThan age: TimeInterval = 3600) -> Int {
+        let used = lock.withLock { Set(faces.values.compactMap(\.person)) }
+        let cutoff = Date().addingTimeInterval(-age)
+        let empty = allPeople().filter { $0.name.isEmpty && !used.contains($0.id) && $0.created < cutoff }.map(\.id)
+        if !empty.isEmpty { removePeople(empty) }
+        return empty.count
+    }
+
     /// Intersection over union of two face boxes (1 = the same place).
     static func overlap(_ a: DetectedFace, _ b: DetectedFace) -> Float {
         let ix = max(0, min(a.x + a.w, b.x + b.w) - max(a.x, b.x))

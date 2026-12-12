@@ -167,8 +167,21 @@ private struct AnalysisSection: View {
                 // People at a glance (to tell whether faces are found and recognised on this iPhone)
                 LabeledContent(String(localized: "Faces")) {
                     let faces = FaceStore.shared.allFaces()
-                    Text(String(localized: "\(faces.count.formatted()) found · \(faces.filter { $0.face.usable }.count.formatted()) recognisable · \(FaceStore.shared.allPeople().count.formatted()) people"))
+                    Text(String(localized: "\(faces.count.formatted()) found · \(faces.filter { $0.face.usable }.count.formatted()) recognisable · \(indexer.peopleShown.formatted()) people"))
                         .monospacedDigit()
+                }
+                // faces found before that are being recognised again (faces-only pass, also on battery)
+                if let p = indexer.faceProgress {
+                    LabeledContent(String(localized: "Recognising Faces")) {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text(String(localized: "\(p.done.formatted()) of \(p.total.formatted())")).monospacedDigit()
+                        }
+                    }
+                } else if indexer.facesDue > 0 {
+                    LabeledContent(String(localized: "Faces Waiting")) {
+                        Text(String(localized: "\(indexer.facesDue.formatted()) photos")).monospacedDigit()
+                    }
                 }
                 LabeledContent(String(localized: "Only in Drime")) {
                     Text(String(localized: "\((indexer.analyzed - indexer.localAnalyzed).formatted()) of \((indexer.total - indexer.localTotal).formatted())"))
@@ -176,7 +189,7 @@ private struct AnalysisSection: View {
                 }
             }
         } header: { Text(String(localized: "On-Device Search")) } footer: {
-            Text(String(localized: "Search finds what is in your photos – things, places, text, receipts, documents, pets – using the iPhone’s Neural Engine. Nothing leaves the iPhone except a copy of the results in your Drime, so your other devices skip the work. The full library is analysed while the iPhone is charging; on battery only recent photos are."))
+            Text(String(localized: "Search finds what is in your photos – things, places, text, receipts, documents, pets – using the iPhone’s Neural Engine. Nothing leaves the iPhone except a copy of the results in your Drime, so your other devices skip the work. The full library is analysed while the iPhone is charging; on battery only recent photos are. Faces found before are recognised again while the app is open, up to 600 photos at a time."))
         }
         .task { while !Task.isCancelled { indexer.refreshCounts(); try? await Task.sleep(for: .seconds(3)) } }
     }

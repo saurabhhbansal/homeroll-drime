@@ -77,6 +77,16 @@ func peopleChecks(model: String?, faces dir: String?) throws {
               found.map { "q=\($0.quality) w=\($0.w)" })
         if let e = best?.embedding { vectors[f] = e }
     }
+    // the faces-only pass (photos analysed before, only the face vectors due) finds the same faces and vectors
+    if let first = files.first, let img = loadImage("\(dir)/\(first)"), let a = vectors[first] {
+        let only = try VisionAnalyzer.faces(img, embedder: embedder)
+        let full = try VisionAnalyzer.analyze(img, embedder: embedder, clip: nil).faces
+        check("faces-only pass finds the same faces", only.count == full.count, "\(only.count) vs \(full.count)")
+        if let b = only.filter({ $0.embedding != nil }).max(by: { $0.w < $1.w })?.embedding {
+            let s = FaceEmbedder.cosine(a, b)
+            check("faces-only pass gives the same identity", s >= 0.99, "cos \(s)")
+        } else { check("faces-only pass gives an identity vector", false) }
+    }
     // same picture shifted and scaled: still the same person
     if let first = files.first, let img = loadImage("\(dir)/\(first)"), let a = vectors[first] {
         let crop = img.cropping(to: CGRect(x: img.width / 12, y: img.height / 14, width: img.width * 10 / 12, height: img.height * 12 / 14))!

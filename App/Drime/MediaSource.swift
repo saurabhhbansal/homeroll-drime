@@ -233,7 +233,8 @@ final class MediaSource: @unchecked Sendable {
             if FileManager.default.fileExists(atPath: cached.path) { return AVURLAsset(url: cached) }
             // the original streams from Drime when there is a connection; offline the small copy kept by Free Up plays
             let small = VideoCopies.url(id)
-            if Connectivity.shared.serverOffline, FileManager.default.fileExists(atPath: small.path) { return AVURLAsset(url: small) }
+            let offline = await MainActor.run { Connectivity.shared.serverOffline }
+            if offline, FileManager.default.fileExists(atPath: small.path) { return AVURLAsset(url: small) }
             return stream(hash) ?? (FileManager.default.fileExists(atPath: small.path) ? AVURLAsset(url: small) : nil)
         }
     }

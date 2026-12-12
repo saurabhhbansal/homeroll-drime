@@ -20,10 +20,10 @@ enum PeopleClusterer {
 
     /// `library`: the photos still in the library (not deleted, not hidden). Faces of other photos are left as they
     /// are but neither start nor grow a person. nil: all faces take part.
-    @discardableResult
     /// What the last run saw (diagnostics): faces, pool, group sizes as faces/photos.
     nonisolated(unsafe) static var lastNote = ""
 
+    @discardableResult
     static func run(_ store: FaceStore = .shared, library: Set<String>? = nil) -> Result {
         // one run at a time (the import from Drime and the analysis may both cluster): two runs over the same
         // unassigned faces would create the same person twice

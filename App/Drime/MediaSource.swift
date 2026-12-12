@@ -13,14 +13,39 @@ final class MediaSource: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [String: CatalogItem] = [:]
     private let manager = PHCachingImageManager()
-    /// Downloaded Drime originals (zooming, editing, sharing freed items) – oldest removed beyond 2 GB.
+    /// Downloaded Drime originals (sharing, editing, exporting, copying items not on this iPhone – viewing uses
+    /// previews). A small, short-lived cache: at most `originalsLimit`, nothing older than `originalsMaxAge`.
     let originals: URL = {
         let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("drime-originals")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }()
+    static let originalsLimit = 500 << 20
+    static let originalsMaxAge: TimeInterval = 24 * 3600
 
-    init() {}
+    init() {
+        // on launch and whenever the app goes to the background: drop old originals and leftover share files
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) { [weak self] in self?.cleanUp(launch: true) }
+        NotificationCenter.default.addObserver(forName: Notification.Name("UIApplicationDidEnterBackgroundNotification"),
+                                               object: nil, queue: nil) { [weak self] _ in
+            DispatchQueue.global(qos: .utility).async { self?.cleanUp(launch: false) }
+        }
+    }
+
+    /// Temporary files of originals: the Drime originals cache, the files prepared for sharing (left by an earlier
+    /// run: older than 10 min on launch, else an hour – an open share sheet keeps its files) and, on launch,
+    /// copies of iPhone originals an earlier run wrote for the editor or an export.
+    func cleanUp(launch: Bool) {
+        trimOriginals()
+        ShareService.removeStaleFiles(olderThan: launch ? 600 : 3600)
+        guard launch else { return }
+        let fm = FileManager.default, now = Date()
+        for f in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        where f.lastPathComponent.hasPrefix("original-") {
+            let d = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(d) > 600 { try? fm.removeItem(at: f) }
+        }
+    }
 
     func update(_ items: [String: CatalogItem]) { lock.withLock { self.items = items } }
     func item(_ id: String) -> CatalogItem? { lock.withLock { items[id] } }
@@ -89,7 +114,8 @@ final class MediaSource: @unchecked Sendable {
             return await request(a, edge: edge, network: size != .thumbnail)
         case .freed, .cloud:
             let kind: OfflineStore.Kind = size == .thumbnail ? .thumbnail : .preview
-            if let d = OfflineStore.shared.data(kind, id), let img = UIImage(data: d) { return await img.byPreparingForDisplay() ?? img }
+            // ImageIO, decoded now at the size asked for (never a full-size decode for a screen-size image)
+            if let d = OfflineStore.shared.data(kind, id), let img = Self.downscale(d, edge: edge) { return img }
             if size == .thumbnail, let d = OfflineStore.shared.data(.preview, id), let img = Self.downscale(d, edge: edge) {
                 return img
             }
@@ -184,15 +210,21 @@ final class MediaSource: @unchecked Sendable {
         return try Data(contentsOf: f, options: .mappedIfSafe)
     }
 
-    private func trimOriginals() {
+    /// Removes originals not used for a day, then the least recently used beyond the size limit.
+    func trimOriginals() {
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: originals, includingPropertiesForKeys: keys) else { return }
-        var list = files.map { u -> (URL, Date, Int) in
+        let now = Date()
+        var list = files.compactMap { u -> (URL, Date, Int)? in
             let v = try? u.resourceValues(forKeys: Set(keys))
-            return (u, v?.contentModificationDate ?? .distantPast, v?.fileSize ?? 0)
+            let date = v?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(date) > Self.originalsMaxAge { try? FileManager.default.removeItem(at: u); return nil }
+            return (u, date, v?.fileSize ?? 0)
         }.sorted { $0.1 < $1.1 }
         var total = list.reduce(0) { $0 + $1.2 }
-        while total > 2 << 30, !list.isEmpty {
+        while total > Self.originalsLimit, let first = list.first {
+            // files of the last minutes may be in use (just downloaded for a share, an edit or an export)
+            if now.timeIntervalSince(first.1) < 600 { break }
             let (u, _, s) = list.removeFirst()
             try? FileManager.default.removeItem(at: u); total -= s
         }

@@ -131,7 +131,9 @@ final class VisionIndexer {
             FaceStore.shared.put(asset: id, faces)
             if faces.contains(where: \.usable) { newFaces += 1 }
             done += 1; sinceExport += 1
-            if done <= 3 { Log.note("analysis: photo \(done) of \(todo.count) took \(Int(Date().timeIntervalSince(started) * 1000)) ms") }
+            if done <= 3 || !faces.isEmpty {
+                Log.note("analysis: photo \(done) of \(todo.count) took \(Int(Date().timeIntervalSince(started) * 1000)) ms, \(image.width)×\(image.height) px, \(faces.count) faces")
+            }
             if done % 25 == 0 { refreshCounts(); revision += 1; Log.note("analysis: \(done) of \(todo.count)") }
             if done % 500 == 0 { await cluster(); if await VisionSync.export() { sinceExport = 0 } }
         }

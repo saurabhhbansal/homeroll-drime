@@ -2,10 +2,10 @@ import SwiftUI
 
 /// Abschnitte der Sammlungen (Reihenfolge per „Neu anordnen“ änderbar).
 enum Sec: String, CaseIterable {
-    case memories, pinned, albums, folders, people, featured, recentDays, trips, mediaTypes, others
+    case memories, pinned, albums, sharedAlbums, folders, people, featured, recentDays, trips, mediaTypes, others
     var title: String {
         switch self {
-        case .memories: String(localized: "Rückblicke"); case .pinned: String(localized: "Angepinnt"); case .albums: String(localized: "Alben"); case .folders: String(localized: "Ordner"); case .people: String(localized: "Personen")
+        case .memories: String(localized: "Rückblicke"); case .pinned: String(localized: "Angepinnt"); case .albums: String(localized: "Alben"); case .sharedAlbums: String(localized: "Shared Albums"); case .folders: String(localized: "Ordner"); case .people: String(localized: "Personen")
         case .featured: String(localized: "Empfohlene Fotos"); case .recentDays: String(localized: "Letzte Tage"); case .trips: String(localized: "Reisen")
         case .mediaTypes: String(localized: "Medienarten"); case .others: String(localized: "Sonstige")
         }
@@ -39,7 +39,7 @@ enum PinItem: Hashable {
         case .album: "rectangle.stack"
         case .section(let s):
             switch s {
-            case .people: "person.2"; case .albums: "rectangle.stack"; case .trips: "airplane"; case .memories: "clock.arrow.circlepath"
+            case .people: "person.2"; case .albums: "rectangle.stack"; case .sharedAlbums: "person.2.crop.square.stack"; case .trips: "airplane"; case .memories: "clock.arrow.circlepath"
             case .featured: "sparkles"; case .mediaTypes: "photo.on.rectangle"; case .others: "ellipsis.circle"; default: "square"
             }
         }
@@ -81,6 +81,7 @@ struct PinCard: View {
             switch s {
             case .people: return .allPeople
             case .albums: return .allAlbums
+            case .sharedAlbums: return .allSharedAlbums
             case .trips: return .allTrips
             case .featured: return .assets(title: String(localized: "Empfohlene Fotos"), ids: model.featured.map(\.id))
             case .mediaTypes: return .allMediaTypes

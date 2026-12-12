@@ -47,8 +47,19 @@ final class MediaSource: @unchecked Sendable {
         }
     }
 
-    func update(_ items: [String: CatalogItem]) { lock.withLock { self.items = items } }
+    /// IDs of items in iCloud Shared Albums (looked up like library items, but read-only and not in the library)
+    private var sharedIDs = Set<String>()
+    /// their PhotoKit objects by localIdentifier (a fetch by identifier only searches the library)
+    private var sharedAssets = SharedAssets()
+
+    func update(_ items: [String: CatalogItem], shared: [String: CatalogItem] = [:], sharedAssets: SharedAssets = SharedAssets()) {
+        let all = shared.isEmpty ? items : items.merging(shared) { library, _ in library }
+        let ids = Set(shared.keys.filter { items[$0] == nil })
+        lock.withLock { self.items = all; self.sharedIDs = ids; self.sharedAssets = sharedAssets }
+    }
     func item(_ id: String) -> CatalogItem? { lock.withLock { items[id] } }
+    /// In an iCloud Shared Album: view-only, may need the network (Apple keeps only small copies on the iPhone).
+    func isShared(_ id: String) -> Bool { lock.withLock { sharedIDs.contains(id) } }
 
     /// Size in pixels the screens ask for (thumbnail = grid tile, preview = full screen).
     static func pixels(_ size: ImmichClient.Size) -> CGFloat {
@@ -64,6 +75,7 @@ final class MediaSource: @unchecked Sendable {
     func phAsset(_ id: String) -> PHAsset? {
         guard let item = item(id) else { return nil }
         if case .local(let lid) = item.source {
+            if let a = lock.withLock({ sharedAssets.map[lid] }) { return a }
             return PHAsset.fetchAssets(withLocalIdentifiers: [lid], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
         }
         return nil
@@ -93,10 +105,19 @@ final class MediaSource: @unchecked Sendable {
 
     /// Keeps the next screens of grid tiles ready (Apple's own prefetch for PhotoKit).
     func startCaching(_ ids: [String]) {
-        let lids = lock.withLock { ids.compactMap { id -> String? in if case .local(let l) = items[id]?.source { return l }; return nil } }
-        guard !lids.isEmpty else { return }
-        var assets: [PHAsset] = []
-        PHAsset.fetchAssets(withLocalIdentifiers: lids, options: nil).enumerateObjects { a, _, _ in assets.append(a) }
+        let (lids, shared) = lock.withLock { () -> ([String], [PHAsset]) in
+            var lids: [String] = [], shared: [PHAsset] = []
+            for id in ids {
+                guard case .local(let l) = items[id]?.source else { continue }
+                if let a = sharedAssets.map[l] { shared.append(a) } else { lids.append(l) }
+            }
+            return (lids, shared)
+        }
+        guard !lids.isEmpty || !shared.isEmpty else { return }
+        var assets: [PHAsset] = shared
+        if !lids.isEmpty {
+            PHAsset.fetchAssets(withLocalIdentifiers: lids, options: nil).enumerateObjects { a, _, _ in assets.append(a) }
+        }
         let o = PHImageRequestOptions(); o.deliveryMode = .highQualityFormat; o.resizeMode = .fast
         manager.startCachingImages(for: assets, targetSize: CGSize(width: 400, height: 400), contentMode: .aspectFill, options: o)
     }
@@ -111,7 +132,8 @@ final class MediaSource: @unchecked Sendable {
         switch it.source {
         case .local:
             guard let a = phAsset(id) else { return nil }
-            return await request(a, edge: edge, network: size != .thumbnail)
+            // shared-album items: iOS keeps small copies only, the rest comes from iCloud
+            return await request(a, edge: edge, network: size != .thumbnail || isShared(id))
         case .freed, .cloud:
             let kind: OfflineStore.Kind = size == .thumbnail ? .thumbnail : .preview
             // ImageIO, decoded now at the size asked for (never a full-size decode for a screen-size image)

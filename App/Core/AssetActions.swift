@@ -271,6 +271,22 @@ enum AssetActions {
     }
 }
 
+/// Items of iCloud Shared Albums: view-only here (PhotoKit can't change or delete them, and they are not part of
+/// the library or its backup); "Save to Library" makes a copy the owner's own.
+@MainActor
+enum SharedItems {
+    static func isShared(_ assets: [Asset]) -> Bool { !assets.isEmpty && assets.allSatisfy { PhotoIndex.shared.isShared($0.id) } }
+
+    static func save(_ ids: [String], app: AppModel) async {
+        guard !ids.isEmpty else { return }
+        app.busy = String(localized: "Saving …")
+        let n = await Actions.saveToLibrary(ids)
+        app.busy = nil
+        if n == 0 { app.toast(String(localized: "Couldn't save to the library")) }
+        else { app.toast(n == 1 ? String(localized: "Saved to Library") : String(localized: "\(n) saved to Library")) }
+    }
+}
+
 // MARK: - Bögen
 
 struct AddToAlbumSheet: View {
@@ -528,7 +544,21 @@ struct AssetMenu: View {
     private var allHidden: Bool { !assets.isEmpty && assets.allSatisfy(\.isHidden) }
 
     var body: some View {
-        if inTrash { trashMenu } else { normalMenu }
+        if inTrash { trashMenu } else if SharedItems.isShared(assets) { sharedMenu } else { normalMenu }
+    }
+
+    /// In a shared album (view-only): share, save a copy to the library, copy, slideshow, print.
+    @ViewBuilder private var sharedMenu: some View {
+        Button(String(localized: "Teilen"), systemImage: "square.and.arrow.up") { Task { await ShareService.share(ids, app: app) } }
+        Button(String(localized: "Save to Library"), systemImage: "square.and.arrow.down") {
+            let chosen = ids
+            Task { await SharedItems.save(chosen, app: app) }
+        }
+        Button(String(localized: "Kopieren"), systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
+        Button(String(localized: "Start Slideshow"), systemImage: "play.rectangle") { present(.slideshow(assets)) }
+        if assets.contains(where: \.isImage) {
+            Button("Drucken", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
+        }
     }
 
     /// In „Zuletzt gelöscht“ gibt es wie bei Apple nur Wiederherstellen und endgültiges Löschen.

@@ -96,6 +96,12 @@ Swift 5 language mode. `simctl privacy grant` doesn't give full photo access on 
   original (`OriginalImages` only for photos on this iPhone). Sharing prepares files two at a time with a
   progress sheet and Cancel; the Drime originals cache is ≤ 500 MB and ≤ 24 h, share folders go when the sheet closes.
 
+- iCloud Shared Albums (view-only): Collections → "Shared Albums" (after Albums). `PhotoIndex` fetches the
+  `.albumCloudShared` collections once per build into `sharedItems`/`sharedAlbums` – never in `items`/`months`,
+  so the timeline, counts, backup, analysis, Free Up and badges never see them; `MediaSource` keeps their PHAssets
+  and allows the network for them. LocalServer: `albums?shared=true`, `albums/<id>`, `albumIds` search; every write
+  to them throws `Failure.readOnly`. Viewer/menus: share, info, "Save to Library" (a copy becomes the owner's own).
+
 ## Open items (next steps)
 
 1. **People shows no person in the simulator test** (summary: 30 analyzed, 5 faces, 0 people). The face model

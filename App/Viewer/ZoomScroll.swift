@@ -6,6 +6,7 @@ import UIKit
 /// und wurde vom Zoom-Übergang als „Schließen“ gedeutet.
 ///
 /// - Inhalt hat die Größe des eingepassten Fotos und liegt mittig, solange er kleiner als die Fläche ist.
+///   The fit follows `ratio` (the loaded picture's real aspect ratio), so nothing is squished – also after rotating.
 /// - Ungezoomt ist das Schieben aus: seitlich blättert die TabView, nach unten schließt der Zoom-Übergang.
 /// - Gezoomt schiebt man in jede Richtung; am Rand übernimmt das Blättern.
 /// - Doppeltippen zoomt 3× an die getippte Stelle, nochmal → ganz heraus. Einmal tippen: Leisten ein/aus.
@@ -47,7 +48,9 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.host?.rootView = content()
         let r = max(0.05, ratio)
-        if v.ratio != r { v.ratio = r; v.relayout() }
+        // a new ratio (the preview arrived and corrects the catalog's) refits; rounding differences between
+        // preview and original (< 1 %) must not reset a zoom in progress
+        if abs(v.ratio - r) > r * 0.01 { v.ratio = r; v.relayout() }
         if v.pixelWidth != pixelWidth { v.pixelWidth = pixelWidth; v.updateMaxZoom() }
         if !active, v.zoomScale > 1.01 {
             v.setZoomScale(1, animated: false)
@@ -85,8 +88,9 @@ struct ZoomScroll<Content: View>: UIViewRepresentable {
                 v.setZoomScale(1, animated: true)
             } else {
                 // Rechteck um den Tippunkt mit einem Drittel der Fläche → 3× genau dort
+                // (a panorama at least until it fills the screen's height)
                 let p = g.location(in: z)
-                let target = min(3, v.maximumZoomScale)
+                let target = min(max(3, v.fillScale), v.maximumZoomScale)
                 let w = v.bounds.width / target, h = v.bounds.height / target
                 v.zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: true)
             }
@@ -134,13 +138,22 @@ final class ZoomScrollView: UIScrollView {
         isScrollEnabled = false
         updateMaxZoom()
         center()
+        // insets alone do not move the content: start centred (else it sat at the top until the first scroll)
+        contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
     }
 
-    /// Mindestens 5×, bei großen Originalen bis zur echten Pixelgröße (höchstens 20×).
+    /// Zoom at which the fitted photo fills the whole area (> 1 for panoramas and for landscape photos in portrait)
+    var fillScale: CGFloat {
+        guard let z = zoomView, z.bounds.width > 0, z.bounds.height > 0 else { return 1 }
+        return max(bounds.width / z.bounds.width, bounds.height / z.bounds.height)
+    }
+
+    /// Mindestens 5×, bei großen Originalen bis zur echten Pixelgröße (höchstens 20×); panoramas at least to
+    /// twice the zoom that fills the screen.
     func updateMaxZoom() {
         guard let z = zoomView, z.bounds.width > 0 else { return }
         let real = pixelWidth / (z.bounds.width * max(1, traitCollection.displayScale))
-        maximumZoomScale = min(20, max(5, real))
+        maximumZoomScale = min(20, max(5, real, fillScale * 2))
     }
 
     /// Solange das Foto kleiner als die Fläche ist, liegt es in der Mitte.

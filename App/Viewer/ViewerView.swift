@@ -2,7 +2,7 @@ import SwiftUI
 import AVKit
 import MapKit
 
-/// Scale and offset of a page's photo (render transform about the screen centre)
+/// Scale and offset of a page's photo (render transform about the screen centre; used while the info slides up)
 struct PageFit: Equatable {
     var scale: CGFloat = 1
     var offset: CGSize = .zero
@@ -52,10 +52,6 @@ struct ViewerView: View {
     @State private var flyImage: UIImage?
     @State private var screen: CGSize = .zero
     @State private var safe = EdgeInsets()
-    /// Bottom edge of the top bar and top edge of the filmstrip/toolbar (global): while the bars are shown,
-    /// Photos fits the photo between them
-    @State private var chromeTop: CGFloat = 0
-    @State private var chromeBottom: CGFloat = 0
     /// Top edge of the top bar = the safe area's top (measured; the proxy's insets are only the fallback)
     @State private var barTop: CGFloat = 0
     private var safeTop: CGFloat { barTop > 0 ? barTop : safe.top }
@@ -109,7 +105,7 @@ struct ViewerView: View {
                 ForEach(assets) { a in
                     let t = infoTransform(a)
                     Page(asset: a, isCurrent: a.id == selection, chrome: $chrome, video: video,
-                         live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero, fit: pageFit(a))
+                         live: liveModes[a.id] ?? LiveMode.get(a.id), analysis: analysis, dragging: drag != .zero)
                         // info: full width, slid up above the info
                         .scaleEffect(t.scale)
                         .offset(t.offset)
@@ -191,7 +187,7 @@ struct ViewerView: View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
                 topBar(a)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { chromeTop = $0.maxY; barTop = $0.minY }
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { barTop = $0 }
                 if a.isLivePhoto && a.isImage { liveMenu(a).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18) }
             }
             .opacity(chrome ? Double(1 - info) : 0)
@@ -213,7 +209,6 @@ struct ViewerView: View {
                 }
                 bottomBar(a)
             }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { chromeBottom = $0 }
         }
         .ignoresSafeArea(.keyboard)   // the caption field in the info must not lift the toolbar
         .transition(.opacity)
@@ -235,7 +230,7 @@ struct ViewerView: View {
     /// Where the photo and the info sit when the info is open: the photo full width, the info from about
     /// the middle of the screen; short photos sit centred above it, tall ones slide up behind the top edge.
     private func infoLayout(_ a: Asset) -> (photo: CGRect, panel: CGFloat) {
-        let w = screen.width, h = screen.width / max(0.05, a.ratio)
+        let w = screen.width, h = screen.width / ViewerRatio.of(a)
         let panel = (screen.height * 0.5).rounded()
         let y: CGFloat = safeTop + h <= panel
             ? safeTop + (panel - safeTop - h) / 2
@@ -318,41 +313,18 @@ struct ViewerView: View {
 
     // MARK: Geometry
 
-    /// Photo fitted to the whole screen – what ZoomScroll shows at zoom 1
+    /// Photo fitted to the whole screen (aspect fit) – what ZoomScroll shows at zoom 1. Like Photos the photo
+    /// always rests there; the bars lie over it and never move or shrink it.
     private func fullRect(_ a: Asset) -> CGRect {
-        let ratio = max(0.05, a.ratio)
+        let ratio = ViewerRatio.of(a)
         let fit = screen.width / max(1, screen.height) > ratio
             ? CGSize(width: screen.height * ratio, height: screen.height)
             : CGSize(width: screen.width, height: screen.width / ratio)
         return CGRect(x: (screen.width - fit.width) / 2, y: (screen.height - fit.height) / 2, width: fit.width, height: fit.height)
     }
 
-    /// Photos: with the bars shown (portrait) the photo sits between the top bar and the filmstrip
-    private var fitsToChrome: Bool { chrome && screen.width > 0 && screen.height > screen.width }
-
-    private var chromeArea: CGRect {
-        let top = chromeTop > 0 ? chromeTop + 20 : safeTop + 64
-        let strip = assets.count > 1 || (current?.isVideo ?? false)
-        let bottom = chromeBottom > 0 ? chromeBottom - 18 : screen.height - safe.bottom - (strip ? 110 : 60)
-        return CGRect(x: 0, y: top, width: screen.width, height: max(1, bottom - top))
-    }
-
-    /// Where the photo rests on the screen (bars shown: between them, else the whole screen)
-    private func baseRect(_ a: Asset) -> CGRect {
-        let full = fullRect(a)
-        guard fitsToChrome, full.width > 0, full.height > 0 else { return full }
-        let area = chromeArea
-        let k = min(1, area.width / full.width, area.height / full.height)
-        let w = full.width * k, h = full.height * k
-        return CGRect(x: area.midX - w / 2, y: area.midY - h / 2, width: w, height: h)
-    }
-
-    /// Page transform from the full-screen fit to the resting place (identity while zoomed, see ZoomableImage)
-    private func pageFit(_ a: Asset) -> PageFit {
-        let full = fullRect(a), b = baseRect(a)
-        guard full.width > 0 else { return PageFit() }
-        return PageFit(scale: b.width / full.width, offset: CGSize(width: b.midX - full.midX, height: b.midY - full.midY))
-    }
+    /// Where the photo rests on the screen: always the whole screen, bars shown or not
+    private func baseRect(_ a: Asset) -> CGRect { fullRect(a) }
 
     /// Page transform from the resting place towards the info layout (by `info`)
     private func infoTransform(_ a: Asset) -> PageFit {
@@ -658,25 +630,88 @@ private struct Page: View {
     let live: LiveMode
     let analysis: PhotoAnalysis
     var dragging = false
-    /// resting place of the photo (between the bars while they are shown)
-    var fit = PageFit()
 
     var body: some View {
         Group {
             if asset.isVideo {
-                VideoPage(asset: asset, video: video, chrome: $chrome, fit: fit)
+                VideoPage(asset: asset, video: video, chrome: $chrome)
             } else {
                 ZoomableImage(asset: asset, chrome: $chrome, live: isCurrent ? live : .live,
-                              analysis: isCurrent ? analysis : nil, dragging: dragging, fit: fit)
+                              analysis: isCurrent ? analysis : nil, dragging: dragging)
+            }
+        }
+    }
+}
+
+/// The photo's real aspect ratio (width / height): the loaded picture's own when there is one – a Drime item's
+/// catalog ratio can be a placeholder (1) until its preview was made, and a squished or cropped photo follows from
+/// a wrong ratio. Previews and originals are read with their orientation applied, so the ratio is the displayed one.
+@MainActor
+enum ViewerRatio {
+    static func of(_ a: Asset) -> CGFloat {
+        if let img = OriginalImages.shared.cached(a.id) ?? ImageCache.shared.get("\(a.id)-preview"),
+           let r = of(img) { return r }
+        return max(0.05, CGFloat(a.ratio))
+    }
+    static func of(_ img: UIImage?) -> CGFloat? {
+        guard let img, img.size.width > 0, img.size.height > 0 else { return nil }
+        return max(0.05, img.size.width / img.size.height)
+    }
+}
+
+/// The viewer's picture below the original: the preview (≤ 1600 px; for items only in Drime the stored or
+/// derived preview – never the original, see `OriginalImages`), shown whole (aspect fit, never squished).
+/// Until it is there the small thumbnail or the blurred placeholder fills in. Reports the preview to the page,
+/// which takes its aspect ratio.
+private struct ViewerStill: View {
+    let id: String
+    @Binding var image: UIImage?
+    @State private var low: UIImage?
+    @State private var reload = 0
+
+    var body: some View {
+        let shown = image ?? ImageCache.shared.get("\(id)-preview")
+        ZStack {
+            if let shown {
+                Image(uiImage: shown).resizable().scaledToFit()
+                    .transition(.opacity)
+            } else if let low {
+                Image(uiImage: low).resizable().interpolation(.medium).scaledToFill()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .onReceive(NotificationCenter.default.publisher(for: .thumbChanged)) { n in
+            if n.object as? String == id { image = nil; reload += 1 }
+        }
+        .task(id: "\(id)#\(reload)") {
+            let cache = ImageCache.shared
+            if let hit = cache.get("\(id)-preview") { image = hit; return }
+            if low == nil {
+                if let t = await cache.loadStored(id, .thumbnail) { low = t } else { low = cache.placeholder(id) }
+            }
+            // no preview yet (Drime is still making it) → `.thumbChanged` reports when it is there
+            if !cache.canLoad(id) { return }
+            for attempt in 0..<2 {
+                if let img = await cache.load(id, .preview) {
+                    withAnimation(.easeOut(duration: 0.15)) { image = img }
+                    return
+                }
+                if attempt == 0 { try? await Task.sleep(for: .seconds(3)) }
+                if Task.isCancelled { return }
             }
         }
     }
 }
 
 /// Originale der zuletzt angesehenen Fotos (HDR, bis 4096 px) – wenige im Speicher, sie sind groß.
+/// Only for photos on this iPhone (read from Photos): viewing and zooming never download an original from Drime –
+/// items only in Drime show their preview. Originals are downloaded only to share, edit, export, copy or play.
 @MainActor
 final class OriginalImages {
     static let shared = OriginalImages()
+    /// May the viewer show this photo's original? Only when it is in the iPhone's library.
+    static func canLoad(_ id: String) -> Bool { MediaSource.shared.item(id)?.isLocal == true }
     /// After an edit (same ID, new pixels): forget the cached original so the viewer shows the new version
     func forget(_ id: String) {
         cache.removeAll { $0.0 == id }; depthData.removeAll { $0.0 == id }; running[id]?.cancel(); running[id] = nil
@@ -720,7 +755,7 @@ final class OriginalImages {
 
     func load(_ id: String) async -> UIImage? {
         if let hit = cache.first(where: { $0.0 == id })?.1 { return hit }
-        if Connectivity.shared.serverOffline { return nil }
+        guard Self.canLoad(id) else { return nil }
         let t = running[id] ?? Task {
             guard let url = ImmichClient.shared.originalURL(id), let data = try? await ImmichClient.shared.data(url) else { return nil }
             if await Task.detached(priority: .utility, operation: { DepthMaps(data: data) != nil }).value {
@@ -741,7 +776,8 @@ final class OriginalImages {
         running[id] = t
         let img = await t.value
         running[id] = nil
-        if let img { cache.removeAll { $0.0 == id }; cache.append((id, img)); if cache.count > 3 { cache.removeFirst() } }
+        // two decoded originals at most (up to 4096 px with HDR: tens of MB each)
+        if let img { cache.removeAll { $0.0 == id }; cache.append((id, img)); if cache.count > 2 { cache.removeFirst() } }
         return img
     }
 }
@@ -754,10 +790,11 @@ private struct ZoomableImage: View {
     var analysis: PhotoAnalysis? = nil
     /// Wischen nach unten läuft: 3D-Knopf weg (GitHub #63)
     var dragging = false
-    var fit = PageFit()
     @State private var exposure: UIImage?
     @State private var scale: CGFloat = 1
     @State private var playLive = false
+    /// the preview below (loaded by ViewerStill) and the original above it (photos on this iPhone only)
+    @State private var preview: UIImage?
     @State private var full: UIImage?
     @State private var spatialAvailable = false
     @State private var spatial: SpatialLayers?
@@ -771,15 +808,19 @@ private struct ZoomableImage: View {
         // Zoom wie in Fotos über eine UIScrollView (GitHub #52): Pinch am Fingerpunkt, gezoomt frei schieben mit
         // Schwung und Abfedern am Rand, Doppeltipp zoomt an die getippte Stelle. Ungezoomt ist das Schieben aus,
         // damit Blättern (TabView) und Wischen zum Schließen wie bisher gehen.
-        ZoomScroll(ratio: asset.ratio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale, active: analysis != nil,
+        // Like Photos the photo always fits the whole screen and stays put: a tap only fades the bars, which lie
+        // over the photo; pinching or double-tapping zooms at once and fades the bars out.
+        ZoomScroll(ratio: shownRatio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale, active: analysis != nil,
                    onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
             layers.environment(app)
         }
         .ignoresSafeArea()
-        .restingFit(fit, zoomed: scale > 1.01) { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }
+        .onChange(of: scale > 1.01) { _, zoomed in
+            if zoomed, chrome { withAnimation(.easeInOut(duration: 0.2)) { chrome = false } }
+        }
         .overlay(alignment: .bottom) {
             // ohne Server: gespeicherte Vorschau statt Original (wie Apple bei „Speicher optimieren“)
-            if Connectivity.shared.serverOffline && chrome && scale <= 1.01 {
+            if Connectivity.shared.serverOffline && chrome && scale <= 1.01 && !OriginalImages.canLoad(asset.id) {
                 OfflineBadge(text: String(localized: "Offline – Vorschau, Original nicht verfügbar")).padding(.bottom, 170)
             }
         }
@@ -800,7 +841,8 @@ private struct ZoomableImage: View {
         .task(id: "\(analysis != nil)\(app.alwaysOriginal || scale > 1.01)") {
             // nur das gerade gezeigte Foto, kurz verzögert (beim schnellen Wischen nichts laden);
             // „Original immer anzeigen“ aus → erst beim Hineinzoomen (Immichs Vorschau ist ohne HDR)
-            guard analysis != nil, full == nil, app.alwaysOriginal || scale > 1.01 else { return }
+            // only photos on this iPhone: an item only in Drime keeps its preview (no download for viewing)
+            guard analysis != nil, full == nil, app.alwaysOriginal || scale > 1.01, OriginalImages.canLoad(asset.id) else { return }
             try? await Task.sleep(for: .milliseconds(app.alwaysOriginal ? 200 : 0))
             guard !Task.isCancelled, let img = await OriginalImages.shared.load(asset.id) else { return }
             withAnimation(.easeOut(duration: 0.2)) { full = img; spatialAvailable = asset.isImage && !asset.isLivePhoto || OriginalImages.shared.hasDepth(asset.id) }
@@ -823,14 +865,20 @@ private struct ZoomableImage: View {
         }
     }
 
+    /// Aspect ratio the page fits: the loaded picture's own, else the catalog's
+    private var shownRatio: CGFloat {
+        ViewerRatio.of(full) ?? ViewerRatio.of(preview ?? ImageCache.shared.get("\(asset.id)-preview")) ?? max(0.05, CGFloat(asset.ratio))
+    }
+
     /// Alle Ebenen eines Fotos in der Größe des eingepassten Bildes (Vorschau, Original, Live-Text, Live Photo)
     private var layers: some View {
         ZStack {
-            AssetThumb(id: asset.id, size: .preview)
+            ViewerStill(id: asset.id, image: $preview)
             // Original über der Vorschau: scharf beim Zoomen und mit HDR (Gain-Map) wie bei Apple
             if let full {
                 Image(uiImage: full).resizable()
                     .allowedDynamicRange(.high)
+                    .scaledToFit()
                     .transition(.opacity)
             }
             if let analysis, PhotoAnalysis.supported, !playLive, live != .loop, live != .bounce {
@@ -841,7 +889,7 @@ private struct ZoomableImage: View {
                 case .loop, .bounce:
                     LiveEffectPlayer(videoID: v, bounce: live == .bounce).id("\(v)\(live.rawValue)")
                 case .longExposure:
-                    if let exposure { Image(uiImage: exposure).resizable() }
+                    if let exposure { Image(uiImage: exposure).resizable().scaledToFit() }
                     else { ProgressView().tint(.white) }
                 case .live:
                     if playLive { LoopingVideo(id: v) }
@@ -865,22 +913,25 @@ private struct VideoPage: View {
     let asset: Asset
     let video: VideoState
     @Binding var chrome: Bool
-    var fit = PageFit()
     @State private var scale: CGFloat = 1
+    @State private var preview: UIImage?
 
     var body: some View {
         // Videos zoomen wie Fotos (GitHub #64): dieselbe Zoom-Ansicht, Hinweise bleiben ungezoomt obenauf
-        ZoomScroll(ratio: asset.ratio, scale: $scale, active: video.id == asset.id || video.id.isEmpty,
+        ZoomScroll(ratio: ViewerRatio.of(preview ?? ImageCache.shared.get("\(asset.id)-preview")) ?? max(0.05, CGFloat(asset.ratio)),
+                   scale: $scale, active: video.id == asset.id || video.id.isEmpty,
                    onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
             ZStack {
-                AssetThumb(id: asset.id, size: .preview)
+                ViewerStill(id: asset.id, image: $preview)
                 if video.id == asset.id, !video.unplayable, let p = video.player { PlayerSurface(player: p) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
         }
         .ignoresSafeArea()
-        .restingFit(fit, zoomed: scale > 1.01) { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }
+        .onChange(of: scale > 1.01) { _, zoomed in
+            if zoomed, chrome { withAnimation(.easeInOut(duration: 0.2)) { chrome = false } }
+        }
         .overlay {
             if video.id == asset.id, video.unplayable { UnplayableVideoNote() }
             else if video.id != asset.id, Connectivity.shared.serverOffline {
@@ -894,20 +945,6 @@ private struct VideoPage: View {
         .onChange(of: Connectivity.shared.serverOffline) { _, off in
             if !off, video.id.isEmpty || video.id == asset.id { video.attach(asset); video.play() }
         }
-    }
-}
-
-private extension View {
-    /// Photos: while the bars are shown the photo rests between them (render transform, so UIKit zoom and paging
-    /// keep their full-screen geometry); zoomed in it uses the whole screen. Taps beside the shrunken photo still
-    /// toggle the bars.
-    func restingFit(_ fit: PageFit, zoomed: Bool, onTap: @escaping () -> Void) -> some View {
-        scaleEffect(zoomed ? 1 : fit.scale)
-            .offset(zoomed ? .zero : fit.offset)
-            .animation(.easeInOut(duration: 0.25), value: zoomed)
-            .background {
-                Color.clear.contentShape(.rect).ignoresSafeArea().onTapGesture(perform: onTap)
-            }
     }
 }
 

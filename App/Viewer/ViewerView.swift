@@ -438,9 +438,9 @@ struct ViewerView: View {
         HStack {
             Button { flyBack() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
+                    .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
             Spacer()
             VStack(spacing: 1) {
                 Text(Fmt.relativeDay(a.date)).font(.system(size: 17, weight: .semibold))
@@ -454,9 +454,9 @@ struct ViewerView: View {
             if a.isVideo {
                 Button { video.muted.toggle() } label: {
                     Image(systemName: video.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
+                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
                 .accessibilityLabel(video.muted ? String(localized: "Ton an") : String(localized: "Ton aus"))
                 AirPlayButton().frame(width: 44, height: 44).glassEffect(.regular.interactive(), in: .circle)
             }
@@ -485,9 +485,9 @@ struct ViewerView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.white).frame(width: 44, height: 44).contentShape(.rect)
+                    .foregroundStyle(.white).frame(width: 32, height: 32).contentShape(.rect)
             }
-            .glassEffect(.regular.interactive(), in: .circle)
+            .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
             }
         }
         .padding(.horizontal, 16)
@@ -566,9 +566,9 @@ struct ViewerView: View {
                 // Tippen teilt die Datei wie in Fotos, langes Drücken bietet zusätzlich „Als Link teilen“
                 // share links are an Immich-server feature: here the share sheet only (like Photos)
                 Button { Task { await ShareService.share([a.id], app: app) } } label: {
-                    Image(systemName: "square.and.arrow.up").frame(width: 48, height: 48).contentShape(.rect)
+                    Image(systemName: "square.and.arrow.up").frame(width: 36, height: 36).contentShape(.rect)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
                 Spacer()
                 HStack(spacing: 2) {
                     // Tippfläche 44 × 52 (Apple: mindestens 44 pt), sonst traf man nur das 20-pt-Symbol
@@ -596,9 +596,9 @@ struct ViewerView: View {
                 Button(role: .destructive) {
                     if MediaSource.shared.item(a.id)?.isLocal == true { trash(a) } else { confirmTrash = true }
                 } label: {
-                    Image(systemName: "trash").frame(width: 48, height: 48).contentShape(.rect)
+                    Image(systemName: "trash").frame(width: 36, height: 36).contentShape(.rect)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
                 .confirmationDialog("", isPresented: $confirmTrash, titleVisibility: .hidden) {
                     Button(a.isVideo ? String(localized: "Delete Video") : String(localized: "Delete Photo"), role: .destructive) { trash(a) }
                 } message: {

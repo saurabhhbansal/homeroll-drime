@@ -164,6 +164,12 @@ private struct AnalysisSection: View {
                 LabeledContent(String(localized: "On This iPhone")) {
                     Text(String(localized: "\(indexer.localAnalyzed.formatted()) of \(indexer.localTotal.formatted())")).monospacedDigit()
                 }
+                // People at a glance (to tell whether faces are found and recognised on this iPhone)
+                LabeledContent(String(localized: "Faces")) {
+                    let faces = FaceStore.shared.allFaces()
+                    Text(String(localized: "\(faces.count.formatted()) found · \(faces.filter { $0.face.usable }.count.formatted()) recognisable · \(FaceStore.shared.allPeople().count.formatted()) people"))
+                        .monospacedDigit()
+                }
                 LabeledContent(String(localized: "Only in Drime")) {
                     Text(String(localized: "\((indexer.analyzed - indexer.localAnalyzed).formatted()) of \((indexer.total - indexer.localTotal).formatted())"))
                         .monospacedDigit()

@@ -48,6 +48,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSContactsUsageDescription</key>
+	<string>So you can name people in your photos by choosing from your contacts.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Damit „Ausgeblendet“ und „Zuletzt gelöscht“ nur du öffnen kannst.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

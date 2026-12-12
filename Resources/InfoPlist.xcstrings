@@ -49,6 +49,30 @@
         }
       }
     },
+    "NSContactsUsageDescription": {
+      "comment": "Privacy - Contacts Usage Description",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Damit du Personen in deinen Fotos mit einem Namen aus deinen Kontakten benennen kannst."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "So you can name people in your photos by choosing from your contacts."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чтобы вы могли назвать людей на фото, выбрав имя из контактов."
+          }
+        }
+      }
+    },
     "NSFaceIDUsageDescription": {
       "comment": "Privacy - Face ID Usage Description",
       "extractionState": "extracted_with_value",

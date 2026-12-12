@@ -1,4 +1,5 @@
 import Foundation
+import os
 import CoreGraphics
 import CoreImage
 import CoreML
@@ -42,6 +43,7 @@ final class FaceEmbedder: @unchecked Sendable {
     /// Own lock: asking whether the model works must not wait for a face being embedded (or the model loading).
     private let flagLock = NSLock()
     static let ci = CIContext(options: [.cacheIntermediates: false])
+    static let log = Logger(subsystem: "org.homeroll.drime", category: "faces")
 
     /// Loads the model now (the macOS check wants to know at once whether it works).
     init(compiled url: URL) throws {
@@ -114,13 +116,23 @@ final class FaceEmbedder: @unchecked Sendable {
     func embed(_ face: CGImage) -> [Float]? {
         let out: MLFeatureProvider? = lock.withLock {
             if model == nil, works {
-                model = try? Self.load(url)
-                if model == nil { flagLock.withLock { loadFailed = true } }
+                do { model = try Self.load(url) } catch {
+                    Self.log.error("face model failed to load: \(error.localizedDescription, privacy: .public)")
+                    flagLock.withLock { loadFailed = true }
+                }
             }
-            guard let model, let constraint = model.modelDescription.inputDescriptionsByName["face"]?.imageConstraint,
-                  let input = try? MLFeatureValue(cgImage: face, constraint: constraint, options: nil),
-                  let provider = try? MLDictionaryFeatureProvider(dictionary: ["face": input]) else { return nil }
-            return try? model.prediction(from: provider)
+            guard let model else { return nil }
+            guard let constraint = model.modelDescription.inputDescriptionsByName["face"]?.imageConstraint else {
+                Self.log.error("face model has no image input named face: \(model.modelDescription.inputDescriptionsByName.keys.joined(separator: ","), privacy: .public)")
+                return nil
+            }
+            do {
+                let input = try MLFeatureValue(cgImage: face, constraint: constraint, options: nil)
+                return try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["face": input]))
+            } catch {
+                Self.log.error("face embedding failed: \(error.localizedDescription, privacy: .public)")
+                return nil
+            }
         }
         guard let arr = out?.featureValue(for: "embedding")?.multiArrayValue, arr.count >= 64 else { return nil }
         var v = (0..<arr.count).map { arr[$0].floatValue }

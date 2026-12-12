@@ -72,7 +72,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
             -only-testing:HomeRollUITests test 2>&1 | grep -E "error:|Test Case|failed|passed|\*\* TEST" | head -40 || true
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
-          echo "=====analysis and people log"; grep -E "analysis|people" app.log | tail -40 || true
+          echo "=====analysis and people log"; grep -E "analysis|people|face" app.log | tail -40 || true
           echo "=====app log"; tail -30 app.log || true
           ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i homeroll && head -60 ~/Library/Logs/DiagnosticReports/*HomeRoll* || echo "no crash report"
       - name: Print screenshots

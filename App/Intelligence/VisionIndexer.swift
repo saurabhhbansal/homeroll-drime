@@ -188,8 +188,14 @@ final class VisionIndexer {
     private func writeStatus() {
         #if DEBUG && targetEnvironment(simulator)
         let people = FaceStore.shared.shown(withHidden: false, visible: Self.library()).count
+        let all = FaceStore.shared.allFaces()
         let s: [String: Any] = ["analyzed": analyzed, "total": total, "due": candidates().count, "running": running,
-                                "faces": FaceStore.shared.faceCount, "people": people]
+                                "faces": FaceStore.shared.faceCount, "people": people,
+                                // why People may stay empty: faces with an identity vector / usable for grouping
+                                "facesWithVectors": all.filter { $0.face.embedding != nil }.count,
+                                "facesUsable": all.filter { $0.face.usable }.count,
+                                "faceQualities": all.map { "\($0.face.quality)/\($0.face.w)" }.joined(separator: " "),
+                                "faceModel": FaceEmbedder.shared == nil ? "missing" : (FaceEmbedder.shared!.works ? "ok" : "failed")]
         if let d = try? JSONSerialization.data(withJSONObject: s) {
             try? d.write(to: URL(fileURLWithPath: "/tmp/hr-analysis.json"), options: .atomic)
         }

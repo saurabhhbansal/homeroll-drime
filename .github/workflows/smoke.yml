@@ -36,15 +36,22 @@ jobs:
         run: scripts/clip-model.sh || echo "::warning::MobileCLIP not fetched – natural-language search stays off in this build"
       - name: Face model (SFace → Core ML)
         run: scripts/face-model.sh || echo "::warning::face model not built – People stays off in this build"
+      - name: Check viewer geometry
+        run: |
+          swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift scripts/check-viewer.swift -o /tmp/check-viewer
+          /tmp/check-viewer
       - name: Generate project
         run: |
           brew install xcodegen
           xcodegen generate -q
-      - name: Seed photos and walk through the app
+      - name: Boot an iOS 26 iPhone
         run: |
           UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | first | .udid')
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+      - name: Seed photos and portrait recording
+        run: |
           mkdir -p media
           # Enough rows to exercise the expanded and collapsed library bars.
           for i in $(seq 1 36); do
@@ -69,17 +76,34 @@ jobs:
           ./vision-check --samples media
           # A cached cloud PNG with distinctive end bands, plus a local portrait video.
           sips -p 2400 1100 --padColor 00C6E0 Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out /tmp/hr-tall.png >/dev/null
-          xcrun simctl io "$UDID" recordVideo --codec=h264 media/portrait.mov &
-          recorder=$!
-          sleep 5
-          kill -INT "$recorder"
-          wait "$recorder" || test -s media/portrait.mov
+          python - <<'PYTHON'
+          import os, signal, subprocess
+          with subprocess.Popen(["xcrun", "simctl", "io", os.environ["UDID"], "recordVideo",
+                                 "--codec=h264", "media/portrait.mov"]) as recorder:
+              try:
+                  recorder.wait(timeout=8)
+              except subprocess.TimeoutExpired:
+                  recorder.send_signal(signal.SIGINT)
+                  try:
+                      recorder.wait(timeout=30)
+                  except subprocess.TimeoutExpired:
+                      recorder.kill()
+                      raise
+          PYTHON
+          test -s media/portrait.mov
           xcrun simctl addmedia "$UDID" media/*.jpg media/receipt.png media/portrait.mov
+      - name: Build for the simulator
+        run: |
+          xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
+            build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
+      - name: Walk through the app
+        run: |
           rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share
           result=0
           xcodebuild -project HomeRollDrime.xcodeproj -scheme HomeRoll -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
-            -only-testing:HomeRollUITests test >simulator.log 2>&1 || result=$?
+            -only-testing:HomeRollUITests test-without-building >simulator.log 2>&1 || result=$?
           grep -E "error:|Test Case|failed|passed|\*\* TEST" simulator.log | tail -80 || true
           xcrun simctl spawn "$UDID" log show --last 15m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
           echo "=====analysis and people log"; grep -E "analysis|people|face" app.log | tail -40 || true

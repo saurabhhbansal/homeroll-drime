@@ -340,6 +340,7 @@ struct VideoControls: View {
             }
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel(video.playing ? String(localized: "Pause") : String(localized: "Wiedergabe"))
+            .accessibilityIdentifier("video.playback")
             Spacer()
             Text(Fmt.duration(Int(max(0, video.duration - video.time) * 1000)))
                 .font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(.white)

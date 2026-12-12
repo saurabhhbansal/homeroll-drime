@@ -187,8 +187,8 @@ final class AppModel {
     }
     /// Untere Leiste in der Mediathek aufgeklappt (Mediathek/Sammlungen wie bei Apple)
     var tabsExpanded = false
-    /// The "All" grid rests at its newest end: Apple shows the full tab bar and "N Items" only there.
-    var libraryAtBottom = true
+    /// The grid keeps the full tabs through small drags near the newest end.
+    var libraryShowsTabs = true
     /// Collections is being reordered in place: Photos hides the bottom tab bar meanwhile (RootView honours this).
     var hideTabBar = false
 

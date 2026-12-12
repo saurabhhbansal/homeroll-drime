@@ -54,7 +54,7 @@ struct RootView: View {
                         }
                         LibraryTabBar(canScroll: libraryCanScroll).frame(height: 62)
                     }
-                    .frame(maxWidth: 600)
+                    .frame(maxWidth: 600, maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, 21)  // both bar shapes centre 52 pt from the screen edge
                     .ignoresSafeArea(.container, edges: .bottom)
                     .animation(.snappy, value: optimize.showsCard)
@@ -202,7 +202,7 @@ private struct SpringLoad: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background { GeometryReader { g in Color.clear.preference(key: SpringFrames.self, value: [tab: g.frame(in: .global)]) } }
-            .onPreferenceChange(SpringFrames.self) { f in SpringLoadWindow.shared.frames.merge(f) { $1 } }
+            .onPreferenceChange(SpringFrames.self) { frames in SpringLoadWindow.shared.frames = frames }
             .background { SpringLoadWindow.Attach() }
             .onAppear {
                 SpringLoadWindow.shared.onHover = { t in
@@ -242,7 +242,9 @@ final class SpringLoadWindow: NSObject, UIDropInteractionDelegate {
     }
     private func report(_ t: Tab?) { guard t != current else { return }; current = t; onHover(t) }
 
-    nonisolated func dropInteraction(_ i: UIDropInteraction, canHandle s: UIDropSession) -> Bool { s.localDragSession != nil }
+    nonisolated func dropInteraction(_ i: UIDropInteraction, canHandle s: UIDropSession) -> Bool {
+        MainActor.assumeIsolated { s.localDragSession != nil }
+    }
     nonisolated func dropInteraction(_ i: UIDropInteraction, sessionDidUpdate s: UIDropSession) -> UIDropProposal {
         // UIDropProposal.init ist im neuen SDK auf den Main Actor beschränkt → hier drinnen erzeugen
         MainActor.assumeIsolated {
@@ -311,7 +313,7 @@ private struct LibraryTabBar: View {
 
     private var collapsed: Bool {
         app.tab == .library && !app.tabsExpanded &&
-            (app.scale != .all || !app.libraryAtBottom || showScalesForShortGrid)
+            (app.scale != .all || !app.libraryShowsTabs || showScalesForShortGrid)
     }
 
     var body: some View {
@@ -320,7 +322,7 @@ private struct LibraryTabBar: View {
                 if collapsed {
                     Button {
                         showScalesForShortGrid = false
-                        app.tabsExpanded = app.scale != .all || !app.libraryAtBottom
+                        app.tabsExpanded = app.scale != .all || !app.libraryShowsTabs
                     } label: {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.system(size: 20, weight: .medium))
@@ -363,6 +365,7 @@ private struct LibraryTabBar: View {
             .padding(.horizontal, collapsed ? 28 : 21)
         }
         .animation(reduceMotion ? nil : .smooth(duration: collapsed ? 0.23 : 0.16), value: collapsed)
+        .onDisappear { SpringLoadWindow.shared.frames.removeAll() }
         .onChange(of: canScroll) { showScalesForShortGrid = false }
         .onChange(of: app.tab) { showScalesForShortGrid = false }
         .task(id: app.tabsExpanded) {

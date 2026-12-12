@@ -71,6 +71,21 @@ final class SmokeTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func applyAuto() {
+            let auto = app.buttons["Auto"]
+            XCTAssertTrue(tapFirst([auto]))
+            sleep(1)
+            XCTAssertTrue(tapFirst([auto]))  // once centred, tap again to enable Auto
+            sleep(1)
+        }
+        func saveEdit() {
+            let done = app.buttons["editor.done"]
+            XCTAssertTrue(done.isEnabled)
+            done.tap()
+            _ = tapFirst(["Modify", "Allow", "Ändern"].map { springboard.buttons[$0] }, timeout: 4)
+            XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 15), "Saving should return to the viewer")
+        }
+
         _ = tapFirst(["Allow Full Access", "Allow Access to All Photos", "Allow"].map { springboard.buttons[$0] }, timeout: 15)
         sleep(2)
         shot("1-setup")
@@ -97,19 +112,10 @@ final class SmokeTests: XCTestCase {
                 XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 15), "Local photo must render in Edit")
                 sleep(1)
                 shot("5-editor")
-                // Auto (magic wand), then Done (✓): saved into Photos as an edit of the same photo
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.775)).tap()
-                sleep(1)
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.775)).tap()   // selected tool is centred; tapping it switches Auto on
-                sleep(2)
+                applyAuto()
                 shot("5a-auto")
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.105)).tap()
-                sleep(3)
-                shot("5b-saving")
-                _ = tapFirst(["Modify", "Allow", "Ändern"].map { springboard.buttons[$0] }, timeout: 4)
-                sleep(4)
+                saveEdit()
                 shot("5c-saved")
-                XCTAssertTrue(edit.waitForExistence(timeout: 10), "Saving should return to the viewer")
             }
             app.swipeDown(velocity: .fast)
             usleep(150_000)
@@ -148,7 +154,7 @@ final class SmokeTests: XCTestCase {
         let analysis = waitForAnalysis(timeout: 300)
 
         // On-device search: the seeded receipt is found by the text in it, and under Receipts
-        if tapFirst([app.buttons["Search"], app.buttons["Suche"], app.buttons["Suchen"]], timeout: 5) {
+        if tapFirst([app.buttons["tabs.search"], app.buttons["Search"], app.buttons["Suche"], app.buttons["Suchen"]], timeout: 5) {
             sleep(2)
             let field = app.searchFields.firstMatch.exists ? app.searchFields.firstMatch : app.textFields.firstMatch
             if field.waitForExistence(timeout: 5) {
@@ -168,7 +174,7 @@ final class SmokeTests: XCTestCase {
         app.terminate()
         app.launch()
         _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 4)
-        var collections = tapFirst(labelled(app.buttons, ["Collections", "Sammlungen"]), timeout: 8)
+        var collections = tapFirst([app.buttons["tabs.collections"]] + labelled(app.buttons, ["Collections", "Sammlungen"]), timeout: 8)
         if !collections {
             // away from the newest photos the tabs fold into the round Library button (bottom left)
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.94)).tap()
@@ -213,10 +219,9 @@ final class SmokeTests: XCTestCase {
             app.terminate()
             app.launchEnvironment["HR_VIEWER_SAMPLE"] = sample
             app.launch()
-            _ = tapFirst([app.buttons["Not now"], app.buttons["Not Now"]], timeout: 1)
         }
         launchViewer("video")
-        sleep(1)
+        XCTAssertTrue(app.buttons["video.playback"].waitForExistence(timeout: 10), "Portrait movie should open in the video viewer")
         shot("12-portrait-video")
         sleep(3)
         shot("12a-playback")
@@ -240,6 +245,10 @@ final class SmokeTests: XCTestCase {
             XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 15), "Drime photo must render in Edit")
             sleep(1)
             shot("14-cloud-editor")
+            applyAuto()
+            saveEdit()
+            sleep(1)
+            shot("14a-saved-copy")
         }
         launchViewer("cloud")
         XCTAssertTrue(tapFirst([app.buttons["viewer.share"]], timeout: 10))

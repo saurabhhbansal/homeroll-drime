@@ -339,7 +339,7 @@ struct AllGrid: View {
         let items = cells
         let app = self.app, timeline = self.timeline, query = self.query
         PhotoGrid(items: items, columns: app.columns,
-                  topInset: 120, controller: grid,
+                  topInset: 120, bottomInset: 95, controller: grid,
                   fit: app.aspectGrid, selection: app.selecting ? app.selected : nil, highlight: highlight,
                   hiddenID: app.viewer != nil ? app.zoomID : nil, me: app.userID,
                   onTop: { i in
@@ -379,16 +379,16 @@ struct AllGrid: View {
                       case .placeholder(let b, _): return timeline.buckets.first { $0.timeBucket == b }.map { Fmt.monthYear.string(from: $0.monthDate) }
                       }
                   },
-                  onRange: { lo, hi, atEnd, scrollable in
+                  onRange: { lo, hi, scroll in
                       guard lo < items.count, hi < items.count else { return }
-                      if canScroll != scrollable { canScroll = scrollable }
-                      if app.libraryAtBottom != atEnd {
-                          app.libraryAtBottom = atEnd
+                      if canScroll != scroll.canScroll { canScroll = scroll.canScroll }
+                      if app.libraryShowsTabs != scroll.showTabs {
+                          app.libraryShowsTabs = scroll.showTabs
                           app.tabsExpanded = false
                       }
                       guard app.columns < GridZoom.dense else { return }
                       // like Photos: "4,600 Items" at the newest end, the dates of the visible rows while scrolling
-                      if atEnd, !app.libraryCustomized {
+                      if scroll.atEnd, !app.libraryCustomized {
                           subtitle = String(localized: "\(timeline.totalCount.formatted()) Items")
                       } else {
                           subtitle = Self.range.string(from: min(date(items[lo]), date(items[hi])), to: max(date(items[lo]), date(items[hi])))

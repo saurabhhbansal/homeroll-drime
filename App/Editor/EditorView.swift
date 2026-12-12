@@ -193,6 +193,7 @@ struct EditorView: View {
                     .background { if session.changed { Circle().fill(Color.yellow) } }
             }
             .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityIdentifier("editor.done")
             .disabled(!session.changed || session.preview == nil)
         }
         .foregroundStyle(.white)

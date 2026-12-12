@@ -634,7 +634,7 @@ struct AssetMenu: View {
             if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden, !a.isLocked {
                 Button("In Mediathek zeigen", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
             }
-            Button(String(localized: "Link teilen (Heimnetz/VPN)"), systemImage: "link") { present(.shareLink(ids)) }
+            Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
             if assets.contains(where: \.isImage) {
                 Button("Drucken", systemImage: "printer") { Task { await AssetActions.print(assets, app: app) } }
             }
@@ -693,7 +693,7 @@ struct AssetMenu: View {
         }
         Button(String(localized: "Kopieren"), systemImage: "doc.on.doc") { Task { await AssetActions.copy(assets, app: app) } }
         if style != .context {
-            Button(String(localized: "Link teilen (Heimnetz/VPN)"), systemImage: "link") { present(.shareLink(ids)) }
+            Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { present(.shareOptions(ids)) }
         }
         Button(String(localized: "Duplizieren"), systemImage: "plus.square.on.square") { Task { await AssetActions.duplicate(assets, app: app, timeline: timeline) } }
         if style != .context, assets.contains(where: \.isImage) {

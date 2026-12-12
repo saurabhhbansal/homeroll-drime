@@ -2,35 +2,6 @@ import SwiftUI
 import AVKit
 import MapKit
 
-/// Render transform about the screen centre, leaving UIKit zoom and paging at full size.
-struct PageFit: Equatable {
-    var scale: CGFloat = 1
-    var offset: CGSize = .zero
-}
-
-/// Use the same resting frame for the loaded media, the flight to/from the grid and the info transition.
-private struct ViewerFit {
-    let screen: CGSize
-    let top: CGFloat
-    let bottom: CGFloat
-
-    func transform(ratio: CGFloat) -> PageFit {
-        let height = min(screen.height, screen.width / ratio)
-        let margin = (screen.height - height) / 2
-        // Leave an ordinary photo exactly where it is if it already clears both bars.
-        guard height > 0, bottom - top > 16, margin < top || margin < screen.height - bottom else { return PageFit() }
-        let scale = min(1, (bottom - top - 16) / height)  // 8 pt clear of each bar
-        return PageFit(scale: scale, offset: CGSize(width: 0, height: (top + bottom - screen.height) / 2))
-    }
-
-    func frame(ratio: CGFloat) -> CGRect {
-        let fit = transform(ratio: ratio)
-        let height = min(screen.height, screen.width / ratio) * fit.scale
-        return CGRect(x: (screen.width - height * ratio) / 2, y: (screen.height - height) / 2 + fit.offset.height,
-                      width: height * ratio, height: height)
-    }
-}
-
 /// Closes the editor the viewer shows in place (Photos fades it in and out instead of a slide-up cover).
 /// The editors call it like `dismiss()`.
 struct EditorDismissAction {
@@ -353,7 +324,8 @@ struct ViewerView: View {
         let playback: CGFloat = a.isVideo && !(video.id == a.id && video.unplayable) ? 48 : 0
         let top = barBottom > 0 ? barBottom : safeTop + 44
         let bottom = stripTop > 0 ? stripTop : screen.height - safe.bottom - (assets.count > 1 || a.isVideo ? 92 : 42)
-        return ViewerFit(screen: screen, top: top + live, bottom: bottom - playback)
+        return ViewerFit(screen: screen, top: top + live, bottom: bottom - playback,
+                         videoToolbarInset: a.isVideo ? max(0, screen.height - bottom - 50) : nil)
     }
 
     private func baseRect(_ a: Asset) -> CGRect { fit(a).frame(ratio: ratio(a)) }
@@ -524,15 +496,24 @@ struct ViewerView: View {
         else if PhotoIndex.shared.isShared(a.id) { sharedBar(a) } else { normalBar(a) }
     }
 
+    private func shareButton(_ a: Asset) -> some View {
+        Button { Task { await ShareService.share([a.id], app: app) } } label: {
+            Image(systemName: "square.and.arrow.up").frame(width: 36, height: 36).contentShape(.rect)
+        }
+        .buttonStyle(.glass).buttonBorderShape(.circle)
+        .accessibilityLabel(String(localized: "Teilen"))
+        .accessibilityIdentifier("viewer.share")
+        .contextMenu {
+            Button(String(localized: "Teilen-Optionen …"), systemImage: "slider.horizontal.3") { sheet = .shareOptions([a.id]) }
+        }
+    }
+
     /// iCloud Shared Album: view only – share, info and "Save to Library" (no favorite, edit or delete:
     /// PhotoKit can't change other people's shared photos).
     private func sharedBar(_ a: Asset) -> some View {
         GlassEffectContainer {
             HStack(spacing: 12) {
-                Button { Task { await ShareService.share([a.id], app: app) } } label: {
-                    Image(systemName: "square.and.arrow.up").frame(width: 36, height: 36).contentShape(.rect)
-                }
-                .buttonStyle(.glass).buttonBorderShape(.circle)
+                shareButton(a)
                 Spacer()
                 Button { setInfo(info < 0.5) } label: {
                     Image(systemName: info > 0.5 ? "info.circle.fill" : "info.circle").frame(width: 44, height: 48).contentShape(.rect)
@@ -601,14 +582,7 @@ struct ViewerView: View {
     private func normalBar(_ a: Asset) -> some View {
         GlassEffectContainer {
             HStack(spacing: 12) {
-                // Tippen teilt die Datei wie in Fotos, langes Drücken bietet zusätzlich „Als Link teilen“
-                // share links are an Immich-server feature: here the share sheet only (like Photos)
-                Button { Task { await ShareService.share([a.id], app: app) } } label: {
-                    Image(systemName: "square.and.arrow.up").frame(width: 36, height: 36).contentShape(.rect)
-                }
-                .buttonStyle(.glass).buttonBorderShape(.circle)   // the system glass button
-                .accessibilityLabel(String(localized: "Teilen"))
-                .accessibilityIdentifier("viewer.share")
+                shareButton(a)
                 Spacer()
                 HStack(spacing: 2) {
                     // Tippfläche 44 × 52 (Apple: mindestens 44 pt), sonst traf man nur das 20-pt-Symbol

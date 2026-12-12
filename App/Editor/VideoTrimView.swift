@@ -296,7 +296,7 @@ struct VideoTrimView: View {
                                               fields: ["fileCreatedAt": dto.fileCreatedAt, "fileModifiedAt": iso, "filename": name,
                                                        "deviceAssetId": "fotos-trim-\(UUID().uuidString)", "deviceId": "fotos-app"],
                                               checksum: sum, expensive: true)
-            try? await api.raw("assets/copy", method: "PUT",
+            _ = try? await api.raw("assets/copy", method: "PUT",
                                body: api.json(["sourceId": asset.id, "targetId": r.id, "albums": true, "favorite": true] as [String: Any]))
             try? await api.createStack([r.id, asset.id])
             // Server liest das Datum aus der neuen Datei (= heute) → Aufnahmezeit des Originals setzen

@@ -18,7 +18,7 @@ This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an 
 | **Library** | Everything in the iPhone's Photos library, plus photos that only live in Drime (freed from this iPhone, from an older phone, uploaded by Drime's app). One timeline, stable IDs, no duplicates. |
 | **Backup** | Originals go to `Camera uploads/<iPhone>/<Album>/IMG_1234.HEIC` for photos in one of the iPhone's albums (a photo in several albums goes to the most specific, i.e. smallest, one) and to `Camera uploads/<iPhone>/IMG_1234.HEIC` for everything else – the layout of an existing Drime library. Live Photos keep their motion (linked in Drime), edits are uploaded as `IMG_E1234.JPG` next to the original. |
 | **No re-uploads** | Photos Drime's app (or this app) already uploaded are recognised by name and size in *Camera uploads*, and every file is checked against Drime by its SHA-256 before uploading. Switching from Drime's app – or another phone – costs no upload. |
-| **Free Up Space** | Like *Optimize iPhone Storage*: Drime hashes its stored copy and it must equal the file on the iPhone; then the iPhone keeps a small and a screen-size preview and iOS removes the original (after asking; *Recently Deleted* keeps it 30 days). The photo stays in the grid; zooming, sharing or editing downloads the original. |
+| **Free Up Space** | Like *Optimize iPhone Storage*: Drime hashes its stored copy and it must equal the file on the iPhone; then the iPhone keeps a small and a screen-size preview and iOS removes the original (after asking; *Recently Deleted* keeps it 30 days). The viewer can zoom the saved preview. Sharing and saving edits use the full file. |
 | **Editing** | HomeRoll's editor saves into Photos like Apple's editor: non-destructive, *Revert to Original* works, Live Photos stay live, video trims are saved in place. The new version is backed up automatically. |
 | **Albums, favorites, hidden** | Real Photos albums and flags (they show in Apple's Photos too). Items freed from the iPhone keep their albums. |
 | **Search** | On the iPhone, like Photos: Apple's Vision framework recognises things and scenes (≈ 1 300 kinds), reads text in pictures (Live Text) and sorts out *Receipts*, *Documents*, *Handwriting*, *Illustrations*, *QR Codes* and *Pets*. Sentences such as "kids playing in the snow" are matched with Apple's MobileCLIP-S0. |
@@ -28,7 +28,15 @@ This is a fork of [HomeRoll](https://github.com/silentprovider423/HomeRoll) (an 
 
 Deleting a photo works like iCloud Photos: it goes to *Recently Deleted* on the iPhone and its Drime copy to the Drime trash.
 
-Not available without HomeRoll's server: Clean Up, shared links and shared albums, the locked folder.
+iCloud Shared Albums are view-only. Clean Up, server sharing links and the locked folder are unavailable.
+
+## Sharing and editing
+
+Tap Share for a file. A photo on your phone comes from Photos. For a Drime-only item, the app reuses the cached full file or downloads it. A photo removed through Free Up Space uses its backed-up edit when available. Live Photos share the still image.
+
+Hold Share to open sharing options. **Unedited Original** selects the original version. To preserve the file bytes, keep the current format and include location and captions. These choices persist for future shares. Edits to a Drime-only item save a new photo to the iPhone.
+
+See the [simulator walkthrough and regression checklist](docs/simulator-checks.md) for automated and device checks.
 
 ## Install
 

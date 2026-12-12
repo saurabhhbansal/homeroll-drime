@@ -81,6 +81,10 @@ final class FaceEmbedder: @unchecked Sendable {
             let p = r.normalizedPoints.map(img)
             return CGPoint(x: p.map(\.x).reduce(0, +) / CGFloat(p.count), y: p.map(\.y).reduce(0, +) / CGFloat(p.count))
         }
+        // Where the five points sit in a typical frontal face box (from the top): the framing used when the
+        // landmarks disagree with the box – the same face always gets the same crop, whatever the picture size
+        let fx: [CGFloat] = [0.31, 0.69, 0.50, 0.35, 0.65], fy: [CGFloat] = [0.40, 0.40, 0.60, 0.80, 0.80]
+        let template = (0..<5).map { CGPoint(x: (bb.minX + fx[$0] * bb.width) * W, y: (bb.maxY - fy[$0] * bb.height) * H) }
         if let l = f.landmarks,
            let e1 = centre(l.leftPupil) ?? centre(l.leftEye), let e2 = centre(l.rightPupil) ?? centre(l.rightEye),
            let lips = l.outerLips, lips.pointCount >= 2 {
@@ -89,12 +93,13 @@ final class FaceEmbedder: @unchecked Sendable {
                let n = l.noseCrest.flatMap({ r in r.normalizedPoints.map(img).min(by: { $0.y < $1.y }) }) ?? centre(l.nose) {
                 let eyes = [e1, e2].sorted { $0.x < $1.x }
                 let pts = [eyes[0], eyes[1], n, m1, m2]
-                if plausible(pts, box: CGRect(x: bb.minX * W, y: bb.minY * H, width: bb.width * W, height: bb.height * H)) { return pts }
+                let box = CGRect(x: bb.minX * W, y: bb.minY * H, width: bb.width * W, height: bb.height * H)
+                // landmarks refine the framing only when every point is close to where the box expects it
+                let close = zip(pts, template).allSatisfy { hypot($0.x - $1.x, $0.y - $1.y) < box.width * 0.18 }
+                if close, plausible(pts, box: box) { return pts }
             }
         }
-        // No usable landmarks: the five points where they sit in a typical frontal face box
-        let fx: [CGFloat] = [0.31, 0.69, 0.50, 0.35, 0.65], fy: [CGFloat] = [0.40, 0.40, 0.60, 0.80, 0.80]   // from the top
-        return (0..<5).map { CGPoint(x: (bb.minX + fx[$0] * bb.width) * W, y: (bb.maxY - fy[$0] * bb.height) * H) }
+        return template
     }
 
     /// Eyes a sensible distance apart, above the nose and the mouth, everything near the face box.

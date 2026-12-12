@@ -6,8 +6,9 @@ import CryptoKit
 enum AnalysisFile {
     static let folderName = "HomeRoll Drime"
     static let fileName = "analysis-v1.lzfse"
-    /// Face alignment version: 2 = landmarks mapped from the face box (version 1 fed the model wrong crops).
-    static let faceAlignment = 2
+    /// Face alignment version: 3 = face-box framing, refined by landmarks only where they agree with the box
+    /// (1 fed the model rotated one-eye crops; 2 still mixed framings). A higher version re-analyses face photos.
+    static let faceAlignment = 3
 
     struct SyncFace: Codable, Sendable, Equatable {
         var x: Float, y: Float, w: Float, h: Float, q: Float

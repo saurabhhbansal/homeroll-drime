@@ -37,8 +37,45 @@ enum AIPatchStore {
     }
 }
 
+/// Fills holes in a small map from what is around them, smoothly (pull-push): halved until nothing is missing, then back up.
+enum HoleFill {
+    /// weights: 1 = known, 0 = missing
+    static func spread(_ v: [Float], _ a: [Float], _ w: Int, _ h: Int) -> [Float] {
+        guard w > 1 || h > 1, a.contains(where: { $0 < 1 }) else { return v }
+        let W = (w + 1) / 2, H = (h + 1) / 2
+        var sum = [Float](repeating: 0, count: W * H), weight = sum
+        for y in 0..<h { for x in 0..<w { let i = y * w + x, j = y / 2 * W + x / 2; sum[j] += v[i] * a[i]; weight[j] += a[i] } }
+        for j in sum.indices { if weight[j] > 0 { sum[j] /= weight[j] }; weight[j] = min(1, weight[j]) }
+        let c = spread(sum, weight, W, H)
+        var out = v
+        for y in 0..<h { for x in 0..<w {
+            let i = y * w + x
+            if a[i] < 1 { out[i] = v[i] * a[i] + at(c, W, H, (Float(x) + 0.5) / 2 - 0.5, (Float(y) + 0.5) / 2 - 0.5) * (1 - a[i]) }
+        } }
+        return out
+    }
+    /// Between four points
+    static func at(_ v: [Float], _ w: Int, _ h: Int, _ x: Float, _ y: Float) -> Float {
+        let x = min(max(0, x), Float(w - 1)), y = min(max(0, y), Float(h - 1))
+        let x0 = Int(x), y0 = Int(y), x1 = min(w - 1, x0 + 1), y1 = min(h - 1, y0 + 1), fx = x - Float(x0), fy = y - Float(y0)
+        let top = v[y0 * w + x0] * (1 - fx) + v[y0 * w + x1] * fx, low = v[y1 * w + x0] * (1 - fx) + v[y1 * w + x1] * fx
+        return top * (1 - fy) + low * fy
+    }
+}
+
 /// What was marked, as a picture.
 enum AIMask {
+    /// The mask's values, the top row first
+    static func bytes(_ m: CGImage) -> [UInt8]? {
+        let w = m.width, h = m.height
+        var px = [UInt8](repeating: 0, count: w * h)
+        let ok = px.withUnsafeMutableBytes { b -> Bool in
+            guard let c = CGContext(data: b.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            c.draw(m, in: CGRect(x: 0, y: 0, width: w, height: h)); return true
+        }
+        return ok ? px : nil
+    }
     /// rect: the part of the photo to show, in its pixels (y runs down). grow: pixels of the result added all around.
     private static func draw(_ strokes: [CleanStroke], photo: CGSize, rect: CGRect, size: CGSize, grow: CGFloat, in c: CGContext) {
         let kx = size.width / rect.width, ky = size.height / rect.height
@@ -93,10 +130,16 @@ struct AIJob: @unchecked Sendable {
     /// Extend and Reframe: the canvas, and (small) where the photo lies on it
     var canvas: AICanvas?
     var cover: [UInt8]?
+    /// Clean Up on the iPhone: what the model saw (its full size), everything that was marked, and the photo's grain
+    var seen: [UInt8]?
+    var all: [CleanStroke] = []
+    var grain: Double?
 }
 
 enum AIPicture {
     private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    /// The camera's colours: patches made on the iPhone keep them (up to 1.0 they were cut down to sRGB)
+    private static let wide = CGColorSpace(name: CGColorSpace.displayP3)!
     private static let small = 128
 
     /// photo: the unedited photo with earlier AI edits, lower left corner at 0/0. Only pixels are sent: no place, date or name.
@@ -141,9 +184,12 @@ enum AIPicture {
             .transformed(by: CGAffineTransform(scaleX: all512.width / r.width, y: all512.height / r.height), highQualityDownsample: true)
             .cropped(to: all512)
         // wider than what `laid` puts into the photo, with its soft edge: no rest of the thing may shine through
-        guard let image = context.createCGImage(part, from: all512, format: .RGBA8, colorSpace: sRGB),
+        // The model knows only sRGB: it gets the values of the wide colours under that name, and `toned` names them rightly again.
+        guard let image = context.createCGImage(part, from: all512, format: .RGBA8, colorSpace: wide)?.copy(colorSpace: sRGB),
               let mask = AIMask.gray(all, photo: size, rect: r, width: region.width, height: region.height, grow: 9) else { throw EditError.render }
-        return (AIJob(region: region, photo: size, strokes: strokes, sent: pixels(part, context)), image, mask)
+        var seen = [UInt8](repeating: 0, count: region.width * region.height * 4)
+        context.render(part, toBitmap: &seen, rowBytes: region.width * 4, bounds: all512, format: .RGBA8, colorSpace: wide)
+        return (AIJob(region: region, photo: size, strokes: strokes, sent: [], seen: seen, all: all, grain: grain(photo, around: r, marks: all, context)), image, mask)
     }
 
     /// The photo in its place on a larger canvas, lower left corner at 0/0, and a mask: white where the photo is, soft
@@ -211,17 +257,110 @@ enum AIPicture {
         return try patch(CIImage(cgImage: cg), job, context: context)
     }
     static func patch(_ picture: CIImage, _ job: AIJob, context: CIContext) throws -> AIPatch {
-        var img = picture
-        if !job.strokes.isEmpty || job.canvas != nil, let g = gain(job, pixels(img, context)) {
+        var img = picture, space = sRGB
+        if let seen = job.seen, let t = toned(picture, job, seen, context) {
+            img = CIImage(cgImage: t); space = wide
+        } else if !job.strokes.isEmpty || job.canvas != nil, let g = gain(job, pixels(img, context)) {
             img = img.applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: g[0], y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: g[1], z: 0, w: 0),
                 "inputBVector": CIVector(x: 0, y: 0, z: g[2], w: 0)])
         }
-        guard let jpeg = context.jpegRepresentation(of: img, colorSpace: sRGB, options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.93])
+        guard let jpeg = context.jpegRepresentation(of: img, colorSpace: space, options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.95])
         else { throw EditError.render }
         let r = job.region.rect, p = job.photo
         return AIPatch(id: try AIPatchStore.save(jpeg),
-                       area: CGRect(x: r.minX / p.width, y: r.minY / p.height, width: r.width / p.width, height: r.height / p.height), strokes: job.strokes, canvas: job.canvas)
+                       area: CGRect(x: r.minX / p.width, y: r.minY / p.height, width: r.width / p.width, height: r.height / p.height), strokes: job.strokes, canvas: job.canvas,
+                       grain: job.grain, grainWidth: job.grain == nil ? nil : p.width)
+    }
+
+    /// What the model made up, in the light of the photo. Just outside the marks, inside the wider part it filled, its picture and the
+    /// photo show the same thing: how far they are apart there is carried smoothly over the whole filled part. Without this the
+    /// part is a little lighter, darker or more colourful than its surroundings, and every filter makes more of it.
+    private static func toned(_ picture: CIImage, _ job: AIJob, _ seen: [UInt8], _ context: CIContext) -> CGImage? {
+        let w = job.region.width, h = job.region.height, r = job.region.rect, e = picture.extent
+        guard seen.count == w * h * 4, e.width >= 1, e.height >= 1 else { return nil }
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let same = picture.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+            .transformed(by: CGAffineTransform(scaleX: CGFloat(w) / e.width, y: CGFloat(h) / e.height))
+        context.render(same, toBitmap: &px, rowBytes: w * 4, bounds: CGRect(x: 0, y: 0, width: w, height: h), format: .RGBA8, colorSpace: sRGB)
+        func mask(_ s: [CleanStroke], _ grow: CGFloat) -> [UInt8]? { AIMask.gray(s, photo: job.photo, rect: r, width: w, height: h, grow: grow).flatMap(AIMask.bytes) }
+        guard let near = mask(job.all, 4), let far = mask(job.strokes, 8) else { return nil }
+        // in squares of 8: only light and colour are compared, not the grain and leaves in them
+        let W = (w + 7) / 8, H = (h + 7) / 8
+        var sums = [[Float]](repeating: [Float](repeating: 0, count: W * H), count: 3), n = [Float](repeating: 0, count: W * H)
+        for y in 0..<h { for x in 0..<w {
+            let i = y * w + x
+            guard far[i] > 127, near[i] < 10 else { continue }
+            let j = y / 8 * W + x / 8
+            n[j] += 1
+            for k in 0..<3 { sums[k][j] += (Float(seen[i * 4 + k]) - Float(px[i * 4 + k])) / 255 }
+        } }
+        if n.reduce(0, +) > 60 {
+            let weight = n.map { min(1, $0 / 24) }
+            for k in 0..<3 {
+                for j in n.indices where n[j] > 0 { sums[k][j] /= n[j] }
+                let field = HoleFill.spread(sums[k], weight, W, H).map { min(0.06, max(-0.06, $0)) }
+                for y in 0..<h { for x in 0..<w {
+                    let i = (y * w + x) * 4 + k
+                    let d = HoleFill.at(field, W, H, (Float(x) + 0.5) / 8 - 0.5, (Float(y) + 0.5) / 8 - 0.5)
+                    px[i] = UInt8(min(255, max(0, (Float(px[i]) + d * 255).rounded())))
+                } }
+            }
+        }
+        return CGDataProvider(data: Data(px) as CFData).flatMap {
+            CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4, space: wide,
+                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: $0, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
+    }
+
+    /// The grain of the photo in its even parts around the marks, as `grained` wants it (nil = none to speak of).
+    static func grain(_ photo: CIImage, around r: CGRect, marks: [CleanStroke], _ context: CIContext) -> Double? {
+        let n = 24, grid = 6, m = 120
+        guard r.width > CGFloat(n * 2), r.height > CGFloat(n * 2),
+              let mask = AIMask.gray(marks, photo: photo.extent.size, rect: r, width: m, height: m, grow: 3).flatMap(AIMask.bytes) else { return nil }
+        var found: [(noise: Double, light: Double)] = []
+        for gy in 0..<grid { for gx in 0..<grid {
+            let mx = (2 * gx + 1) * m / (2 * grid), my = (2 * gy + 1) * m / (2 * grid)
+            guard mask[my * m + mx] < 10 else { continue }
+            let x = (r.minX + r.width * CGFloat(mx) / CGFloat(m)).rounded(), y = (photo.extent.height - r.minY - r.height * CGFloat(my) / CGFloat(m)).rounded()
+            var px = [Float](repeating: 0, count: n * n * 4)
+            context.render(photo.clampedToExtent(), toBitmap: &px, rowBytes: n * 16, bounds: CGRect(x: x - CGFloat(n / 2), y: y - CGFloat(n / 2), width: CGFloat(n), height: CGFloat(n)), format: .RGBAf, colorSpace: sRGB)
+            let l = (0..<(n * n)).map { (i: Int) -> Double in
+                let red = 0.2126 * px[i * 4], green = 0.7152 * px[i * 4 + 1], blue = 0.0722 * px[i * 4 + 2]
+                return Double(red + green + blue)
+            }
+            let mean = l.reduce(0, +) / Double(l.count)
+            guard mean > 0.04, mean < 0.96 else { continue }
+            // Immerkær: edges and slopes cancel out, only the grain is left
+            var sum = 0.0
+            for y in 1..<(n - 1) { for x in 1..<(n - 1) {
+                let i = y * n + x
+                func row(_ k: Int) -> Double { let side = l[k - 1] + l[k + 1]; return side - 2 * l[k] }
+                sum += abs(row(i - n) - 2 * row(i) + row(i + n))
+            } }
+            let count = Double(6 * (n - 2) * (n - 2))
+            found.append((noise: 1.2533 * sum / count, light: mean))
+        } }
+        guard found.count > 3 else { return nil }
+        let even = found.sorted { $0.noise < $1.noise }[found.count / 4]
+        guard even.noise > 0.0025 else { return nil }
+        let room = max(0.08, even.light * (1 - even.light)), strength = min(0.02, even.noise) / (2 * room)
+        return (strength * 10_000).rounded() / 10_000
+    }
+
+    /// The made up part is perfectly smooth. Next to a photo with grain that shows as soon as anything sharpens or adds contrast.
+    /// width: the photo's as it was measured; on a smaller preview the grain is as weak as the photo's own.
+    private static func grained(_ img: CIImage, _ amount: Double, width: Double, now: CGFloat, in rect: CGRect) -> CIImage {
+        let k = min(1, Double(now) / max(1, width)), a = CGFloat(min(0.12, amount) * k / 0.408)      // 0.408: how far the sum of two random numbers spreads
+        guard k > 0.3, a > 0.001 else { return img }
+        let r = rect.integral
+        guard let random = CIFilter(name: "CIRandomGenerator")?.outputImage else { return img }
+        let sum = CIVector(x: a, y: a, z: 0, w: 0)
+        let noise = random.cropped(to: r).settingAlphaOne(in: r).applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": sum, "inputGVector": sum, "inputBVector": sum, "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputBiasVector": CIVector(x: 0.5 - a, y: 0.5 - a, z: 0.5 - a, w: 1)])
+        return noise.applyingFilter("CISoftLightBlendMode", parameters: [kCIInputBackgroundImageKey: img.applyingFilter("CILinearToSRGBToneCurve")])
+            .applyingFilter("CISRGBToneCurveToLinear").cropped(to: rect)
     }
 
     /// The photo with all AI edits. What was not marked stays the photo's own pixels.
@@ -239,7 +378,8 @@ enum AIPicture {
                     .transformed(by: CGAffineTransform(scaleX: at.width / CGFloat(c.width), y: at.height / CGFloat(c.height)), highQualityDownsample: true)
                     .transformed(by: CGAffineTransform(translationX: at.minX, y: at.minY)).cropped(to: at.intersection(e))
             }
-            let new = placed(cg)
+            var new = placed(cg)
+            if let g = p.grain, let w = p.grainWidth { new = grained(new, g, width: w, now: e.width, in: at.intersection(e)) }
             if let c = onCanvas {
                 img = c.photo.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: new, kCIInputMaskImageKey: c.mask]).cropped(to: e)
                 continue
@@ -289,13 +429,7 @@ enum AIPicture {
         if let cover = job.cover { return cover.count == got.count ? factors { cover[$0 * 4] > 250 } : nil }
         func ring(_ grow: CGFloat) -> [UInt8]? {
             guard let m = AIMask.gray(job.strokes, photo: job.photo, rect: job.region.rect, width: small, height: small, grow: grow) else { return nil }
-            var px = [UInt8](repeating: 0, count: small * small)
-            let ok = px.withUnsafeMutableBytes { b -> Bool in
-                guard let c = CGContext(data: b.baseAddress, width: small, height: small, bitsPerComponent: 8, bytesPerRow: small,
-                                        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-                c.draw(m, in: CGRect(x: 0, y: 0, width: small, height: small)); return true
-            }
-            return ok ? px : nil
+            return AIMask.bytes(m)
         }
         guard let near = ring(2), let far = ring(12) else { return nil }
         return factors { far[$0] > 127 && near[$0] < 10 }

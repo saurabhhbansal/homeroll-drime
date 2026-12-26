@@ -77,11 +77,23 @@ Without the models the app still builds; People / sentence search stay off.
 ## CI (GitHub Actions, macOS 26 runners, Xcode 26.4.1)
 
 - **Build IPA** (`build.yml`): every push; artifact; attaches to `v*` releases.
-- **Simulator smoke test** (`smoke.yml`, `UITests/SmokeTests.swift`): seeds photos (incl. a receipt and face
-  photos), walks the app, prints screenshots as base64 between `=====BEGIN name` / `=====END` and a `=====summary`.
-- **Stress test** (`stress.yml`, `UITests/StressTests.swift`): the app used fast, interrupted and at random, on two Macs of its own. The app
-  writes memory, hangs and living objects to `/tmp/hr-stress.json` (`App/Testing/StressReport.swift`, debug + simulator only; `Alive` counts a
-  class). `HR_TEST_HIDDEN_MANY=300` hides hundreds of freed photos. The random numbers are fixed, so a failure can be repeated.
+- **Simulator tests** (`smoke.yml`): one build, then five Macs at the same time: `checks` (rules and pictures without a simulator), `walkthrough`
+  (`UITests/SmokeTests.swift`: seeds photos incl. a receipt and face photos, walks the app, prints screenshots as base64 between `=====BEGIN name`
+  / `=====END` and a `=====summary`) and `tests` in four parts (`WorkTests`, `SyncedHiddenTests`, `StressTests`: the app used fast, interrupted and at
+  random). The app writes memory, hangs and living objects to `/tmp/hr-stress.json` (`App/Testing/StressReport.swift`, debug + simulator only; `Alive`
+  counts a class). `HR_TEST_HIDDEN_MANY=300` hides hundreds of freed photos. Random numbers, the number of actions and the photos' order are fixed.
+- **What a failure means** is on the summary page of the run (`scripts/test-report.py`): `APP BUG` (crash, freeze, memory, or a failed check of `HiddenSelfTest`, i.e. a photo could be lost; never forgiven), `FAILED` (twice in a
+  row, so it can be repeated), `UNSTABLE` (failed, then passed on the same build: a warning, to be looked into), `TEST MACHINE` (simulator or Xcode gave up).
+  One freeze of 4 to 8 s that does not come back on the second try is `UNSTABLE`, not `APP BUG`. A walkthrough whose simulator gave up before the library was seen starts once more by itself.
+  A report `ExcUserFault_…` without the app's code in it is no crash: iOS notes it about its own XPC code when a widget of an unsigned build starts.
+- **Not run again**: files that have passed once (`scripts/tested-already.sh`, by git tree: a merge to main), changes of texts only, and runs overtaken by a newer push.
+  *Run workflow* always runs. Merge once the branch is green, else both runs do the work.
+- **What the runs of 11 to 26 Dec 2026 say** (1,394 runs, 417 test logs): 264 reports of the app or its widget, 262 of them iOS' own note, which nine times stopped a job in which every test had
+  passed; the two real crashes were on 12 Dec. `testHidingWithDrime` failed 6 times in 92 and never passed on the same commit: believe it. The walkthrough failed 66 times in 218. A fresh simulator is at a load of up to 370 in
+  its first minutes. **Open**: in 2 of 20 first starts the Library stayed empty for more than a minute after "Allow" (buttons there, no photos, no month asked for in the log after `index built … items=207`).
+  Probably `LocalServer.handle` waits in `PhotoIndex.settled()` for a second build while a finished index is there. `testAFirstStart` now waits longer and says in words if it stays empty (UNSTABLE when the second try shows it).
+- **Writing a stress test**: the analysis of the photos is off there (it kept the Mac at a load of 150 to 330: lost touches, seconds per lookup). Repeat until every case had
+  its turn, not more. While a context menu is open, XCTest waits 60 s before and after every touch.
 - **On-device analysis check** (`vision-check.yml`, `VisionCheck/`): analyzer, clustering, face model on OpenCV
   sample portraits, CLIP tokenizer vs OpenAI IDs, MobileCLIP zero-shot on sample pictures (5/5).
 - **Drime live check** (`drime-live.yml`, `LiveCheck/`, `SyncCheck/`): against the owner's real account with the
@@ -121,6 +133,9 @@ Swift 5 language mode. `simctl privacy grant` doesn't give full photo access on 
   so the timeline, counts, backup, analysis, Free Up and badges never see them; `MediaSource` keeps their PHAssets
   and allows the network for them. LocalServer: `albums?shared=true`, `albums/<id>`, `albumIds` search; every write
   to them throws `Failure.readOnly`. Viewer/menus: share, info, "Save to Library" (a copy becomes the owner's own).
+  **Adding photos** (`AlbumPosts`, 26 Dec 2026): PhotoKit has no way without a page of Apple's, so Apple's picker is followed by Apple's sheet
+  "Add to Shared Album" with the album chosen. iOS uploads, also with the app closed, and reports no progress: the line "Adding 3 of 8 …" compares
+  the album's count with the one before (`AlbumPostRules`) and goes after 15 minutes at the latest. Not tried with a real iCloud Shared Album yet.
 
 ## Open items (next steps)
 
@@ -259,7 +274,7 @@ Under the name the Drime address with a small button that refreshes the library.
 one row per subject, every setting in exactly one place: **Backup** (`BackupPage`: switch, when, background, notifications,
 what holds it back, Recent Activity) · **Storage** (`StoragePage`: Drime bar, clips, Optimize, Free Up, previews) ·
 **Search & People** (`SearchAnalysisPage`) · **AI** (`AgentPage`: assistants, what they may do, photo editing) · view options ·
-**About Fotos** (`AboutPage`: version, author, Support, Star on GitHub, What's New, Share Log) · **Disconnect Drime…**, always last
+**About Fotos** (`AboutPage`: icon and version, Support and GitHub as glass buttons, What's New, Share Log, developer) · **Disconnect Drime…**, always last
 ("Disconnect and Erase Previews" is the former Sign Out). Shared albums are managed in Albums only. The status line of the Library opens
 `BackupView`, the same `BackupPage` in a sheet. What needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never
 paragraphs), rows with `InfoToggle` / `InfoLabel`. A new setting gets its place in one of these pages and, if its name is not enough, an ⓘ.
@@ -343,7 +358,10 @@ Sections below that say "Backup & Offline" mean these pages.
   2.0.11, drawn with `savedGeometry` until Crop is opened. `colorVersion == nil` = warmth/tint were the wrong way round; their
   sign is changed while decoding so the photo keeps its look. Videos: "2" = all settings; "1" only noted a cut and opens
   as rendered. Adjustment data we cannot decode is not claimed as ours, so an earlier edit is never lost.
-- **Limits**: an edited HDR photo is saved as SDR (Display P3), a filtered video as Rec. 709; only cut or muted videos are copied
+- **HDR photos** (`HDREdit`): the editor calculates with, and shows, the ordinary picture. On saving, `HDRShine` (how much brighter the original is, from its gain map) goes through the same
+  Clean Up, Portrait, turns and crop and is written as the new file's gain map; ink does not glow. Live Photos: the still picture Photos rendered is replaced by one with HDR (`liveStill`), and if
+  Photos refuses it, its own is saved. SDR still: another key frame, High-Key Light Mono. `check-editor.swift` `hdr()` (macOS), `HiddenSelfTest.hdrLive`.
+- **Limits**: a filtered video is saved as Rec. 709; only cut or muted videos are copied
   without encoding. A new Live Photo key frame saves a still. Photographic Styles saved earlier that used warmth/tint look
   different when saved again.
 
@@ -377,6 +395,13 @@ Sections below that say "Backup & Offline" mean these pages.
 - `AIEdit.swift` (Foundation only: services, models, which part is sent, requests, answers, error texts; `scripts/check-ai.swift`),
   `AIPatches.swift` (masks, putting the answer into the photo; same check with `-D RENDER` on a Mac), `AIEditor.swift` (key in the
   Keychain `ai.key.*`, UserDefaults `ai.service`/`ai.quality`, network, settings page under Account → AI Editing).
+- **A cleaned part is part of the photo.** All effects run over it (`EditRenderer.patched` comes first), so what stands out is the filling itself: `AIPicture.toned` carries the light
+  of the photo over from the rim (the model fills wider than the marks, there both show the same), `grain`/`grained` give it the photo's grain, and patches made on the iPhone are in Display P3.
+  `AIPatch.removed` (nothing was put in its place): `EditRenderer.depth` also takes the thing out of the depth map, the matte and the faces, so aperture, focus and light no longer see it.
+  Older edits have none of these fields and keep their look. Order with Extend/Reframe: Clean Up, Portrait, canvas.
+- **Auto** (`AutoTone`, `EditRenderer.autoValues`): kind of light first (night, high-key, sunset, haze), then only what is wrong; Apple's `autoAdjustmentFilters` has a say in shadows, vibrance
+  and skin. Always for the photo without what was cleaned up. The checks job saves `auto-…` (before, Apple's, ours) to look at.
+- **Another key photo** switches Portrait off (its depth belongs to the photo itself), it is back with the photo.
 - The answer becomes `EditState.patches` (area, strokes) plus a JPEG in `Application Support/Drime/ai-edits/`, laid over the unedited
   photo before everything else (`EditRenderer.patched`), only inside the marks. Such edits are written with format version "2"
   (`PhotoEdits.patchedVersion`). If a file is missing (new iPhone) the settings do not count as ours: the finished photo is edited
@@ -421,6 +446,8 @@ lies only in Drime is loaded for it. Simulators have no speech model: there only
   invisible after an interactive swipe (Apple forums 796805, 807715) – remove it once Apple has fixed that.
 - **Photos from small rows and grids** (Featured, Duplicates, Large Videos, search) fly from their tile through
   `PhotoTiles`; the big grids answer through `GridController`.
+- **Featured Photos**: the row holds what is left of 12 random photos. Its page (`FeaturedPage`) adds up to 200 from the whole library, other ones every
+  day (`FeaturedRules`, checked by `scripts/check-collections.swift`), without screenshots, documents and what the row leaves out as well.
 - **Sections**: the page and "Reorder" read one list (`SectionOrder`, checked by `scripts/check-collections.swift`). Drime's
   folders are a tile under Albums; the section is never shown (its switch in Reorder went on 23 Dec 2026); it can still be pinned.
 - **Recently Deleted**: `TrashStore` lists Drime's trash ahead (first page at once, then four at a time), in memory only.
@@ -631,7 +658,7 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Save to Device** (`App/Backup/SaveToDevice.swift`): the original of an item that is only in Drime goes back into Photos and takes the place of its compressed copy (iOS asks before that copy is deleted; after "Don't Allow" it stays, still known as a copy). It stays the same item here, nothing is uploaded again. `BackupRecord.kept` (optional) says when it was saved.
   Free Up Space and Optimize Storage leave it alone for `SaveToDevice.rest` (7 days after saving or the last edit), then offer it like any other. An edit made in Apple Photos is noticed and backed up as usual, the unedited original stays in Drime. Hidden items are left out: in Photos everybody would see them. **Remove from Device** backs up an edit first, then frees the original again.
 - **Editor**: `EditModel` (state, undo, preview) and `EditorStage`/`CropCanvas` (picture, frame) are apart from the controls (`EditorView`, `EditTools`). The crop frame is only there on the Crop page (`idle` elsewhere). Marks of Clean Up stay until the cleaned picture is drawn (`drawn()`).
-- **Stress tests** (`UITests/StressTests.swift`, `stress.yml`, three Macs): `StressReport` divides every freeze of the main thread into its own time (`busy` + `waited` for locks and other processes), `disk` (the simulator's own files being read in) and time in which the overloaded Mac gave it no processor; only its own time counts against the limit of 4 s.
+- **Stress tests** (`UITests/StressTests.swift`, in `smoke.yml`): `StressReport` divides every freeze of the main thread into its own time (`busy` + `waited` for locks and other processes), `disk` (the simulator's own files being read in) and time in which the overloaded Mac gave it no processor; only its own time counts against the limit of 4 s.
   `hangs.txt` of the artifact holds the main thread's stack of long ones. Do not start `sample` on the Mac meanwhile: it took a minute each time and made the Mac slower.
 - **Not on the main thread**, found that way: `Activity.request` and `ActivityAuthorizationInfo` (`LongWork.show`), the widget's file and reload (`WorkStatus.publish`), the group's folder (`AppGroup.container`, asked for once). Each waits for another process.
 - A picture that is cut off by `clipped`/`clipShape` still takes taps outside its tile: `AssetThumb` and `PersonThumb` switch that off for the image.
@@ -713,6 +740,20 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Editor**: Done without a change takes back only what this app had set; an edit made in Apple's Photos stays.
 - Looked at and left: resuming multipart uploads after a wake-up, reading the ledger off the main thread at launch.
 
+## 26 Dec 2026: Towns and countries (`PlaceNames`, `Resources/places.bin`)
+
+- `city` and `country` were empty since the move away from Immich, whose server filled them in. So Trips, trip and city memories, places in Search and
+  the town above a photo never showed. `PhotoIndex` fills them in with every build from the coordinates; nothing is stored in the ledger.
+- **On the iPhone, not with Apple's geocoder**: that one is sent every location and stops apps that ask much (Apple names no number; developers report 50 a minute). The list is GeoNames' towns from
+  5 000 people on (64 813, 1.5 MB, CC BY 4.0: keep the credit in the README), made by `scripts/places.py`. The town whose edge is nearest wins, up to 40 km; up to 200 km the country only.
+  The country is that town's, so near a border it can be the neighbour's (1.8 % of 12 000 villages tried that are not in the list).
+- **Trips** (`TripRules`, `scripts/check-trips.swift`), the owner's rule: also in the home country, but not around home, judged by how often photos are taken
+  there and by distance, not by city or state (Chandigarh, Panchkula and Mohali are home; Amritsar is a trip). Home = most days with photos, plus 40 km; a second
+  home needs photos in 6 months and a fifth of the days. Named after the town at home, the country abroad.
+- Photos that are only in Drime and were never freed by this app have no coordinates, so no place.
+- Assistants do not get these names; locations have their own switch there.
+- **Checks**: `scripts/check-places.swift`; the smoke test seeds a day in Rome (`scripts/place-photos.swift`).
+
 ## 26 Dec 2026: "Sync to Drime" for iCloud Shared Albums (`AlbumSync`, `AlbumSyncPage`, `AlbumSyncRules`)
 
 - **What it is**: in the menu of an album made in Apple's Photos. The review selects everything the first time; what is left out is remembered.
@@ -729,3 +770,60 @@ review at most 25 people can sign in; the access token has no such limit.
 - **When**: with the app open, for as long as iOS allows after that (`LongWork`), in the short refreshes and at night, by the rules of the backup
   for Wi-Fi, charging and pause, also with the backup off.
 - **Checks**: `scripts/check-album-sync.swift` and a made-up album in the smoke test. **Not yet tried with a real Shared Album.**
+
+## 26 Dec 2026: "Restore Originals" (issue 82; `RestoreOriginals`, `RestoreRules`, `RestorePage`)
+
+- **What it is**: the way out of the app, or to a new phone. In the menu under the profile picture; a notice has to be accepted. Decided by the
+  owner: photos removed from this iPhone by default, other devices on request, Shared Albums only when they were synced and are gone from iCloud
+  (ticked by default), 10 GB stay free (5 at least), Wi-Fi and charger as in the backup, nothing is deleted in Drime.
+- **One photo's way back** is that of Save to Device (`PrivateHide.bring`). An original counts when the file from Drime had the right checksum and Photos
+  hands out the same bytes. Bursts and Apple's Hidden album can't be compared; there iOS' word counts.
+- **Small copies** can't leave one by one, because iOS asks each time. They are collected (`restore.json`) and the owner removes all that are ready with a button,
+  as often as they like, also while the restore runs (the owner's decision). They land in Apple's Recently Deleted, which no app can empty: the page says so, because only that frees the space.
+  A small copy edited in Photos stays.
+- **Hidden photos** are made hidden in the same step. A locked Hidden album is out of reach of apps, so `restore.json` remembers them: they would
+  come again with every restore, and Hide would take them out again. While it is locked they are in no album of this app (the notice says so).
+- **While it is active** (paused, too) nothing leaves Photos: Free Up Space, Optimize, Hide's removal and `StandIn.migrate` check `active`. Backup, album sync,
+  previews and analysis rest only while it `running`. Optimize Storage is turned off at the start.
+- **What is left** is read from the library each time. Too large for the space: skipped, and the restore stays open. Failed: shown as such, never as finished.
+- **Remade albums** get no ledger record: the copy in `Synced Albums` is never a backup. Their photos are backed up like new ones.
+- **Checks**: `scripts/check-restore.swift`, two steps in `HiddenSelfTest`, the page in the smoke test. **Not yet tried on a real iPhone**, nor with a
+  locked Hidden album or iCloud Photos. Try it with a few photos first.
+
+## Backup folder (26 Dec 2026, `App/Backup/BackupPlace.swift`, `FolderPicker.swift`, `App/Drime/BackupLocation.swift`)
+
+- **Where**: `Camera uploads/<device>` as before, or any folder chosen in Backup or before the first backup (level by level, or a typed path).
+  A device folder in "Camera uploads" is still `backup.deviceFolder`; anything else is kept by Drime's ID (`backup.location`), so renaming or moving it is
+  harmless. Deleted: the backup stops and says so, nothing goes elsewhere. Not offered: the app's own folder, folders of other people, the top of the Drive.
+- **Sorting** (`backup.folders`): by album (as before), by month (`2026/09`, Drime's "Organize by month") or none, for new files only. A first
+  backup into a folder with year folders goes on by month.
+- **Listing**: "Camera uploads" and every folder ever used, any depth and layout. The list is also in Drime (`drime-photos-folders.json`) for other devices and
+  reinstalls. A device with an older version lists "Camera uploads" only. The hidden list stays in "Camera uploads". `CloudItem.folder` is a path from the top of the Drive for files elsewhere.
+- **Workspaces**: the folder can be in another workspace (`BackupLocation.workspace`). `DrimeAPI.workspaces` holds the personal one and all with a backup folder; the search by
+  content and the trash go through each (Free Up Space relies on that). Without a choice everything stays in the personal one. The list needs the scope `workspaces.read`, part of
+  every sign-in; it has to be ticked for the app at Drime (Developers → Permissions). Until then Drime answers `invalid_scope` and the sign-in goes on without it (`DrimeOAuth.attempts`).
+  Who signed in before gets a button in the picker to sign in once more. Access tokens can
+  read it already. Other members see what is in a workspace; the picker asks. In Recently Deleted, only files from backup folders show from there. The hidden list, analysis and shared albums stay personal.
+- **Restore Originals** counts the folder chosen now as this iPhone's; other chosen folders are listed under their path like other devices (`RestoreRules.device`).
+- Tests: `scripts/check-location.swift`, `HiddenSelfTest.otherFolder`.
+
+## 26 Dec 2026: Empty Library on the first start
+
+- **Seen**: in the saved logs of 117 first starts on test Macs, 25 waited 0.6 s to over a minute for their first photos after "Allow"; two were still
+  empty when the test ended. In the 23 that recovered, the first month was asked for only once a second "index built" had appeared.
+- **Why**: Photos reports a change about a second after access was given, which starts a second build of `PhotoIndex`. Every request waited for it
+  (`settled()`), although the first build was done and had the photos.
+- **Now**: a month nothing is shown of, and the month list while it is empty, are answered from the finished build (`answersNow`, `atOnce`). Not when
+  something was hidden, deleted or disconnected since that build (`Ledger.takenAway`): then it waits as before, so nothing taken away comes back.
+  The next build corrects the rest (`version`). Everything else still waits for fresh data.
+- **Open**: why the second build is slow at times (seen on overloaded Macs). The log line "index built" now ends with the seconds it took.
+- **Check**: `WorkTests.testPhotosWhileTheLibraryIsReadAgain` (`HR_SLOW_INDEX`: the second build takes two minutes).
+
+## 26 Dec 2026: Duplicates (`Duplicates`, `DuplicateRules` in `CatalogRules.swift`)
+
+- The page was always empty: `ImmichClient.duplicates()` returned `[]` since the app has no Immich server.
+- **What counts**: photos and videos in Photos that are the same file to the last byte, by the backup's SHA-256 or by reading them (only those of the same shape,
+  second and sizes). Not pictures that only look alike: Merge deletes, and a series is no duplicate. The app's own "Duplicate" writes a new file, so it is not one either.
+- **Merge** reads every file again, gives the kept copy the albums, captions, favorite and place of the others, then `Actions.delete`: iOS asks, Recently Deleted keeps them.
+  A file in Drime that the kept copy needs stays. A copy with versions of its own in Drime is not offered.
+- **Checks**: `scripts/check-catalog.swift`, `UITests/DuplicatesTests.swift` (`HR_TEST_DUPLICATES=1` adds two copies). Not seen on a real iPhone yet.

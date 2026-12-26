@@ -2938,16 +2938,6 @@
         }
       }
     },
-    "Das beste Foto bleibt, die anderen kommen in „Zuletzt gelöscht“ (30 Tage wiederherstellbar).": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The best photo stays, the others go to “Recently Deleted” (recoverable for 30 days)."
-          }
-        }
-      }
-    },
     "Das ist nicht %@": {
       "localizations": {
         "en": {
@@ -9898,6 +9888,121 @@
                 "stringUnit": {
                   "state": "translated",
                   "value": "your iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Removed from This iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Removed from This iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Removed from This iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Other Photos from This iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Other Photos from This iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Other Photos from This iPhone"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "The restore stops before less than this is free on your iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The restore stops before less than this is free on your iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The restore stops before less than this is free on your iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Fastest with the app open and the iPhone charging. It goes on where it stopped.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fastest with the app open and the iPad charging. It goes on where it stopped."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Fastest with the app open and the iPhone charging. It goes on where it stopped."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Old iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Old iPad"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Old iPhone"
                 }
               }
             }

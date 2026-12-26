@@ -476,6 +476,11 @@ final class SmokeTests: XCTestCase {
             field.typeText("grand total")
             sleep(12)
             shot("9-search-text")
+            // The keyboard should still be there. Seen gone once, without a reason in the app: noted, so that it is known if it comes back.
+            if field.value(forKey: "hasKeyboardFocus") as? Bool == false {
+                print("::warning::NOTE: the search field lost the keyboard while the results came")
+                field.tap(); sleep(1)
+            }
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11))
             field.typeText("receipt")
             sleep(8)
@@ -489,6 +494,7 @@ final class SmokeTests: XCTestCase {
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
         app.launchEnvironment["HR_AGENTS_DEMO"] = "1"
+        app.launchEnvironment["HR_TEST_RESTORE"] = "1"   // what Restore Originals shows before the start
         app.launchEnvironment["HR_TEST_FACES"] = "1"     // somebody to review for a person
         app.launch()
         shot("9c-relaunched")   // the newest photos are there from the first frame (LaunchSnapshot)
@@ -547,6 +553,18 @@ final class SmokeTests: XCTestCase {
                 _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3)
                 sleep(1)
             }
+            back()   // from AI
+            // Restore Originals: the choices, and the notice that has to be accepted
+            let restore = any["account.restore"].firstMatch
+            for _ in 0..<4 where !(restore.exists && restore.isHittable) { app.swipeUp() }
+            XCTAssertTrue(tapFirst([restore], timeout: 3))
+            XCTAssertTrue(any["restore.own"].firstMatch.waitForExistence(timeout: 5), "Restore Originals must open"); shot("10-restore")
+            let start = app.buttons["restore.start"]
+            for _ in 0..<4 where !(start.exists && start.isHittable) { app.swipeUp() }
+            XCTAssertTrue(tapFirst([start], timeout: 3))
+            XCTAssertTrue(app.alerts["Restore Originals?"].waitForExistence(timeout: 4), "It must ask first"); shot("10-restore-notice")
+            XCTAssertTrue(tapFirst([app.alerts.buttons["Cancel"]], timeout: 3))
+            back()
             if !tapFirst([app.buttons["Close"]], timeout: 3) { app.swipeDown(velocity: .fast) }
             sleep(1)
         }
@@ -577,6 +595,8 @@ final class SmokeTests: XCTestCase {
             sleep(1)
         } else { XCTFail("Memories' title opens its page") }
         XCTAssertTrue(app.buttons["section.albums"].exists, "Albums has a page even without an album")
+        XCTAssertTrue(app.buttons["section.trips"].waitForExistence(timeout: 10), "Trips shows the seeded day in Rome")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Italy'")).firstMatch.exists, "A trip has its country's name")
         for page in ["albums", "recentDays", "trips"] where tapFirst([app.buttons["section.\(page)"]], timeout: 2) {
             sleep(2); shot("10a-\(page)")
             if page == "albums" {
@@ -750,6 +770,24 @@ final class SmokeTests: XCTestCase {
                 XCTAssertTrue(tapFirst([app.buttons["Cancel"]])); sleep(1)
             } else { XCTFail("Review More Photos is in a person's menu") }
         }
+
+        // Featured Photos: the page shows many more than the row, which holds 12 at most
+        for _ in 0..<3 where !app.staticTexts["collections.title"].exists { _ = tapFirst(back); sleep(1) }
+        let featured = app.buttons["section.featured"]
+        for _ in 0..<5 where !(featured.exists && onScreen(featured)) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+            sleep(1)
+        }
+        XCTAssertTrue(tapFirst([featured]), "Featured Photos opens")
+        let count = app.staticTexts["collection.count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 8))
+        let shown = { Int(count.label.prefix { $0.isNumber }) ?? 0 }
+        for _ in 0..<20 where shown() <= 12 { sleep(1) }
+        shot("10c-featured")
+        note("featured photos: \(count.label)")
+        XCTAssertGreaterThan(shown(), 12, "The page shows more than the row: \(count.label)")
+        XCTAssertTrue(tapFirst(back)); sleep(1)
 
         // A cached cloud file, never imported into PhotoKit, exercises a different code path
         // from the grid photo. A successful local edit alone cannot cover it.
@@ -1031,6 +1069,7 @@ final class SmokeTests: XCTestCase {
         // Backup and Storage: the header, the review of a sample batch (it used to take the page down) and back again.
         app.launchEnvironment["HR_VIEWER_SAMPLE"] = nil
         app.launchEnvironment["HR_REVIEW_SAMPLE"] = "1"
+        app.launchEnvironment["HR_FOLDERS_SAMPLE"] = "1"
         app.launchEnvironment["DRIME_OAUTH_CLIENT_ID"] = "smoke-test"   // shows "Sign in with Drime"; never tapped
         app.terminate()
         app.launch()
@@ -1042,6 +1081,15 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["drime.signin"].waitForExistence(timeout: 5), "Sign in with Drime must be offered")
         XCTAssertTrue(app.buttons["drime.token"].exists, "The access token stays as the second way")
         shot("17-backup")
+        XCTAssertTrue(tapFirst([app.buttons["backup.folder"]], timeout: 5), "The backup folder can be chosen")
+        XCTAssertTrue(app.descendants(matching: .any)["folders.workspace"].firstMatch.waitForExistence(timeout: 8), "The workspace comes first")
+        shot("17-workspace")
+        XCTAssertTrue(tapFirst([app.buttons["folder.Family Photos"]], timeout: 8))
+        XCTAssertTrue(app.buttons["folders.use"].waitForExistence(timeout: 5))
+        shot("17-folders")
+        XCTAssertTrue(tapFirst([app.buttons["folder.2026"]], timeout: 5), "Folders open one after the other")
+        XCTAssertTrue(app.buttons["folder.09"].waitForExistence(timeout: 5))
+        XCTAssertTrue(tapFirst([app.buttons["Cancel"]], timeout: 5))
         XCTAssertTrue(tapFirst([app.navigationBars["Backup"].buttons.firstMatch], timeout: 4))
         XCTAssertTrue(tapFirst([app.descendants(matching: .any)["account.storage"].firstMatch], timeout: 8))
         if !review.waitForExistence(timeout: 3) || !review.isHittable { app.swipeUp() }

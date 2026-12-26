@@ -436,9 +436,10 @@ struct LargeVideosScreen: View {
     }
 }
 
-/// Duplikate: Gruppen mit „Zusammenführen“ (behält das beste Foto, Rest in „Zuletzt gelöscht“).
+/// Duplicates: exact copies in groups, merged one group at a time (`Duplicates`).
 struct DuplicatesScreen: View {
     @Environment(AppModel.self) private var app
+    @Environment(TimelineStore.self) private var timeline
     @State private var groups: [DuplicateGroupDTO]?
     @State private var confirm: DuplicateGroupDTO?
     @State private var tiles = PhotoTiles()
@@ -461,6 +462,8 @@ struct DuplicatesScreen: View {
                                 .font(.system(size: 15, weight: .semibold))
                                 .padding(.horizontal, 14).frame(height: 32)
                                 .glassEffect(.regular.interactive(), in: .capsule)
+                                .disabled(app.busy != nil)
+                                .accessibilityIdentifier("duplicates.merge")
                         }
                         ScrollView(.horizontal) {
                             HStack(spacing: 8) {
@@ -493,20 +496,39 @@ struct DuplicatesScreen: View {
         .navigationTitle(String(localized: "Duplikate"))
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if groups == nil { LoadingIndicator() } }
-        .overlay { if groups?.isEmpty == true { ContentUnavailableView(String(localized: "Keine Duplikate"), systemImage: "square.on.square") } }
-        .task { if groups == nil { groups = (try? await ImmichClient.shared.duplicates()) ?? [] } }
+        .overlay { if groups?.isEmpty == true { ContentUnavailableView(String(localized: "Keine Duplikate"), systemImage: "square.on.square",
+                                                                              description: Text("Photos and videos that are in your library more than once as exactly the same file appear here.")) } }
+        // again when the library has changed: a copy deleted elsewhere is no duplicate any more
+        .task(id: PhotoIndex.shared.version) {
+            let now = try? await ImmichClient.shared.duplicates()
+            if !Task.isCancelled { groups = now ?? groups ?? [] }
+        }
         .confirmationDialog(String(localized: "Duplikate zusammenführen?"), isPresented: .init(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-                            titleVisibility: .visible) {
-            Button(String(localized: "Zusammenführen")) {
-                guard let g = confirm else { return }
-                let keep = g.suggestedKeepAssetIds?.isEmpty == false ? g.suggestedKeepAssetIds! : [g.assets[0].id]
-                Task {
-                    try? await ImmichClient.shared.resolveDuplicate(g, keep: keep)
-                    groups?.removeAll { $0.id == g.id }
-                }
-            }
-        } message: {
-            Text(String(localized: "Das beste Foto bleibt, die anderen kommen in „Zuletzt gelöscht“ (30 Tage wiederherstellbar)."))
+                            titleVisibility: .visible, presenting: confirm) { g in
+            Button(String(localized: "Zusammenführen")) { Task { await merge(g) } }
+        } message: { _ in
+            Text("One copy stays, with the albums, captions, and favorite of the others. Those go to Recently Deleted for 30 days.")
+        }
+    }
+
+    private func merge(_ g: DuplicateGroupDTO) async {
+        let keep = g.suggestedKeepAssetIds?.isEmpty == false ? g.suggestedKeepAssetIds! : [g.assets[0].id]
+        app.busy = String(localized: "Merging …")
+        defer { app.busy = nil }
+        do {
+            try await ImmichClient.shared.resolveDuplicate(g, keep: keep)
+            groups?.removeAll { $0.id == g.id }
+            timeline.remove(g.assets.map(\.id).filter { !keep.contains($0) })
+        } catch where PhotoEdits.declined(error) {
+            // "Don't Allow": the group stays
+        } catch Actions.DeleteFailure.disconnected {
+            app.toast(String(localized: "Connect Drime before deleting backed-up items."))
+        } catch Actions.DeleteFailure.unconfirmed(let removedLocal) {
+            app.toast(removedLocal
+                ? String(localized: "iPhone copies moved to Recently Deleted. Check Drime Trash separately.")
+                : String(localized: "Couldn’t confirm deletion. Check Drime Trash and try again."))
+        } catch {
+            app.toast(error is Duplicates.Failure ? error.localizedDescription : String(localized: "Deletion cancelled or unavailable."))
         }
     }
 }

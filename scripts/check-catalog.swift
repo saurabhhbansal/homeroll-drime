@@ -5,7 +5,7 @@ import Foundation
 enum CheckCatalog {
     typealias R = CatalogRules
     static func main() {
-        names(); moments(); copies(); motion(); clips(); counts()
+        names(); moments(); copies(); motion(); clips(); counts(); duplicates()
         print("Passed catalog checks")
     }
 
@@ -13,6 +13,27 @@ enum CheckCatalog {
         guard !ok else { return }
         print("FAILED (line \(line)): \(what)")
         exit(1)
+    }
+
+    static func duplicates() {
+        typealias D = DuplicateRules
+        func look(_ id: String, _ s: TimeInterval, sha: String? = nil, w: Int = 4032, video: Bool = false, ms: Int? = nil) -> D.Look {
+            D.Look(id: id, video: video, width: w, height: 3024, durationMs: ms, taken: after(s), sha: sha)
+        }
+        expect(D.suspects([look("a", 0), look("b", 0.4), look("c", 5)]) == [["a", "b"]], "the same second")
+        expect(D.suspects([look("a", 0, sha: "x"), look("b", 9_000, sha: "x"), look("c", 50, sha: "y")]) == [["a", "b"]], "the same file, another date")
+        expect(D.suspects([look("a", 0, sha: "x"), look("b", 9_000, sha: "x"), look("c", 9_000)]) == [["a", "b", "c"]], "one not backed up yet joins them")
+        expect(D.suspects([look("a", 0), look("b", 0, w: 2016), look("c", 0, video: true, ms: 900), look("d", 0, video: true, ms: 800)]).isEmpty, "another size, kind or length")
+        expect(D.suspects([look("a", 0, w: 0), look("b", 0, w: 0)]).isEmpty, "nothing known about the size")
+        func copy(_ id: String, _ s: TimeInterval = 0, _ edit: (inout D.Copy) -> Void = { _ in }) -> D.Copy { var c = D.Copy(id: id, taken: after(s)); edit(&c); return c }
+        func chosen(_ l: [D.Copy]) -> [String]? { D.choose(l).map { [$0.keep] + $0.go } }
+        expect(chosen([copy("a", 5), copy("b")]) == ["b", "a"], "the first one taken stays")
+        expect(chosen([copy("a") { $0.favorite = true; $0.albums = 3 }, copy("b") { $0.backedUp = true }]) == ["b", "a"], "a backed-up copy before all")
+        expect(chosen([copy("a"), copy("b") { $0.albums = 1 }, copy("c") { $0.favorite = true }]) == ["c", "b", "a"], "a favorite, then one in an album")
+        expect(chosen([copy("a") { $0.backedUp = true }, copy("b") { $0.versions = [7] }]) == ["b", "a"], "versions in Drime stay with their copy")
+        expect(chosen([copy("a") { $0.versions = [7] }, copy("b") { $0.versions = [8] }]) == nil, "each has versions of its own: both stay")
+        expect(chosen([copy("a")]) == nil && chosen([]) == nil, "one is no duplicate")
+        expect(D.caption(nil, ["Beach", nil, " Beach ", ""]) == "Beach" && D.caption("Me", ["You"]) == "Me\nYou" && D.caption(" ", [nil]) == nil, "captions")
     }
 
     static let t = Date(timeIntervalSince1970: 1_750_000_000)

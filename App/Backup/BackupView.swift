@@ -32,6 +32,7 @@ struct BackupPage: View {
             BackupHeader(connected: connected)
             if !connected { connect }
             backup
+            if connected || DrimeFolders.isSample { BackupFolderSection() }
             background
             if refresh != .available || lowPower || work.works == false { heldBack }
             if alone {

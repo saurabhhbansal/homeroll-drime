@@ -22,8 +22,8 @@ enum EditWork {
 struct DepthMaps: @unchecked Sendable {
     /// A face as fractions of the photo, lower left corner at 0/0 (like Vision and Core Image)
     struct Face: Sendable { var box: CGRect; var upright: Bool }
-    let disparity: CIImage
-    let matte: CIImage?
+    var disparity: CIImage
+    var matte: CIImage?
     /// Found once by the editor (`EditSession`), never while rendering
     var faces: [Face] = []
     /// The aperture the photo was taken with, as the Camera writes it next to the depth
@@ -64,9 +64,8 @@ final class EditRenderer: @unchecked Sendable {
     /// edge: preview only – the longest side the result needs, the photo is made smaller first.
     /// geometry=false: the whole photo without crop and turns (the crop view does those itself).
     func prepare(_ base: CIImage, _ s: EditState, disparity: DepthMaps? = nil, edge: CGFloat? = nil, geometry: Bool = true) -> Prepared {
-        // the depth belongs to the first photo: on a canvas of Extend or Reframe the effect is part of what lies there
-        let early = s.isExtended
-        let start = patched(early ? portrait(base, s, disparity) : base, s)
+        let early = s.isExtended        // the effect is part of what lies on the canvas, see `patched`
+        let start = patched(base, s, disparity)
         var img = s.redEye == true ? withoutRedEyes(start) ?? start : start
         if let edge {
             let e = img.extent, f = s.cropFrame(e.size)
@@ -83,8 +82,9 @@ final class EditRenderer: @unchecked Sendable {
         return Prepared(image: s.geometryVersion == nil ? savedGeometry(img, s) : place(img, s), photo: photo)
     }
 
-    private func portrait(_ input: CIImage, _ s: EditState, _ disparity: DepthMaps?) -> CIImage {
-        guard let disparity, s.hasPortrait else { return input }
+    func portrait(_ input: CIImage, _ s: EditState, _ maps: DepthMaps?) -> CIImage {
+        guard let maps, s.hasPortrait else { return input }
+        let disparity = depth(maps, s)
         var img = input
         if let f = s.aperture { img = depthBlur(img, depth: disparity, aperture: f, focus: s.focus) }
         if s.light != .natural { img = portraitLight(img, depth: disparity, s) }
@@ -98,16 +98,70 @@ final class EditRenderer: @unchecked Sendable {
         return img
     }
 
-    /// The last photo with its AI edits: the same object again, so that `withoutRedEyes` knows it
+    /// The last photo with its AI edits: the same object again, so that `withoutRedEyes` knows it.
+    /// The depth belongs to the first photo. On a canvas of Extend or Reframe the Portrait effect is therefore part of what lies there:
+    /// first what was cleaned up on the photo, then the effect, then the canvas and what was changed on it.
     private let patchLock = NSLock()
-    private var patchedLast: (of: CIImage, with: [AIPatch], result: CIImage)?
-    func patched(_ img: CIImage, _ s: EditState) -> CIImage {
+    private var patchedLast: (of: CIImage, with: EditState, depth: CIImage?, result: CIImage)?
+    func patched(_ img: CIImage, _ s: EditState, _ disparity: DepthMaps? = nil) -> CIImage {
         guard let list = s.patches, !list.isEmpty else { return img }
+        var key = EditState()
+        key.patches = list
+        let early = s.isExtended && s.hasPortrait && disparity != nil
+        if early { key.aperture = s.aperture; key.focus = s.focus; key.light = s.light; key.lightStrength = s.lightStrength }
+        let of = early ? disparity?.disparity : nil
         patchLock.lock(); defer { patchLock.unlock() }
-        if let p = patchedLast, p.of === img, p.with == list { return p.result }
-        let result = AIPicture.laid(list, on: img)
-        patchedLast = (img, list, result)
+        if let p = patchedLast, p.of === img, p.with == key, p.depth === of { return p.result }
+        let first = early ? list.firstIndex { $0.canvas != nil } ?? list.count : list.count
+        var result = AIPicture.laid(Array(list[..<first]), on: img)
+        if early { result = AIPicture.laid(Array(list[first...]), on: portrait(result, s, disparity)) }
+        patchedLast = (img, key, of, result)
         return result
+    }
+
+    /// The depth map without what Clean Up took away. The photo's own map still has its shape: it stayed sharp in front of a blurred
+    /// background, was lit, or cut out as a person. There the depth goes on from the surroundings, like the picture.
+    private let depthLock = NSLock()
+    private var depthLast: (of: CIImage, without: [CleanStroke], faces: Int, result: DepthMaps)?
+    func depth(_ d: DepthMaps, _ s: EditState) -> DepthMaps {
+        let strokes = s.removedStrokes, de = d.disparity.extent
+        guard !strokes.isEmpty, de.width >= 8, de.height >= 8 else { return d }
+        depthLock.lock(); defer { depthLock.unlock() }
+        if let l = depthLast, l.of === d.disparity, l.without == strokes, l.faces == d.faces.count { return l.result }
+        let k = min(1, 320 / max(de.width, de.height)), w = Int(de.width * k), h = Int(de.height * k)
+        let size = CGSize(width: w, height: h), whole = CGRect(origin: .zero, size: size)
+        // depth maps are coarse: the thing reaches a little beyond its outline there
+        let grow = max(1.5, CGFloat(w) * 0.018)
+        guard let mask = AIMask.gray(strokes, photo: size, rect: whole, width: w, height: h, grow: grow), let hole = AIMask.bytes(mask),
+              let rim = AIMask.gray(strokes, photo: size, rect: whole, width: w, height: h, grow: grow + 4).flatMap(AIMask.bytes) else { return d }
+        func values(_ m: CIImage) -> [Float] {
+            var px = [Float](repeating: 0, count: w * h * 4)
+            context.render(Self.fit(m, to: whole).clampedToExtent(), toBitmap: &px, rowBytes: w * 16, bounds: whole, format: .RGBAf, colorSpace: nil)
+            return (0..<(w * h)).map { px[$0 * 4] }
+        }
+        func filled(_ m: CIImage, _ v: [Float]) -> CIImage {
+            let px = v.flatMap { [$0, $0, $0, 1] as [Float] }, e = m.extent
+            let new = CIImage(bitmapData: px.withUnsafeBufferPointer { Data(buffer: $0) }, bytesPerRow: w * 16, size: size, format: .RGBAf, colorSpace: nil)
+            return Self.fit(new, to: e).clampedToExtent().cropped(to: e)
+                .applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: m, kCIInputMaskImageKey: Self.fit(CIImage(cgImage: mask), to: e)]).cropped(to: e)
+        }
+        let near = values(d.disparity), person = d.matte.map(values)
+        // Was it part of the person who stays, or something in front of the background next to them?
+        let edge = (0..<(w * h)).filter { rim[$0] > 127 && hole[$0] < 10 }
+        let ofPerson = person.map { p in edge.filter { p[$0] > 0.5 }.count * 2 >= max(1, edge.count) } ?? true
+        let known = (0..<(w * h)).map { i -> Float in hole[i] >= 10 || !near[i].isFinite || (!ofPerson && (person?[i] ?? 0) > 0.3) ? 0 : 1 }
+        guard known.contains(1) else { return d }
+        var out = d
+        out.disparity = filled(d.disparity, HoleFill.spread(near.map { $0.isFinite ? $0 : 0 }, known, w, h))
+        if let matte = d.matte, let person {
+            out.matte = filled(matte, ofPerson ? HoleFill.spread(person, hole.map { $0 >= 10 ? 0 : 1 }, w, h) : [Float](repeating: 0, count: w * h))
+        }
+        out.faces = d.faces.filter { f in
+            let x = min(w - 1, max(0, Int(f.box.midX * CGFloat(w)))), y = min(h - 1, max(0, Int((1 - f.box.midY) * CGFloat(h))))
+            return hole[y * w + x] < 127
+        }
+        depthLast = (d.disparity, strokes, d.faces.count, out)
+        return out
     }
 
     /// The last photo without red eyes: looking for faces takes far longer than a frame
@@ -397,12 +451,11 @@ final class EditRenderer: @unchecked Sendable {
 
     /// Tiefe der Person: Mittel der Tiefenkarte unter der Porträt-Matte, ohne Matte am größten Gesicht.
     /// Einmal je Foto gerechnet.
-    private var focusCache: (ObjectIdentifier, Double?)?
+    private var focusCache: (CIImage, Double?)?
     private let focusLock = NSLock()
     private func focusDisparity(_ depth: DepthMaps) -> Double? {
         let disparity = depth.disparity, de = disparity.extent, ext = CIVector(cgRect: de)
-        let key = ObjectIdentifier(disparity)
-        if let c = focusLock.withLock({ focusCache }), c.0 == key { return c.1 }
+        if let c = focusLock.withLock({ focusCache }), c.0 === disparity { return c.1 }
         var value: Double?
         if let matte = depth.matte {
             let m = Self.fit(matte, to: de)
@@ -418,7 +471,7 @@ final class EditRenderer: @unchecked Sendable {
                            width: box.width * 0.5 * de.width, height: box.height * 0.5 * de.height)
             value = pixel(disparity.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: r)])).map { Double($0[0]) }
         }
-        focusLock.withLock { focusCache = (key, value) }
+        focusLock.withLock { focusCache = (disparity, value) }
         return value
     }
 
@@ -456,7 +509,7 @@ final class EditRenderer: @unchecked Sendable {
     }
 
     /// Markierungen (PencilKit) über das Bild legen. Drawn on another crop, they move along with the photo.
-    private func markup(_ img: CIImage, data: Data, canvas: CGSize, _ s: EditState, photo: CGSize) -> CIImage {
+    func markup(_ img: CIImage, data: Data, canvas: CGSize, _ s: EditState, photo: CGSize) -> CIImage {
         guard let drawing = try? PKDrawing(data: data), canvas.width > 0, canvas.height > 0 else { return img }
         let e = img.extent
         // size of the picture the drawing was made on, at this scale
@@ -641,26 +694,46 @@ final class EditRenderer: @unchecked Sendable {
     }
 
     /// Was „Auto“ vorschlägt – als Werte pro Regler (wie Apple, damit man sie danach verfeinern kann).
-    /// Grundlage: Helligkeitsverteilung und Farbsättigung einer 64-px-Verkleinerung.
+    /// The rules are in `AutoTone`; Apple's own enhancement (`autoAdjustmentFilters`: histogram, faces) has a say in shadows, vibrance
+    /// and skin. `base`: the photo with its AI edits. Takes a moment (faces): never on the main thread.
     func autoValues(for base: CIImage) -> [Adjust: Double] {
-        let s = 64 / max(base.extent.width, base.extent.height)
-        let small = base.transformed(by: CGAffineTransform(scaleX: s, y: s))
-        let w = Int(small.extent.width.rounded(.down)), h = Int(small.extent.height.rounded(.down))
+        let e = base.extent
+        guard e.width > 4, e.height > 4 else { return [:] }
+        func small(_ edge: CGFloat) -> CIImage {
+            let k = min(1, edge / max(e.width, e.height)), w = max(1, (e.width * k).rounded(.down)), h = max(1, (e.height * k).rounded(.down))
+            return Self.toOrigin(base).clampedToExtent().transformed(by: CGAffineTransform(scaleX: w / e.width, y: h / e.height), highQualityDownsample: true)
+                .cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        let tiny = small(128), w = Int(tiny.extent.width), h = Int(tiny.extent.height)
         guard w > 4, h > 4 else { return [:] }
         var px = [UInt8](repeating: 0, count: w * h * 4)
-        context.render(small, toBitmap: &px, rowBytes: w * 4,
-                       bounds: CGRect(x: small.extent.minX, y: small.extent.minY, width: CGFloat(w), height: CGFloat(h)),
-                       format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
-        var lum: [Double] = [], sat = 0.0
-        lum.reserveCapacity(w * h)
-        for i in stride(from: 0, to: px.count, by: 4) {
-            let r = Double(px[i]) / 255, g = Double(px[i + 1]) / 255, b = Double(px[i + 2]) / 255
-            lum.append(0.2126 * r + 0.7152 * g + 0.0722 * b)
-            let mx = max(r, g, b), mn = min(r, g, b)
-            sat += mx > 0 ? (mx - mn) / mx : 0
+        context.render(tiny, toBitmap: &px, rowBytes: w * 4, bounds: tiny.extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        // what one step of our two colour sliders does to grey
+        func cast(_ p: [Float]) -> (warm: Double, green: Double) {
+            let c = p.prefix(3).map { log2(Double(max(0.0005, $0))) }
+            return (c[0] - c[2], (c[0] + c[2]) / 2 - c[1])
         }
-        lum.sort()
-        return AutoTone.values(lum, saturation: sat / Double(lum.count))
+        let grey = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 4, height: 4))
+        var light = AutoTone.Colour()
+        if let n = pixel(grey), let a = pixel(temperature(grey, warm: 0.2, tint: 0)), let b = pixel(temperature(grey, warm: 0, tint: 0.2)) {
+            light.warmth = (cast(a).warm - cast(n).warm) / 0.2; light.tint = (cast(b).green - cast(n).green) / 0.2
+        }
+        var apple = AutoTone.Apple()
+        let photo = small(1024)
+        for f in photo.autoAdjustmentFilters(options: [.enhance: true, .redEye: false]) {
+            switch f.name {
+            case "CIVibrance": apple.vibrance = (f.value(forKey: "inputAmount") as? NSNumber)?.doubleValue
+            case "CIHighlightShadowAdjust": apple.shadows = (f.value(forKey: "inputShadowAmount") as? NSNumber)?.doubleValue
+            case "CIFaceBalance":
+                f.setValue(photo, forKey: kCIInputImageKey)
+                func mean(_ i: CIImage) -> [Float]? { pixel(i.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: photo.extent)])) }
+                if let to = f.outputImage.flatMap(mean), let from = mean(photo) {
+                    apple.skin = (cast(to).warm - cast(from).warm, cast(to).green - cast(from).green)
+                }
+            default: break
+            }
+        }
+        return AutoTone.values(px, width: w, height: h, colour: light, apple: apple)
     }
 
     private func temperature(_ img: CIImage, warm: Double, tint: Double) -> CIImage {
@@ -698,7 +771,7 @@ final class EditRenderer: @unchecked Sendable {
     }
 
     /// Endfassung als JPEG, Metadaten (Datum, Ort, Kamera) vom Original übernommen.
-    func jpeg(_ img: CIImage, originalData: Data) -> Data? {
+    func jpeg(_ img: CIImage, originalData: Data, shine: HDRShine? = nil) -> Data? {
         guard let cg = cgImage(img) else { return nil }
         var props: [CFString: Any] = [:]
         if let src = CGImageSourceCreateWithData(originalData as CFData, nil),
@@ -710,6 +783,14 @@ final class EditRenderer: @unchecked Sendable {
             props[kCGImagePropertyExifDictionary] = exif
         }
         props[kCGImagePropertyPixelWidth] = cg.width; props[kCGImagePropertyPixelHeight] = cg.height
+        if let shine {
+            var p = props
+            // Apple's older way of noting the brightness, for the gain map of the original: this file gets its own
+            if var maker = p[kCGImagePropertyMakerAppleDictionary] as? [String: Any] { maker["33"] = nil; maker["48"] = nil; p[kCGImagePropertyMakerAppleDictionary] = maker }
+            let flat = CIImage(cgImage: cg), named = Dictionary(uniqueKeysWithValues: p.map { ($0.key as String as AnyHashable, $0.value) })
+            if let d = context.jpegRepresentation(of: flat.settingProperties(named), colorSpace: Self.space, options: [
+                .hdrImage: Self.bright(flat, shine), CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92]) { return d }
+        }
         props[kCGImageDestinationLossyCompressionQuality] = 0.92
         let out = NSMutableData()
         guard let dst = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }

@@ -112,6 +112,7 @@ enum PrivateHide {
     /// `auto`: nobody asked for it. Photos that could not leave a moment ago are left alone then (`retryAfter`).
     @discardableResult
     static func finishPending(auto: Bool = false) async -> Report {
+        guard !RestoreOriginals.shared.active else { return Report() }   // photos are on their way back into Photos
         if !auto { Progress.shared.ask() }
         var answer = Report()
         defer { if !auto { Progress.shared.answered(answer) } }
@@ -142,7 +143,7 @@ enum PrivateHide {
         let net = Connectivity.shared, d = UserDefaults.standard
         // right after a start the library is still being read
         for _ in 0..<120 where !PhotoIndex.shared.ready || !net.checked { try? await Task.sleep(for: .milliseconds(500)); if Task.isCancelled { return } }
-        guard DrimeAPI.shared.isConnected, PhotoIndex.shared.ready, !finishing, run == nil, net.checked, !net.serverOffline,
+        guard !RestoreOriginals.shared.active, DrimeAPI.shared.isConnected, PhotoIndex.shared.ready, !finishing, run == nil, net.checked, !net.serverOffline,
               net.onWiFi && !net.expensive && !net.constrained || (!BackupEngine.shared.wifiOnly && !net.constrained),
               d.object(forKey: "hidden.unfinished") as? Bool ?? true,   // unknown: from a version that did not go on
               postponed || lastRun.map({ Date().timeIntervalSince($0) > 600 }) ?? true else { return }
@@ -154,7 +155,10 @@ enum PrivateHide {
     static var lastRun: Date?
     private static var postponed = false
 
-    private static var pending: [CatalogItem] { PhotoIndex.shared.hiddenIDs.compactMap { PhotoIndex.shared.item($0) }.filter(inPhotos) }
+    /// (Not those Restore Originals put into Apple's Hidden album: there they are meant to be.)
+    private static var pending: [CatalogItem] {
+        PhotoIndex.shared.hiddenIDs.compactMap { PhotoIndex.shared.item($0) }.filter { inPhotos($0) && !($0.isLocal && RestoreOriginals.shared.concealed($0.entryID)) }
+    }
     private static func inPhotos(_ it: CatalogItem) -> Bool { it.isLocal || it.standIn != nil }
     private static func due(_ list: [CatalogItem], auto: Bool) -> [CatalogItem] {
         guard auto, let tried = UserDefaults.standard.object(forKey: "hidden.slowAt") as? Date, Date().timeIntervalSince(tried) < retryAfter else { return list }
@@ -206,6 +210,8 @@ enum PrivateHide {
     }
 
     private static func finish(_ items: [CatalogItem]) async -> Report {
+        // (hidden in the app at once; what is in Photos goes into Apple's Hidden album with the restore)
+        guard !RestoreOriginals.shared.active else { return Report(waiting: items.filter(inPhotos).count) }
         // one at a time: Hidden opened while a hide is still uploading would ask iOS for the same photos twice
         while finishing { try? await Task.sleep(for: .milliseconds(200)); if Task.isCancelled { return Report(waiting: items.count) } }
         finishing = true
@@ -660,6 +666,7 @@ enum PrivateHide {
         let index = PhotoIndex.shared
         let items = ids.compactMap { index.item($0) }
         let mates = burstMates(of: items)
+        RestoreOriginals.shared.unhidden(items.flatMap { [$0.entryID].compactMap { $0 } + (Ledger.shared.record(asset: $0.asset.id)?.entries ?? []) })
         Ledger.shared.together {
             for id in mates where Ledger.shared.extra(id).hidden == true { Ledger.shared.setHidden(id, false) }
             for it in items {
@@ -722,10 +729,11 @@ enum PrivateHide {
     /// "Save to Device": the original of a freed photo, or of one that is in Drime only, into Photos, where it stays.
     /// nil: not possible now, nothing has changed. false: without its edit for the moment.
     /// `unknown`: it never was on this iPhone, so its files know better when and where it was taken.
-    static func bring(back r: BackupRecord, unknown: Bool) async -> Bool? {
+    /// `conceal` (Restore Originals): into Apple's Hidden album, in the same step in which it is made.
+    static func bring(back r: BackupRecord, unknown: Bool, conceal: Bool = false) async -> Bool? {
         guard returning.insert(r.localID).inserted else { return nil }
         defer { returning.remove(r.localID) }
-        return await putBack(r, keep: true, unknown: unknown)
+        return await putBack(r, keep: true, unknown: unknown, conceal: conceal)
     }
 
     /// The photo back into Photos, made from all its files, with date, place, favorite and albums as before; a burst with
@@ -734,7 +742,9 @@ enum PrivateHide {
     /// nil: not put back. false: put back, but iOS did not take the edit; it is tried again (`retryEdits`).
     /// `keep` (Save to Device): Free Up Space leaves it alone for a while. An edited video or Live Photo comes back also
     /// where Drime has only the result of the edit; a Live Photo then shows the edited still, and Revert brings the motion back.
-    private static func putBack(_ r: BackupRecord, keep: Bool = false, unknown: Bool = false) async -> Bool? {
+    /// `conceal`: a locked Hidden album can't be read, so nothing may be left to do on the photo afterwards. An edit Photos does
+    /// not take with the photo becomes a hidden photo of its own beside it.
+    private static func putBack(_ r: BackupRecord, keep: Bool = false, unknown: Bool = false, conceal: Bool = false) async -> Bool? {
         guard let s = r.snapshot else { return nil }
         let wasHidden = Ledger.shared.isHidden(r)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("original-\(UUID().uuidString)", isDirectory: true)
@@ -745,7 +755,7 @@ enum PrivateHide {
         let files = r.files ?? []
 
         // everything from Drime first: nothing is made of half a photo
-        guard case .file(let main) = await PhotoParts.fetch(r.entryHash, sha: sha(r.entryID), name: name, in: dir) else { return nil }
+        guard case .file(let main) = await PhotoParts.fetch(r.entryHash, sha: sha(r.entryID), name: name, in: dir, size: keep ? r.size : nil) else { return nil }
         var photo = PhotoParts.Made(files: [(s.isVideo ? PhotoFile.Kind.video : PhotoFile.Kind.photo, main, name)],
                                     about: PhotoFrame(date: s.date, latitude: s.latitude, longitude: s.longitude, favorite: s.favorite, albums: s.albums))
         if unknown {
@@ -779,6 +789,7 @@ enum PrivateHide {
             else { made[0].files.removeAll { PhotoFile.edits.contains($0.type) } }
         }
         if let ids = r.burstIDs { await PhotoParts.renew(made, from: ids) }
+        if conceal { for n in made.indices { made[n].hidden = true } }
         let numbers = made.indices.filter { n in made[n].files.contains { $0.type == PhotoFile.Kind.photo || $0.type == PhotoFile.Kind.video } }
         // A large video takes minutes to arrive. Hidden (again), back already or deleted meanwhile: it must not appear in Photos.
         // (One that was in Drime only has no record yet.)
@@ -793,7 +804,7 @@ enum PrivateHide {
         // caller would add a compressed copy beside it.
         var frame = 0, lid = lids[0]
         var found = PhotoParts.photo(lid)
-        for _ in 0..<10 where found == nil || (lids.count > 1 && !lids.contains { PhotoParts.photo($0)?.representsBurst == true }) {
+        for _ in 0..<10 where !conceal && (found == nil || (lids.count > 1 && !lids.contains { PhotoParts.photo($0)?.representsBurst == true })) {
             await Task { try? await Task.sleep(for: .milliseconds(300)) }.value   // also when cancelled: it is made already
             found = PhotoParts.photo(lid)
         }
@@ -802,7 +813,11 @@ enum PrivateHide {
             frame = numbers[n]; lid = lids[n]; found = PhotoParts.photo(lid)
         }
         var editDone = true
-        if let rendition, !withEdit {
+        if let rendition, !withEdit, conceal {
+            var second = made[0]
+            second.files = [(s.isVideo ? PhotoFile.Kind.video : PhotoFile.Kind.photo, rendition, "IMG_E" + rendition.lastPathComponent)]
+            editDone = await PhotoParts.make([second], edit: false) != nil
+        } else if let rendition, !withEdit {
             editDone = false
             for attempt in 0..<3 where !editDone {
                 if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }

@@ -16,6 +16,7 @@ final class DrimeConnection {
 
     /// Once at launch, before anything talks to Drime.
     static func install() {
+        _ = BackupPlace.shared   // tells `DrimeAPI` which workspaces the backup is in
         _ = shared   // knows how it stood, so that a sign-in ending later is noticed as news
         let oauth = DrimeAPI.shared.oauth
         oauth.hold = {

@@ -1,17 +1,17 @@
 # Photos regression walkthrough
 
-Every branch push runs [Simulator smoke test](https://github.com/saurabhhbansal/fotos/actions/workflows/smoke.yml) on a fresh iOS 26 iPhone simulator. To repeat a run, choose **Run workflow** on GitHub or run the following from a checkout with GitHub CLI.
+Every branch push that changes the app runs [Simulator tests](https://github.com/saurabhhbansal/fotos/actions/workflows/smoke.yml) on a fresh iOS 26 iPhone simulator. To repeat a run, choose **Run workflow** on GitHub or run the following from a checkout with GitHub CLI.
 
 ```sh
 gh workflow run smoke.yml --ref "$(git branch --show-current)"
 gh run list --workflow smoke.yml --limit 3
 gh run watch RUN_ID --exit-status
-gh run download RUN_ID --dir /tmp/photostest-RUN_ID
+gh run download RUN_ID --pattern 'simulator-walkthrough-*' --dir /tmp/photostest-RUN_ID
 ```
 
 Run in dark mode with seeded media only. The test waits for the system prompt before granting access to the disposable simulator library. Check first-launch permission prompts separately on a device. The simulator imports a 15-second portrait clip with a clock, colored end bands and a quiet audio track. A tall PNG goes into the Drime originals cache without being imported into Photos. Simulated cloud items, private album unlocks and the two-item Trash fixture are confined to debug simulator launches. No Drime account is used in the simulator.
 
-CI keeps screenshots and a summary for 14 days. If available, review `selection.mp4` for the glass button transition and any overlap with the tabs. The Print screenshots step also includes compressed JPEGs. On failure, inspect the first failing assertion and the preceding screenshot before retrying.
+CI keeps screenshots and a summary for 14 days. If available, review `selection.mp4` for the glass button transition and any overlap with the tabs. The Print screenshots step also includes compressed JPEGs. On failure, read the summary page of the run first: it says whether it was the app, a check or the test machine (see HANDOVER, CI). Then look at the first failing assertion and the screenshot before it.
 
 ## Checks for every iteration
 

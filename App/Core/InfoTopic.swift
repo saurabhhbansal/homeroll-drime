@@ -2,8 +2,8 @@ import SwiftUI
 
 /// What a setting does, in a few short points. One case per ⓘ in the settings.
 enum InfoTopic: String, CaseIterable, Identifiable {
-    case backup, continueInBackground, notifications, activity
-    case drimeStorage, clips, optimize, freeUp, previews
+    case backup, backupFolder, continueInBackground, notifications, activity
+    case drimeStorage, clips, optimize, freeUp, previews, restore
     case search, people, startOver
     case assistants, onThisPhone, ownServer, allowChanges, sharePeople, shareLocations, shareOriginals, photoEditing
     case autoplay, original, log
@@ -16,6 +16,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .backup: "Back Up Photos"
+        case .backupFolder: "Sort into Folders"
         case .continueInBackground: "Continue in Background"
         case .notifications: "Notifications"
         case .activity: "Recent Activity"
@@ -24,6 +25,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
         case .optimize: "Optimize iPhone Storage"
         case .freeUp: "Free Up Space"
         case .previews: "Offline Previews"
+        case .restore: "Restore Originals"
         case .search: "Search in Photos"
         case .people: "People"
         case .startOver: "Start People Over"
@@ -47,6 +49,10 @@ enum InfoTopic: String, CaseIterable, Identifiable {
             Point("icloud.and.arrow.up", "Copies every photo and video to your Drime in full quality."),
             Point("iphone", "Nothing is removed from this iPhone."),
             Point("moon.zzz", "Runs by itself while the app is open, and at night when iOS allows it.")]
+        case .backupFolder: [
+            Point("rectangle.stack", "By Album makes one folder per album. Photos in no album go next to them."),
+            Point("calendar", "By Month makes folders like 2026/09, as “Organize by month” in Drime’s app does."),
+            Point("folder", "This counts for new photos. What is in Drime already stays where it is and in your library.")]
         case .continueInBackground: [
             Point("lock.iphone", "The check for new photos and the backup go on after you leave the app. iOS shows the progress on the Lock Screen, where you can stop it."),
             Point("battery.25percent", "Low Power Mode pauses it."),
@@ -76,6 +82,11 @@ enum InfoTopic: String, CaseIterable, Identifiable {
         case .previews: [
             Point("wifi.slash", "Keeps small pictures of photos that are only in Drime, so you can browse without a connection."),
             Point("wand.and.sparkles", "The app loads them and keeps them small by itself.")]
+        case .restore: [
+            Point("arrow.down.circle", "Brings back every original this app moved out of Photos, if you want to leave the app or change phones."),
+            Point("checkmark.circle", "Each one is compared with Drime before its small copy goes."),
+            Point("eye.slash", "Hidden photos go into Apple’s Hidden album."),
+            Point("icloud", "Nothing is deleted in Drime.")]
         case .search: [
             Point("text.magnifyingglass", "Finds things, places, pets and text in your photos."),
             Point("lock.iphone", "Your photos are looked at on this iPhone only. A copy of the results goes to your Drime, for your other devices."),

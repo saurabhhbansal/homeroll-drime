@@ -36,7 +36,7 @@ final class ImmichClient: @unchecked Sendable {
         Task { @MainActor in
             BackupEngine.shared.cancel()
             AgentCenter.signedOut()
-            Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); AlbumSync.shared.forget(); PhotoIndex.shared.rebuild()
+            Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); RestoreOriginals.shared.forget(); AlbumSync.shared.forget(); PhotoIndex.shared.rebuild()
         }
     }
 
@@ -58,9 +58,9 @@ final class ImmichClient: @unchecked Sendable {
 
     @discardableResult
     func raw(_ path: String, query: [String: String] = [:], method: String = "GET",
-             body: Data? = nil, auth: Bool = true) async throws -> Data {
+             body: Data? = nil, auth: Bool = true, atOnce: Bool = false) async throws -> Data {
         do {
-            return try await LocalServer.shared.handle(path, query: query, method: method, body: body)
+            return try await LocalServer.shared.handle(path, query: query, method: method, body: body, atOnce: atOnce)
         } catch let e as LocalServer.Failure {
             throw APIError.http(0, e.localizedDescription)
         }
@@ -70,8 +70,11 @@ final class ImmichClient: @unchecked Sendable {
 
     // MARK: Timeline
 
-    func bucketsData() async throws -> Data { try await raw("timeline/buckets") }
-    func bucketData(_ b: String) async throws -> Data { try await raw("timeline/bucket", query: ["timeBucket": b]) }
+    /// `atOnce`: nothing is shown yet, see `LocalServer.handle`
+    func bucketsData(atOnce: Bool = false) async throws -> Data { try await raw("timeline/buckets", atOnce: atOnce) }
+    func bucketData(_ b: String, atOnce: Bool = false) async throws -> Data {
+        try await raw("timeline/bucket", query: ["timeBucket": b], atOnce: atOnce)
+    }
     /// Decode off the main thread (2 000 items ≈ 20 ms).
     nonisolated static func decodeBucket(_ d: Data) -> [Asset]? {
         (try? JSONDecoder().decode(BucketColumns.self, from: d))?.assets().sorted { $0.date < $1.date }
@@ -105,7 +108,7 @@ final class ImmichClient: @unchecked Sendable {
     func updateSharedLink(_ id: String, options o: ShareLinkOptions, hadSlug: Bool) async throws { throw APIError.badURL }
     func deleteSharedLink(_ id: String) async throws { throw APIError.badURL }
 
-    func suggestions(_ type: String) async throws -> [String] { [] }
+    func suggestions(_ type: String) async throws -> [String] { try await request("search/suggestions", query: ["type": type]) }
     func sharedAlbumIDs() async -> Set<String> { [] }
     func activities(album: String, asset: String) async throws -> [ActivityDTO] { [] }
     func addActivity(album: String, asset: String, comment: String?) async throws -> ActivityDTO { throw APIError.badURL }
@@ -122,7 +125,7 @@ final class ImmichClient: @unchecked Sendable {
     func mergePeople(into id: String, _ others: [String]) async throws {
         try await raw("people/\(id)/merge", method: "POST", body: json(["ids": others]))
     }
-    func cities() async throws -> [AssetDTO] { [] }
+    func cities() async throws -> [AssetDTO] { try await request("search/cities") }
     func me() async throws -> UserDTO { try await request("users/me") }
 
     func statistics() async -> (images: Int, videos: Int)? {
@@ -276,7 +279,7 @@ final class ImmichClient: @unchecked Sendable {
         return UploadResult(id: id, status: "created")
     }
 
-    func duplicates() async throws -> [DuplicateGroupDTO] { [] }
+    func duplicates() async throws -> [DuplicateGroupDTO] { try await request("duplicates") }
     func resolveDuplicate(_ g: DuplicateGroupDTO, keep: [String]) async throws {
         let trash = g.assets.map(\.id).filter { !keep.contains($0) }
         try await raw("duplicates/resolve", method: "POST",

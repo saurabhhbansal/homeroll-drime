@@ -7,33 +7,10 @@ struct AboutPage: View {
 
     var body: some View {
         List {
-            Section {
-                VStack(spacing: 4) {
-                    Text(verbatim: "Fotos").font(.system(size: 34, weight: .bold))
-                    if let newer = update.newer {
-                        Text(verbatim: "Version \(AppInfo.version) – \(newer.name) is available").foregroundStyle(.red)
-                    } else {
-                        Text(verbatim: "Version \(AppInfo.version) (\(AppInfo.build))").foregroundStyle(.secondary)
-                    }
-                    if let u = AgentConfig.url(AppInfo.author) {
-                        Link(destination: u) { Text(verbatim: "by Saurabh Bansal") }.padding(.top, 2)
-                            .accessibilityIdentifier("about.author")
-                    }
-                }
-                .font(.subheadline)
-                .frame(maxWidth: .infinity)
-            }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-
-            Section {
-                HStack(spacing: 12) {
-                    big("Support", "heart.fill", .pink, AgentConfig.donate, "settings.support")
-                    big("Star on GitHub", "star.fill", .yellow, AppInfo.repo, "about.star")
-                }
-            }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
+            Section { header }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
 
             Section {
                 NavigationLink("What’s New") { WhatsNewPage() }.accessibilityIdentifier("account.news")
@@ -45,6 +22,11 @@ struct AboutPage: View {
                     InfoButton(topic: .log)
                     Spacer(minLength: 0)
                 }
+                if let u = AgentConfig.url(AppInfo.author) {
+                    Link(destination: u) { LabeledContent("Developer") { Text(verbatim: "Saurabh Bansal").foregroundStyle(Color.secondary) } }
+                        .foregroundStyle(Color.primary)
+                        .accessibilityIdentifier("about.author")
+                }
             } footer: {
                 Text("Free and open source (GPL-3.0). Inspired by HomeRoll, and built on parts of its code. Not affiliated with Apple or Drime.")
             }
@@ -55,17 +37,52 @@ struct AboutPage: View {
         .task { log = await ProblemReport.make() }
     }
 
-    /// Two of them in one row
-    @ViewBuilder private func big(_ title: LocalizedStringKey, _ icon: String, _ color: Color, _ address: String, _ id: String) -> some View {
+    /// Laid out like the head of the menu (`AccountSheet.header`): the picture 90 pt, the name 28 pt bold, below it what is smaller
+    private var header: some View {
+        VStack(spacing: 0) {
+            Image("FotosIcon").resizable().scaledToFit().frame(width: 90, height: 90).accessibilityHidden(true)
+            Text(verbatim: "Fotos").font(.system(size: 28, weight: .bold)).padding(.top, 14)
+            Group {
+                if let newer = update.newer {
+                    Text(verbatim: "Version \(AppInfo.version) – \(newer.name) is available").foregroundStyle(.red)
+                } else {
+                    Text(verbatim: "Version \(AppInfo.version) (\(AppInfo.build))").foregroundStyle(.secondary)
+                }
+            }
+            .font(.subheadline).padding(.top, 5)
+            GlassEffectContainer(spacing: 12) {
+                HStack(spacing: 12) {
+                    glass("Support", AgentConfig.donate, "settings.support") {
+                        Image(systemName: "heart.fill").foregroundStyle(Self.green)
+                    }
+                    glass("GitHub", AppInfo.repo, "about.star") {
+                        Image("GitHubMark").resizable().scaledToFit().frame(width: 20, height: 20)
+                    }
+                    .accessibilityLabel("Star on GitHub")
+                }
+            }
+            .frame(maxWidth: 420)
+            .padding(.top, 20)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 8)
+    }
+
+    /// The green of the heart on the website, there also in two shades: #1A8A34 on white, #58D271 on black
+    private static let green = Color(uiColor: UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor(red: 88 / 255, green: 210 / 255, blue: 113 / 255, alpha: 1)
+                                      : UIColor(red: 26 / 255, green: 138 / 255, blue: 52 / 255, alpha: 1)
+    })
+
+    /// One of the two buttons in a row, in the system's glass
+    @ViewBuilder private func glass(_ title: LocalizedStringKey, _ address: String, _ id: String, @ViewBuilder icon: () -> some View) -> some View {
         if let u = AgentConfig.url(address) {
             Link(destination: u) {
-                Label { Text(title).foregroundStyle(Color.primary) } icon: { Image(systemName: icon).foregroundStyle(color) }
-                    .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(Color(.secondarySystemGroupedBackground), in: .capsule)
-                    .contentShape(.capsule)
+                Label { Text(title) } icon: { icon() }
+                    .font(.headline).foregroundStyle(Color.primary).lineLimit(1)
+                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large)
             .accessibilityIdentifier(id)
         }
     }

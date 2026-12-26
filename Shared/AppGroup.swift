@@ -38,7 +38,7 @@ enum AppGroup {
     /// `server`: Drime API base; `folder`: where shared files go ("Camera uploads/<iPhone>/Shared").
     /// `expires` (seconds since 1970): a token of "Sign in with Drime"; nil: an access token, which does not run out.
     /// `account`: whose it is, for files that are left to the app (`ShareInbox`).
-    struct Access: Codable { let server: String; let token: String; var folder: String? = nil; var expires: Double? = nil; var account: Int64? = nil }
+    struct Access: Codable { let server: String; let token: String; var folder: String? = nil; var expires: Double? = nil; var account: Int64? = nil; var workspace: Int64? = nil }
     private static var accessFile: URL? { container?.appendingPathComponent("zugang.json") }
 
     /// See `ShareInbox`

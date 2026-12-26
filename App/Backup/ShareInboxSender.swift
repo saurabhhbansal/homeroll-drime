@@ -56,7 +56,8 @@ final class ShareInboxSender {
         let mime = UTType(filenameExtension: (i.name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         func item(_ e: DrimeEntry, _ folder: String) -> CloudItem {
             CloudItem(entryID: e.id, hash: e.hash, name: e.name, size: size, fileHash: sha, parentID: e.parentId, folder: folder,
-                      mime: e.mime ?? mime, captured: nil, modified: taken, thumbnail: nil)
+                      mime: e.mime ?? mime, captured: nil, modified: taken, thumbnail: nil,
+                      workspace: e.workspaceId == 0 ? nil : e.workspaceId)
         }
         if let e = try await api.existing(sha256: sha) {
             // known already with its real folder and dates: leave that as it is
@@ -66,9 +67,9 @@ final class ShareInboxSender {
         // Small ones go over mobile data too, as they did from the extension.
         if big, BackupEngine.shared.wifiOnly, !Connectivity.shared.previewNetworkOK { return nil }
         var folder: DrimeEntry?
-        for part in i.folder.split(separator: "/") { folder = try await api.folder(named: String(part), in: folder) }
+        for part in i.folder.split(separator: "/") { folder = try await api.folder(named: String(part), in: folder, workspace: i.workspace ?? 0) }
         guard let folder else { throw DrimeError.invalidResponse }
-        let u = DrimeAPI.Upload(file: file, name: i.name, size: size, mime: mime, parentID: folder.id, sha256: sha, lastModified: i.created)
+        let u = DrimeAPI.Upload(file: file, name: i.name, size: size, mime: mime, parentID: folder.id, sha256: sha, lastModified: i.created, workspace: i.workspace ?? 0)
         if big { return item(try await api.multipartUpload(u) { _ in }, i.folder) }
         let body = FileManager.default.temporaryDirectory.appendingPathComponent("shared-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: body) }

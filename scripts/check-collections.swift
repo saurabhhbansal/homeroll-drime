@@ -1,6 +1,6 @@
 import Foundation
 
-// Compile alongside App/Collections/SectionOrder.swift. Runs without a simulator.
+// Compile alongside App/Collections/SectionOrder.swift and FeaturedRules.swift. Runs without a simulator.
 @main
 enum CheckCollections {
     static func main() {
@@ -20,7 +20,34 @@ enum CheckCollections {
             let out = SectionOrder.merge(all, shown: shown)
             expect(out.sorted() == known && out.filter(shown.contains) == shown, "random move")
         }
+        featured()
         print("Passed collections checks")
+    }
+
+    /// The page of Featured Photos
+    static func featured() {
+        func photos(_ n: Int, apart: Double, favorite: (Int) -> Bool = { _ in false }) -> [FeaturedRules.Photo] {
+            (0..<n).map { .init(id: "p\($0)", date: Date(timeIntervalSince1970: Double($0) * apart), favorite: favorite($0)) }
+        }
+        func pick(_ l: [FeaturedRules.Photo], _ max: Int, _ seed: String = "2026-12-26") -> [String] { FeaturedRules.pick(l, max: max, seed: seed) }
+        let many = photos(5000, apart: 3600)
+        let a = pick(many, 200)
+        expect(a.count == 200 && Set(a).count == 200, "a full page, nothing twice")
+        expect(a == pick(many.shuffled(), 200), "the same photos all day")
+        expect(Set(a).intersection(pick(many, 200, "2026-12-27")).count < 60, "others the next day")
+        expect(Set(a).subtracting(pick(many.filter { $0.id != a[0] }, 200)) == [a[0]], "a deleted photo changes nothing else")
+        let thirds = a.compactMap { Int($0.dropFirst()) }.reduce(into: [0, 0, 0]) { $0[$1 * 3 / 5000] += 1 }
+        expect(thirds.allSatisfy { $0 > 30 }, "from the whole library")
+        // favourites: half of the places, more only when there is nothing else
+        let some = photos(5000, apart: 3600) { $0 < 1000 }
+        expect(pick(some, 200).filter { Int($0.dropFirst())! < 1000 }.count == 100, "half favourites")
+        expect(pick(photos(500, apart: 3600) { _ in true }, 200).count == 200, "only favourites")
+        // bursts: one of each; a small library shows the others too
+        expect(pick(photos(5000, apart: 1), 200).count == 112, "one photo in 45 seconds")
+        expect(pick(photos(36, apart: 0), 200).count == 30 && pick(photos(5, apart: 0), 200).count == 5, "small library")
+        expect(pick(photos(36, apart: 0), 4).count == 4 && pick(many, 0).isEmpty && pick([], 200).isEmpty, "limits")
+        expect(!FeaturedRules.isTextHeavy("") && !FeaturedRules.isTextHeavy("STOP\nExit 5"), "a sign")
+        expect(FeaturedRules.isTextHeavy("a\nb\nc\nd\ne\nf") && FeaturedRules.isTextHeavy(String(repeating: "x", count: 80)), "a letter")
     }
 
     static func expect(_ ok: Bool, _ what: String, line: Int = #line) {

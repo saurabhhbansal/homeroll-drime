@@ -1,31 +1,124 @@
-name: Simulator smoke test
+name: Simulator tests
+# One build, tested on several Macs at the same time:
+#   checks       rules and pictures that need no simulator (minutes)
+#   walkthrough  a person's way through the app (UITests/SmokeTests.swift)
+#   tests        the other pages, and the app used fast, interrupted and at random (WorkTests, SyncedHiddenTests, StressTests)
+# How a run went, and whether a failure is the app's, the test's or the Mac's: scripts/test-report.py, on the summary page of the run.
 on:
   push:
     branches: ["**"]
+    # what cannot change the app; worker/test/fixture is compared with what the app writes
+    paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**", "worker/test/fixture/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
+
+# a newer push makes the run of the one before pointless
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  # on a Mac of its own: it plays films in real time, which the walkthrough should not have to share
-  streaming:
+  # The same files that have passed once pass again: a merge to main brings nothing new. "Run workflow" always tests.
+  needed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: scripts/tested-already.sh smoke.yml
+
+  checks:
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Check viewer geometry
+        run: |
+          swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift App/Viewer/CaptionLines.swift scripts/check-viewer.swift -o /tmp/check-viewer
+          /tmp/check-viewer
+          swiftc -O -parse-as-library App/Intelligence/AppleGroups.swift App/Drime/CaptionMerge.swift scripts/check-people-groups.swift -o /tmp/check-people-groups && /tmp/check-people-groups
+          python3 scripts/check-english.py
+          python3 scripts/ipad-words.py --check
+          python3 scripts/check-whats-new.py
+          swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
+          swiftc -parse-as-library App/Sharing/AlbumSyncRules.swift scripts/check-album-sync.swift -o /tmp/check-album-sync && /tmp/check-album-sync
+          swiftc -parse-as-library App/Sharing/AlbumPostRules.swift scripts/check-album-post.swift -o /tmp/check-album-post && /tmp/check-album-post
+          swiftc -parse-as-library App/Backup/RestoreRules.swift scripts/check-restore.swift -o /tmp/check-restore && /tmp/check-restore
+      - name: Check backup and preview rules
+        run: |
+          swiftc App/Backup/BackupRules.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
+          /tmp/check-backup
+          swiftc -parse-as-library App/Core/LogText.swift scripts/check-log.swift -o /tmp/check-log && /tmp/check-log
+          swiftc -parse-as-library App/Core/AppVersion.swift scripts/check-version.swift -o /tmp/check-version && /tmp/check-version
+          swiftc App/Drime/CatalogRules.swift scripts/check-catalog.swift -o /tmp/check-catalog && /tmp/check-catalog
+          swiftc App/Drime/OAuthCore.swift App/Login/OAuthLoopback.swift Shared/ShareInbox.swift scripts/check-oauth.swift -o /tmp/check-oauth && /tmp/check-oauth
+          swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift -o /tmp/check-editor && /tmp/check-editor
+          swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/MagicBrush.swift scripts/check-ai.swift -o /tmp/check-ai && /tmp/check-ai
+      - name: Check names of places
+        run: |
+          swiftc -O -parse-as-library App/Drime/PlaceNames.swift scripts/check-places.swift -o /tmp/check-places && /tmp/check-places Resources/places.bin
+          swiftc -O -parse-as-library App/Collections/TripRules.swift scripts/check-trips.swift -o /tmp/check-trips && /tmp/check-trips
+      - name: Check editor pictures
+        run: |
+          # PencilKit now and then saves settings under the program's identifier and stops where there is none: hence the Info.plist
+          swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift App/Editor/AIEdit.swift App/Editor/AIPatches.swift App/Editor/EditRenderer.swift App/Editor/HDREdit.swift App/Viewer/HDRPhoto.swift scripts/check-editor.swift -o /tmp/check-editor-pictures \
+            -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker scripts/check-editor.plist
+          # what Auto makes of real photos, to look at: before, Apple's own enhancement, ours
+          mkdir -p /tmp/auto
+          for f in lena messi5 fruits home building butterfly aero1; do curl -fsSL --retry 3 -o /tmp/auto/$f.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/$f.jpg || true; done
+          AUTO_SAMPLES=/tmp/auto /tmp/check-editor-pictures
+          swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/MagicBrush.swift App/Editor/AIPatches.swift scripts/check-ai.swift -o /tmp/check-ai-pictures
+          /tmp/check-ai-pictures
+          swiftc -parse-as-library App/Viewer/HDRPhoto.swift scripts/check-hdr.swift -o /tmp/check-hdr && /tmp/check-hdr
+          swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial
+          /tmp/check-spatial
+          swiftc -parse-as-library App/Drime/AppFolder.swift scripts/check-app-folder.swift -o /tmp/check-app-folder && /tmp/check-app-folder
+          swiftc -parse-as-library App/Drime/BackupLocation.swift scripts/check-location.swift -o /tmp/check-location && /tmp/check-location
+          swiftc App/Collections/SectionOrder.swift App/Collections/FeaturedRules.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
+          swiftc -parse-as-library App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
+          # the Worker's tests read files made by this exporter (worker/test/fixture): are they still what it writes?
+          /tmp/check-mcp export /tmp/fixture
+          python3 -c "import json,os,sys;r=lambda d:{f:json.load(open(d+'/'+f)) for f in os.listdir(d)};sys.exit(0 if r('/tmp/fixture')==r('worker/test/fixture') else 'worker/test/fixture is out of date: run check-mcp export worker/test/fixture')"
+      - name: Why a check crashed
+        if: failure()
+        run: |
+          sleep 15
+          python3 scripts/crash-thread.py ~/Library/Logs/DiagnosticReports/check-*.ips || true
+      # last and alone: it plays films in real time
       - name: Check streaming in pieces (slow and broken connections, a real player)
         run: |
           swiftc App/Drime/RemoteFile.swift App/Drime/DrimeAPI.swift App/Drime/OAuthCore.swift scripts/check-stream.swift -parse-as-library -o /tmp/check-stream
           /tmp/check-stream
+      - name: Save Auto's pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: auto-${{ github.run_number }}
+          path: /tmp/auto/auto-*.jpg
+          if-no-files-found: ignore
+          retention-days: 14
 
-  simulator:
+  build:
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
     runs-on: macos-26
-    timeout-minutes: 62
+    timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
     steps:
@@ -67,91 +160,87 @@ jobs:
         run: scripts/clip-model.sh || echo "::warning::MobileCLIP not fetched – natural-language search stays off in this build"
       - name: Face model (SFace → Core ML)
         run: scripts/face-model.sh || echo "::warning::face model not built – People stays off in this build"
-      - name: Check viewer geometry
+      - name: Make the sample photos
         run: |
-          swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift App/Viewer/CaptionLines.swift scripts/check-viewer.swift -o /tmp/check-viewer
-          /tmp/check-viewer
-          swiftc -O -parse-as-library App/Intelligence/AppleGroups.swift App/Drime/CaptionMerge.swift scripts/check-people-groups.swift -o /tmp/check-people-groups && /tmp/check-people-groups
-          python3 scripts/check-english.py
-          python3 scripts/ipad-words.py --check
-          python3 scripts/check-whats-new.py
-          swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
-          swiftc -parse-as-library App/Sharing/AlbumSyncRules.swift scripts/check-album-sync.swift -o /tmp/check-album-sync && /tmp/check-album-sync
-      - name: Check backup and preview rules
-        run: |
-          swiftc App/Backup/BackupRules.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
-          /tmp/check-backup
-          swiftc -parse-as-library App/Core/LogText.swift scripts/check-log.swift -o /tmp/check-log && /tmp/check-log
-          swiftc -parse-as-library App/Core/AppVersion.swift scripts/check-version.swift -o /tmp/check-version && /tmp/check-version
-          swiftc App/Drime/CatalogRules.swift scripts/check-catalog.swift -o /tmp/check-catalog && /tmp/check-catalog
-          swiftc App/Drime/OAuthCore.swift App/Login/OAuthLoopback.swift Shared/ShareInbox.swift scripts/check-oauth.swift -o /tmp/check-oauth && /tmp/check-oauth
-          swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift -o /tmp/check-editor && /tmp/check-editor
-          swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/MagicBrush.swift scripts/check-ai.swift -o /tmp/check-ai && /tmp/check-ai
-      - name: Check editor pictures
-        run: |
-          # PencilKit now and then saves settings under the program's identifier and stops where there is none: hence the Info.plist
-          swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift App/Editor/AIEdit.swift App/Editor/AIPatches.swift App/Editor/EditRenderer.swift scripts/check-editor.swift -o /tmp/check-editor-pictures \
-            -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker scripts/check-editor.plist
-          /tmp/check-editor-pictures
-          swiftc -D RENDER App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/MagicBrush.swift App/Editor/AIPatches.swift scripts/check-ai.swift -o /tmp/check-ai-pictures
-          /tmp/check-ai-pictures
-          swiftc -parse-as-library App/Viewer/HDRPhoto.swift scripts/check-hdr.swift -o /tmp/check-hdr && /tmp/check-hdr
-          swiftc -O App/Viewer/SpatialFill.swift scripts/check-spatial.swift -o /tmp/check-spatial
-          /tmp/check-spatial
-          swiftc -parse-as-library App/Drime/AppFolder.swift scripts/check-app-folder.swift -o /tmp/check-app-folder && /tmp/check-app-folder
-          swiftc App/Collections/SectionOrder.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
-          swiftc -parse-as-library App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
-          # the Worker's tests read files made by this exporter (worker/test/fixture): are they still what it writes?
-          /tmp/check-mcp export /tmp/fixture
-          python3 -c "import json,os,sys;r=lambda d:{f:json.load(open(d+'/'+f)) for f in os.listdir(d)};sys.exit(0 if r('/tmp/fixture')==r('worker/test/fixture') else 'worker/test/fixture is out of date: run check-mcp export worker/test/fixture')"
-      - name: Why a check crashed
-        if: failure()
-        run: |
-          sleep 15
-          python3 scripts/crash-thread.py ~/Library/Logs/DiagnosticReports/check-*.ips || true
-
-      - name: Generate project
-        run: |
-          brew install xcodegen
-          xcodegen generate -q
-      - name: Boot an iOS 26 iPhone
-        run: |
-          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | first | .udid')
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl ui "$UDID" appearance dark
-          echo "UDID=$UDID" >> "$GITHUB_ENV"
-      - name: Seed photos and portrait recording
-        run: |
-          mkdir -p media
-          # Enough rows to exercise the expanded and collapsed library bars.
-          for i in $(seq 1 36); do
-            sips -s format jpeg -Z $((400 + i * 37)) Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out media/p$i.jpg >/dev/null
-            [ $((i % 3)) = 0 ] && sips -r 90 media/p$i.jpg >/dev/null
-          done
+          # few: the walkthrough; enough rows to exercise the expanded and collapsed library bars. many: the stress tests.
+          mkdir -p media/few media/many
+          export ICON=Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          few() { f=media/few/p$1.jpg; sips -s format jpeg -Z $((400 + $1 * 37)) "$ICON" --out $f; if [ $(($1 % 3)) = 0 ]; then sips -r 90 $f; fi; }
+          many() {
+            f=media/many/p$1.jpg; sips -s format jpeg -Z $((300 + $1 * 5)) "$ICON" --out $f
+            if [ $(($1 % 3)) = 0 ]; then sips -r 90 $f; fi
+            if [ $(($1 % 7)) = 0 ]; then sips -c 300 $((300 + $1 % 200)) $f; fi
+          }
+          export -f few many
+          seq 1 36 | xargs -P 4 -I{} bash -ec 'few {}' >/dev/null
+          seq 1 199 | xargs -P 4 -I{} bash -ec 'many {}' >/dev/null
           # Faces for People (OpenCV's sample pictures): one portrait in four crops and sizes – People shows someone
           # from three photos on – and one football picture with someone else
           mkdir -p faces-src
           curl -fsSL --retry 3 -o faces-src/lena.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/lena.jpg || echo "::warning::face sample not fetched"
           curl -fsSL --retry 3 -o faces-src/messi5.jpg https://raw.githubusercontent.com/opencv/opencv/4.x/samples/data/messi5.jpg || true
           if [ -f faces-src/lena.jpg ]; then
-            sips -s format jpeg faces-src/lena.jpg --out media/face1.jpg >/dev/null
-            sips -s format jpeg -Z 400 faces-src/lena.jpg --out media/face2.jpg >/dev/null
-            sips -s format jpeg -c 440 440 faces-src/lena.jpg --out media/face3.jpg >/dev/null
-            sips -s format jpeg -c 470 400 faces-src/lena.jpg --out media/face4.jpg >/dev/null
-            sips -Z 720 media/face4.jpg >/dev/null
+            sips -s format jpeg faces-src/lena.jpg --out media/few/face1.jpg >/dev/null
+            sips -s format jpeg -Z 400 faces-src/lena.jpg --out media/few/face2.jpg >/dev/null
+            sips -s format jpeg -c 440 440 faces-src/lena.jpg --out media/few/face3.jpg >/dev/null
+            sips -s format jpeg -c 470 400 faces-src/lena.jpg --out media/few/face4.jpg >/dev/null
+            sips -Z 720 media/few/face4.jpg >/dev/null
           fi
-          [ -f faces-src/messi5.jpg ] && sips -s format jpeg faces-src/messi5.jpg --out media/face5.jpg >/dev/null
-          ls -la media
-          swift -DSAMPLES_ONLY VisionCheck/main.swift --samples media
-          # A cached cloud PNG with distinctive end bands, plus a local portrait video.
-          sips -p 2400 1100 --padColor 00C6E0 Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out /tmp/hr-tall.png >/dev/null
-          xcrun simctl addmedia "$UDID" media/*.jpg media/receipt.png scripts/fixtures/portrait.mp4
+          [ -f faces-src/messi5.jpg ] && sips -s format jpeg faces-src/messi5.jpg --out media/few/face5.jpg >/dev/null
+          swift scripts/place-photos.swift media/few      # home in Munich, a trip to Rome: Trips must show it
+          swift -DSAMPLES_ONLY VisionCheck/main.swift --samples media/few
+          cp media/few/receipt.png media/many/
+          cp scripts/fixtures/portrait.mp4 media/few/; cp scripts/fixtures/portrait.mp4 media/many/
+          # A cached cloud PNG with distinctive end bands
+          sips -p 2400 1100 --padColor 00C6E0 "$ICON" --out hr-tall.png >/dev/null
+          # The library is sorted by the files' times: one second apart, in this order, the same in every run
+          order() { t=$(($(date +%s) - 3600)); for f in "$@"; do t=$((t + 1)); touch -t "$(date -r $t +%Y%m%d%H%M.%S)" "$f"; done; }
+          order $(seq -f 'media/few/p%g.jpg' 1 36) $(ls media/few/face*.jpg) media/few/place*.jpg media/few/portrait.mp4 media/few/receipt.png
+          order $(seq -f 'media/many/p%g.jpg' 1 199) media/many/portrait.mp4 media/many/receipt.png
+          ls media/few | wc -l; ls media/many | wc -l
       - name: Build for the simulator
         run: |
+          brew install xcodegen
+          xcodegen generate -q
           xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug \
-            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath build-sim ARCHS=arm64 CODE_SIGNING_ALLOWED=NO \
             build-for-testing > compile.log 2>&1 || { grep -E 'error:|BUILD FAILED' compile.log | tail -60; exit 1; }
+          tar -cf - build-sim/Build/Products media hr-tall.png | gzip -1 > simulator-build.tar.gz
+          ls -lh simulator-build.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: simulator-build
+          path: simulator-build.tar.gz
+          compression-level: 0
+          retention-days: 1
+
+  # both wait for the checks as well (as long as the build): a broken rule used to keep five Macs busy for half an hour for nothing
+  walkthrough:
+    needs: [build, checks]
+    runs-on: macos-26
+    timeout-minutes: 55
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Start an iOS 26 iPhone meanwhile
+        run: |
+          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | first | .udid')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulator-build
+      - name: Unpack the app, fill the library
+        run: |
+          tar -xzf simulator-build.tar.gz && rm simulator-build.tar.gz
+          echo "XCTESTRUN=$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)" >> "$GITHUB_ENV"
+          mv hr-tall.png /tmp/
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl ui "$UDID" appearance dark
+          xcrun simctl addmedia "$UDID" media/few/*
       - name: Walk through the app
         # Keep time for screenshot upload even if a simulator service hangs.
         timeout-minutes: 42
@@ -217,23 +306,39 @@ jobs:
             done
           ) &
           result=0
-          xcodebuild -project Fotos.xcodeproj -scheme Fotos -configuration Debug \
-            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 1320 \
-            -only-testing:FotosUITests -skip-testing:FotosUITests/StressTests test-without-building >simulator.log 2>&1 || result=$?
+          walk() {
+            result=0
+            xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "platform=iOS Simulator,id=$UDID" \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 1320 \
+              -only-testing:FotosUITests/SmokeTests >simulator.log 2>&1 || result=$?
+          }
+          walk
+          # Its first steps need the untouched library, so a failure is not tried again. One exception: the simulator gave up (no start, no
+          # screenshot) before the library was even seen. Then once more on an erased one, or a person has to start 25 minutes again.
+          reports=(); for f in ~/Library/Logs/DiagnosticReports/*Fotos*; do [ -f "$f" ] && reports+=("$f"); done
+          if [ "$result" -ne 0 ] && [ ! -f /tmp/hr-shots/2-library.png ] && python3 scripts/test-report.py --only-machine "$result" simulator.log ${reports[@]+"${reports[@]}"}; then
+            echo "::warning::The simulator gave up at the start: once more on an erased one"
+            cp simulator.log simulator-first.log
+            xcrun simctl shutdown "$UDID" || true
+            xcrun simctl erase "$UDID"
+            xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl ui "$UDID" appearance dark
+            xcrun simctl addmedia "$UDID" media/few/*
+            walk
+            cp simulator-first.log /tmp/hr-shots/ || true
+          fi
           touch /tmp/hr-walkthrough-finished
           wait "$scrub" || echo "::warning::Scrubbing screenshot unavailable"
           wait "$clip" || echo "::warning::Selection clip unavailable"
           cp simulator.log /tmp/hr-shots/ || true
-          grep -E "error:|Test Case|failed|passed|\*\* TEST" simulator.log | tail -80 || true
           xcrun simctl spawn "$UDID" log show --last 40m --style compact --predicate 'subsystem == "org.homeroll.drime"' > app.log || true
           cp app.log /tmp/hr-shots/app-log.txt || true     # sample photos only; tells what the app did when a step took long
           echo "=====analysis and people log"; grep -E "analysis|people|face" app.log | tail -40 || true
           echo "=====app log"; tail -30 app.log || true
           if [ -f /tmp/hr-shots/freeze.txt ]; then echo "=====frozen app"; head -150 /tmp/hr-shots/freeze.txt; fi
-          ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep -i fotos && head -60 ~/Library/Logs/DiagnosticReports/*Fotos* || echo "no crash report"
-          if [ "$result" -ne 0 ]; then tail -60 simulator.log; exit "$result"; fi
-          grep -q 'Test Case .*testWalkthrough.* passed' simulator.log
+          reports=(); for f in ~/Library/Logs/DiagnosticReports/*Fotos*; do [ -f "$f" ] && reports+=("$f") && cp "$f" /tmp/hr-shots/; done
+          [ "$result" -eq 0 ] || tail -60 simulator.log
+          python3 scripts/test-report.py "$result" simulator.log ${reports[@]+"${reports[@]}"}
       - name: Show last simulator activity
         if: failure()
         run: tail -60 simulator.log || true
@@ -254,3 +359,79 @@ jobs:
             sips -s format jpeg -s formatOptions 40 -Z 520 "$f" --out "${f%.png}.jpg" >/dev/null
             echo "=====BEGIN $(basename "${f%.png}")"; base64 -i "${f%.png}.jpg" | tr -d '\n'; echo; echo "=====END"
           done
+
+  tests:
+    needs: [build, checks]
+    name: tests (${{ matrix.part }})
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # StressTests/testAFirstStart comes first everywhere (the names are sorted): it answers iOS' question for the photos and
+          # opens everything once, so that no other test meets a cold simulator.
+          # The parts take about as long as each other (seconds of every test: the summary page of a run); the longest one is what is waited for.
+          - part: pages
+            photos: few
+            tests: StressTests/testAFirstStart SyncedHiddenTests WorkTests
+          - part: library
+            photos: many
+            tests: StressTests/testAFirstStart StressTests/testLibrary StressTests/testOneBarAfterSelecting StressTests/testSwipesBack StressTests/testViewer StressTests/testAtRandom
+          - part: collections
+            photos: many
+            tests: StressTests/testAFirstStart StressTests/testCollections StressTests/testSearch StressTests/testOpensAtNewest StressTests/testHidingHundreds
+          - part: editor
+            photos: many
+            tests: StressTests/testAFirstStart StressTests/testPhotoEditor StressTests/testPortraitLive StressTests/testCustomizeAndBack StressTests/testEditorTools StressTests/testSavingEdits StressTests/testTools StressTests/testVideo
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Start an iOS 26 iPhone meanwhile
+        run: |
+          UDID=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | first | .udid')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+      - uses: actions/download-artifact@v4
+        with:
+          name: simulator-build
+      - name: Unpack the app, fill the library
+        run: |
+          tar -xzf simulator-build.tar.gz && rm simulator-build.tar.gz
+          echo "XCTESTRUN=$(ls "$PWD"/build-sim/Build/Products/*.xctestrun)" >> "$GITHUB_ENV"
+          mv hr-tall.png /tmp/
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl ui "$UDID" appearance dark
+          xcrun simctl addmedia "$UDID" media/${{ matrix.photos }}/*
+      - name: Test
+        timeout-minutes: 35
+        run: |
+          rm -rf /tmp/hr-stress-shots /tmp/hr-shots; mkdir -p /tmp/hr-stress-shots /tmp/hr-shots
+          only=(); for t in ${{ matrix.tests }}; do only+=("-only-testing:FotosUITests/$t"); done
+          # what the Mac is doing while the app's main thread stands still
+          python3 scripts/watch-hangs.py /tmp/hr-stress.json /tmp/hr-stress-shots & watcher=$!
+          result=0
+          # A test that fails is tried once more, by itself and at once: that tells a fault from a lost touch, without another run of
+          # everything. What passes only then is reported as UNSTABLE; a crash counts in any case.
+          xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "platform=iOS Simulator,id=$UDID" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 900 -retry-tests-on-failure -test-iterations 2 \
+            "${only[@]}" >stress.log 2>&1 || result=$?
+          kill $watcher || true
+          echo "=====summary"; cat /tmp/hr-stress-shots/summary.txt || true
+          xcrun simctl spawn "$UDID" log show --last 35m --style compact --predicate 'subsystem == "org.homeroll.drime"' > /tmp/hr-stress-shots/app-log.txt || true
+          cp stress.log /tmp/hr-stress-shots/ || true
+          reports=(); for f in ~/Library/Logs/DiagnosticReports/*Fotos*; do [ -f "$f" ] && reports+=("$f") && cp "$f" /tmp/hr-stress-shots/; done
+          [ "$result" -eq 0 ] || tail -40 stress.log
+          python3 scripts/test-report.py "$result" stress.log ${reports[@]+"${reports[@]}"}
+      - name: Save evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tests-${{ matrix.part }}-${{ github.run_number }}
+          path: |
+            /tmp/hr-stress-shots/
+            /tmp/hr-shots/
+          retention-days: 14

@@ -143,6 +143,7 @@ final class AlbumSync {
 
     /// What holds the sync back at the moment, by the same rules as the backup
     private var waitsFor: String? {
+        if RestoreOriginals.shared.running { return String(localized: "Waiting for the restore") }
         let b = BackupEngine.shared
         if b.paused { return String(localized: "Backup Paused") }
         guard b.blocked else { return nil }
@@ -189,6 +190,12 @@ final class AlbumSync {
         guard let a = album(id) else { return Set(rows.map(\.id)) }
         let left = Set(a.items.filter { !$0.chosen }.map(\.lid)), known = Set(a.items.map(\.lid))
         return Set(rows.map(\.id).filter { known.contains($0) ? !left.contains($0) : a.everything })
+    }
+
+    /// Albums that iCloud has no more, with photos in Drime (`RestoreOriginals`)
+    var gone: [SyncedAlbum] {
+        guard PhotoIndex.shared.ready, !isSample else { return [] }
+        return visible.filter { icloud($0.id) == nil && !$0.kept.isEmpty }
     }
 
     // MARK: What the owner decides
@@ -293,7 +300,7 @@ final class AlbumSync {
     /// Looks for new photos in the synced albums and does what is due. `asked`: the owner did something just now.
     func kick(asked: Bool = false) {
         if asked { failed = [:]; problems = [:]; restUntil = .distantPast }
-        guard api.isConnected else { return }
+        guard api.isConnected, !RestoreOriginals.shared.running else { return }
         // nobody uses it: Drime is asked once a day at most
         if albums.isEmpty, leaving.isEmpty, let l = listedAt, Date().timeIntervalSince(l) < 24 * 3600 { return }
         if task != nil { rerun = true; return }

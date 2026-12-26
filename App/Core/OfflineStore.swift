@@ -258,6 +258,7 @@ final class Connectivity {
                 if restored {
                     NotificationCenter.default.post(name: Notification.Name("DrimeNetworkRestored"), object: nil)
                 }
+                if online { RestoreOriginals.shared.kick() }
                 if c.previewNetworkOK {
                     OfflineSync.shared.kick()
                     ClipCheck.shared.kick()
@@ -374,7 +375,7 @@ final class OfflineSync {
     /// Bei Bedarf starten (WLAN da, eingeschaltet, Zeitleiste geladen); stoppt selbst ohne WLAN.
     func kick() {
         tidy()
-        guard enabled, Connectivity.shared.previewNetworkOK, task == nil,
+        guard enabled, !RestoreOriginals.shared.running, Connectivity.shared.previewNetworkOK, task == nil,
               let t = timeline, !t.allLoaded.isEmpty, !t.restoring, OfflineStore.shared.ready else { return }
         let id = UUID()
         runID = id

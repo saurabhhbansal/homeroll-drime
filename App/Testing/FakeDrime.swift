@@ -10,12 +10,12 @@ final class FakeDrime: @unchecked Sendable {
     static let base = URL(string: "http://localhost:\(port)/api/v1/")!
 
     struct File {
-        var id: Int64, name: String, parent: Int64?, folder = false, data = Data(), mime = "", modified: Int64 = 0, trashed = false
+        var id: Int64, name: String, parent: Int64?, folder = false, data = Data(), mime = "", modified: Int64 = 0, trashed = false, workspace: Int64 = 0
         var sha: String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
         var key: String { "f\(id)" }
         var type: String { folder ? "folder" : mime.hasPrefix("image/") ? "image" : mime.hasPrefix("video/") ? "video" : "text" }
         var json: [String: Any] {
-            var j: [String: Any] = ["id": id, "name": name, "type": type, "hash": key, "file_size": data.count]
+            var j: [String: Any] = ["id": id, "name": name, "type": type, "hash": key, "file_size": data.count, "workspace_id": workspace]
             if let parent { j["parent_id"] = parent }
             if !folder { j["file_hash"] = sha; j["mime"] = mime; j["client_last_modified"] = modified }
             return j
@@ -68,11 +68,11 @@ final class FakeDrime: @unchecked Sendable {
     /// Deleted for good, as after emptying the trash
     func purge(_ id: Int64) { lock.withLock { all[id] = nil } }
     @discardableResult
-    func add(_ name: String, _ data: Data, mime: String, in parent: Int64?, folder: Bool = false, modified: Int64? = nil) -> File {
+    func add(_ name: String, _ data: Data, mime: String, in parent: Int64?, folder: Bool = false, modified: Int64? = nil, workspace: Int64 = 0) -> File {
         lock.withLock {
             next += 1
             let f = File(id: next, name: name, parent: parent, folder: folder, data: data, mime: mime,
-                         modified: modified ?? Int64(Date().timeIntervalSince1970 * 1000))
+                         modified: modified ?? Int64(Date().timeIntervalSince1970 * 1000), workspace: workspace)
             all[f.id] = f
             return f
         }
@@ -151,6 +151,7 @@ final class FakeDrime: @unchecked Sendable {
         case ("GET", "users/me"): return ok(["user": ["id": 1, "email": "test@example.invalid"]])
         case ("GET", "drive/file-entries"):
             let list = files.filter { f in
+                if String(f.workspace) != q["workspaceId"] ?? "0" { return false }
                 if q["deletedOnly"] == "true" { return f.trashed && !f.folder }
                 if f.trashed { return false }
                 if let k = q["folderId"] { guard let p = f.parent, "f\(p)" == k else { return false } } else if f.parent != nil { return false }
@@ -160,11 +161,11 @@ final class FakeDrime: @unchecked Sendable {
             }
             return ok(["data": list.map(\.json), "last_page": 1])
         case ("POST", "folders"):
-            let f = add(b["name"] as? String ?? "", Data(), mime: "", in: (b["parentId"] as? NSNumber)?.int64Value, folder: true)
+            let f = add(b["name"] as? String ?? "", Data(), mime: "", in: (b["parentId"] as? NSNumber)?.int64Value, folder: true, workspace: (b["workspaceId"] as? NSNumber)?.int64Value ?? 0)
             return ok(["folder": f.json])
         case ("POST", "file-entries/hash/check"):
-            let sha = b["fileHash"] as? String, trash = findsTrashed
-            guard let f = files.first(where: { !$0.folder && $0.sha == sha && (trash || !$0.trashed) }) else { return ok(["exists": false]) }
+            let sha = b["fileHash"] as? String, trash = findsTrashed, space = (b["workspaceId"] as? NSNumber)?.int64Value ?? 0
+            guard let f = files.first(where: { !$0.folder && $0.sha == sha && $0.workspace == space && (trash || !$0.trashed) }) else { return ok(["exists": false]) }
             return ok(["exists": true, "entry": f.json])
         case ("POST", "file-entries/delete"):
             for id in ids { if b["deleteForever"] as? Bool == true { purge(id) } else { change(id) { $0.trashed = true } } }
@@ -210,7 +211,8 @@ final class FakeDrime: @unchecked Sendable {
             } else if let k = value("name") { fields[k] = String(decoding: content, as: UTF8.self) }
         }
         guard let file else { return nil }
-        return add(file.name, file.data, mime: file.mime, in: fields["parentId"].flatMap { Int64($0) }, modified: fields["lastModified"].flatMap { Int64($0) })
+        return add(file.name, file.data, mime: file.mime, in: fields["parentId"].flatMap { Int64($0) }, modified: fields["lastModified"].flatMap { Int64($0) },
+                   workspace: fields["workspaceId"].flatMap { Int64($0) } ?? 0)
     }
 }
 #endif

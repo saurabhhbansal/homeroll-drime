@@ -71,6 +71,16 @@ enum Albums {
         return collections().map { ref($0, freed: freed) }
     }
 
+    /// In how many albums an item on the iPhone is (quick: without what is in them)
+    static func count(containing it: CatalogItem) -> Int {
+        guard let a = PhotoIndex.shared.localAsset(it.asset.id) else { return 0 }
+        var n = 0
+        PHAssetCollection.fetchAssetCollectionsContaining(a, with: .album, options: nil).enumerateObjects { c, _, _ in
+            if subtypes.contains(c.assetCollectionSubtype) { n += 1 }
+        }
+        return n
+    }
+
     private static func ref(_ c: PHAssetCollection, freed: [String: Set<String>]) -> PhotoAlbum {
         // a freed item's compressed copy is in the album too: it counts once, as the freed item (`moved`);
         // items hidden in this app are not counted, like the album's grid
@@ -318,6 +328,7 @@ enum Actions {
                 if assets.count > 0 { PHAssetChangeRequest.deleteAssets(assets) }
                 if copies.count > 0 { PHAssetChangeRequest.deleteAssets(copies) }
             }
+            Ledger.shared.tookAway()
         }
         guard !entries.isEmpty || !records.isEmpty else { return }
         // Recovered in Drime, a hidden photo comes back as a file of its own there, and its other forms stay behind as

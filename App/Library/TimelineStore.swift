@@ -114,6 +114,9 @@ final class TimelineStore {
     @ObservationIgnored private var savedLook = 0
 
     init() {
+        #if DEBUG && targetEnvironment(simulator)
+        if PhotoIndex.slowSecond { return }
+        #endif
         guard let s = LaunchSnapshot.load(user: user) else { return }
         provisional = true
         buckets = s.months.map { TimeBucket(timeBucket: $0.key, count: $0.count) }
@@ -224,6 +227,9 @@ final class TimelineStore {
     private func restore() async {
         guard !restored, let dir = cacheDir else { return }
         restored = true
+        #if DEBUG && targetEnvironment(simulator)
+        if PhotoIndex.slowSecond { return }
+        #endif
         guard let raw = try? Data(contentsOf: dir.appendingPathComponent("buckets.json")),
               let b = try? JSONDecoder().decode([TimeBucket].self, from: raw) else { return }
         if buckets.isEmpty || provisional {
@@ -265,6 +271,10 @@ final class TimelineStore {
                     self.forget(k); Task { await self.load(k) }; continue
                 }
                 self.bucket(k).set(a, days: days); self.scheduleRebuild()
+                // stored by a version that did not know places yet
+                if a.contains(where: { a in a.latitude == nil && PhotoIndex.shared.item(a.id).map(LocalServer.located) == true }) {
+                    Task { await self.load(k, force: true) }; continue
+                }
                 if self.bucket(k).missing > 0, refresh > 0 { refresh -= 1; Task { await self.load(k, force: true) } }
             }
             self?.restoring = false
@@ -277,7 +287,7 @@ final class TimelineStore {
         loading = true; defer { loading = false }
         await restore()
         do {
-            let raw = try await ImmichClient.shared.bucketsData()
+            let raw = try await ImmichClient.shared.bucketsData(atOnce: buckets.isEmpty)
             let b = try JSONDecoder().decode([TimeBucket].self, from: raw).sorted { $0.timeBucket < $1.timeBucket }
             let old = Dictionary(buckets.map { ($0.timeBucket, $0.count) }, uniquingKeysWith: { a, _ in a })
             if buckets != b { buckets = b }
@@ -327,7 +337,9 @@ final class TimelineStore {
         inFlight.insert(b); defer { inFlight.remove(b) }
         let gen = generation
         let signature = ImmichClient.shared.monthSignature(b)
-        guard let d = try? await ImmichClient.shared.bucketData(b) else { return }
+        // On the first start Photos reports changes at once, and a second look at the library can take long: the photos of
+        // the first one are shown until then.
+        guard let d = try? await ImmichClient.shared.bucketData(b, atOnce: bucket(b).assets == nil) else { return }
         let r = await Task.detached(priority: .userInitiated) { ImmichClient.decodeBucket(d).map { ($0, BucketData.group($0)) } }.value
         guard let (a, days) = r, gen == generation else { return }
         loadedSignature[b] = signature

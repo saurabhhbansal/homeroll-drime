@@ -83,6 +83,21 @@ final class WorkTests: XCTestCase {
         sleep(1); shot("23-background-activity")
     }
 
+    /// The first start: Photos reports a change right after the first look at the library, and the second look takes long
+    /// (two minutes here). The photos of the first one have to be there meanwhile, not an empty page.
+    @MainActor
+    func testPhotosWhileTheLibraryIsReadAgain() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-backup.consented", "YES"]
+        app.launchEnvironment = ["HR_SLOW_INDEX": "1"]
+        app.launch()
+        let there = app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)
+        shot("45-library-read-again")
+        XCTAssertTrue(there, "the photos of the first look are shown while the second one runs")
+        app.terminate()
+    }
+
     /// The page "What's New in Fotos": after an update, once
     @MainActor
     func testWhatsNewAfterAnUpdate() throws {
@@ -149,6 +164,8 @@ final class WorkTests: XCTestCase {
         about.tap()
         XCTAssertTrue(any["account.log"].firstMatch.waitForExistence(timeout: 20), "the log is ready")
         for id in ["settings.support", "about.star", "about.author", "account.news"] { XCTAssertTrue(any[id].firstMatch.exists, id) }
+        XCTAssertTrue(any["settings.support"].firstMatch.isHittable && any["about.star"].firstMatch.isHittable, "both can be tapped")
+        XCTAssertEqual(any["settings.support"].firstMatch.frame.width, any["about.star"].firstMatch.frame.width, accuracy: 2, "equally wide")
         XCTAssertEqual(any["settings.support"].firstMatch.frame.midY, any["about.star"].firstMatch.frame.midY, accuracy: 2, "side by side")
         sleep(1); shot("40-about")
         any["account.news"].firstMatch.tap(); sleep(2); shot("41-news")
@@ -165,11 +182,17 @@ final class WorkTests: XCTestCase {
     func testPortraitAndLive() throws {
         let app = XCUIApplication(), springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         app.launchEnvironment = ["HR_EDIT_SAMPLE": "1", "HR_EDIT_LINGER": "2.5"]       // what only a finger shows stays long enough for a picture
+        app.launchArguments = ["-analysis.enabled", "<false/>"]      // else the Mac is too busy for a finger's touches
         app.launch()
         let later = app.buttons.matching(NSPredicate(format: "label ==[c] 'Not Now'")).firstMatch
         if later.waitForExistence(timeout: 6) { later.tap() }
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+        // The test of hiding leaves photos that are only in its made-up Drime: they have no picture and can't be edited here
+        let target = CGPoint(x: app.frame.width * 0.5, y: app.frame.height * 0.32)
+        func away(_ e: XCUIElement) -> CGFloat { hypot(e.frame.midX - target.x, e.frame.midY - target.y) }
+        let photos = app.images.matching(NSPredicate(format: "identifier == 'tile.sharp' AND NOT label BEGINSWITH 'Video'")).allElementsBoundByIndex
+        guard let photo = photos.filter { $0.isHittable }.min(by: { away($0) < away($1) }) else { return XCTFail("a photo with its picture") }
+        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let edit = app.buttons["viewer.edit"], ready = app.images["editor.ready"], done = app.buttons["editor.done"]
         XCTAssertTrue(edit.waitForExistence(timeout: 12)); sleep(1); edit.tap()
         XCTAssertTrue(ready.waitForExistence(timeout: 30))
@@ -256,6 +279,8 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(frames.value as? String, "Original", "the pictures of the motion are there")
         shot("31-live")
         XCTAssertFalse(key.exists, "nothing else chosen yet")
+        let gap = live.frame.minY - frames.frame.maxY
+        XCTAssertTrue(gap > 0 && gap < 60, "the frames stand just above the tabs: \(gap)")
         frames.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap(); sleep(2)
         XCTAssertTrue(key.waitForExistence(timeout: 5), "another frame can become the key photo")
         shot("31a-live-frame")

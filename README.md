@@ -106,6 +106,6 @@ Made by [Saurabh Bansal](https://github.com/saurabhhbansal).
 
 Fotos was inspired by [HomeRoll](https://github.com/silentprovider423/HomeRoll) by silentprovider423 and uses parts of its code. Both are free software under the [GPL-3.0](LICENSE).
 
-Models: [GhostFaceNetV1](https://github.com/HamadYA/GhostFaceNets) (© 2022 HamadYA, MIT), SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), Depth Anything V2 Small (Apache-2.0, Core ML version by Apple), [LaMa](https://github.com/advimman/lama) (Samsung, Apache-2.0), CLIP tokenizer merges (OpenAI, MIT). The photos in the pictures come from [Unsplash](https://unsplash.com); the photographers are named [here](https://fotos.saurabhbansal.dev/terms/#credits).
+Models: [GhostFaceNetV1](https://github.com/HamadYA/GhostFaceNets) (© 2022 HamadYA, MIT), SFace (OpenCV Zoo, Apache-2.0), MobileCLIP (Apple, Apple Sample Code License), Depth Anything V2 Small (Apache-2.0, Core ML version by Apple), [LaMa](https://github.com/advimman/lama) (Samsung, Apache-2.0), CLIP tokenizer merges (OpenAI, MIT). Names of towns: [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), shortened to names, positions and sizes). The photos in the pictures come from [Unsplash](https://unsplash.com); the photographers are named [here](https://fotos.saurabhbansal.dev/terms/#credits).
 
 Fotos is independent and not affiliated with Apple, Drime, Immich or any of the assistants named here. iPhone and iPad are trademarks of Apple Inc.

@@ -78,7 +78,7 @@ final class OptimizeStorage {
     }
 
     var due: Bool {
-        auto && !ready.isEmpty && readyBytes >= Int64(minimumMB) * 1_000_000 && (snoozedUntil ?? .distantPast) < Date()
+        auto && !RestoreOriginals.shared.active && !ready.isEmpty && readyBytes >= Int64(minimumMB) * 1_000_000 && (snoozedUntil ?? .distantPast) < Date()
     }
     /// The card in the library.
     var showsCard: Bool { due && reminder != .notification && FreeUp.shared.phase != .checking }
@@ -90,7 +90,7 @@ final class OptimizeStorage {
     /// `limit` keeps a run short on battery.
     @ObservationIgnored private var failed: Set<String> = []
     func prepare(limit: Int) async {
-        guard auto, !preparing, DrimeAPI.shared.token != nil else { return }
+        guard auto, !preparing, !RestoreOriginals.shared.active, DrimeAPI.shared.token != nil else { return }
         preparing = true
         defer { preparing = false }
         guard let plan = await FreeUp.shared.plan(olderThan: days, keepFavorites: keepFavorites, quiet: true) else { return }

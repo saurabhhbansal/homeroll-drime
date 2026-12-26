@@ -109,6 +109,17 @@ final class TrashStore {
                     }
                 }
             }
+            // of other workspaces only what was in a folder of the backup: the rest belongs to their other members
+            for (i, space) in api.workspaces.filter({ $0 != 0 }).enumerated() {
+                var n = 1
+                while true {
+                    let p: Page
+                    do { p = try await Self.page(n, in: space) } catch where DrimeAPI.closed(error) { break }
+                    pages.add((i + 1) * 1_000_000 + n, p.data.filter { DrimeLayout.shared.knows($0.parentId) })
+                    if p.data.isEmpty || n >= p.lastPage ?? 1 { break }
+                    n += 1
+                }
+            }
             guard session == api.accountSession else { clear(); return }
             entries = shown(pages)
             incomplete = false
@@ -126,9 +137,9 @@ final class TrashStore {
     }
 
     /// The personal trash spans the entire workspace, including files outside Camera uploads.
-    nonisolated private static func page(_ n: Int) async throws -> Page {
+    nonisolated private static func page(_ n: Int, in workspace: Int64 = 0) async throws -> Page {
         try await DrimeAPI.shared.json("drive/file-entries", query: [
-            "workspaceId": "0", "deletedOnly": "true", "perPage": "250", "page": String(n)
+            "workspaceId": String(workspace), "deletedOnly": "true", "perPage": "250", "page": String(n)
         ])
     }
 }

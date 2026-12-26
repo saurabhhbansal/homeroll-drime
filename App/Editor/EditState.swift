@@ -111,6 +111,11 @@ struct AIPatch: Equatable, Codable, Hashable {
     /// Extend and Reframe: it fills what the photo leaves free on a larger or tilted canvas; `area` is a part of that canvas,
     /// and everything that comes later sees the canvas as the photo (nil = lies on the photo)
     var canvas: AICanvas?
+    /// Something was taken away and nothing put in its place: its depth and its face are gone too (nil = made before this was noted, or changed by a wish)
+    var removed: Bool?
+    /// Grain of the photo around it, for the made up part (strength for `AIPicture.grained`), and how wide the photo was, in pixels
+    var grain: Double?
+    var grainWidth: Double?
 }
 
 /// How the photo lies on its new canvas: the same numbers as a crop, but the frame may reach over the photo's edge.
@@ -328,6 +333,11 @@ struct EditState: Equatable, Codable {
     var hasPatches: Bool { patches?.isEmpty == false }
     /// The photo lies on a canvas made by Extend or Reframe: the depth map and the first photo's own places no longer fit it
     var isExtended: Bool { patches?.contains { $0.canvas != nil } == true }
+
+    /// What Clean Up took away from the photo itself (not from a canvas around it): the depth map still shows it
+    var removedStrokes: [CleanStroke] {
+        (patches ?? []).prefix { $0.canvas == nil }.filter { $0.removed == true }.flatMap(\.strokes)
+    }
 
     /// What changed between two steps, for "Undo Rotation" in the menu
     static func change(_ a: EditState, _ b: EditState) -> String? {

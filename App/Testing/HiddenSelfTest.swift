@@ -163,6 +163,8 @@ enum HiddenSelfTest {
             await many()
             await noAnswer()
             hdr()
+            await hdrLive()
+            await autoThenDone()
             await missingInDrime()
             await unreachable()
             await interrupted()
@@ -178,6 +180,8 @@ enum HiddenSelfTest {
             try await deleteAndRecover()
             try await twoPhones()
             try await afterReinstall()
+            try await restoreOriginals()
+            try await otherFolder()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
         write(done: true)
     }
@@ -310,6 +314,53 @@ enum HiddenSelfTest {
             expect(img?.width == min(width, 4096), "\(width) px: read in the size of the screen (\(img?.width ?? 0))")
             expect(OriginalImages.decode(d, hdr: false)?.isHighDynamicRange == false, "\(width) px: not when it isn't wanted")
         }
+    }
+
+    /// An edited Live Photo keeps the brightness of its still picture and its motion. The simulator cannot read a gain map, so the shine is given.
+    static func hdrLive() async {
+        begin("HDR Live Photo")
+        let motion = UUID().uuidString, d = day(), k = count
+        let clip = await movie(motion) ?? Data(), data = jpeg(k, maker: ["17": motion])
+        guard let lid = await make([[(.photo, data, "HDR_\(k).JPG"), (.pairedVideo, clip, "HDR_\(k).MOV")]], date: d).first, let a = asset(lid),
+              let input = await PhotoEdits.input(a), let base = CIImage(data: data, options: [.applyOrientationProperty: true]) else { expect(false, "a Live Photo is made"); return }
+        var s = EditState(); s.values[.exposure] = 0.2
+        let r = EditRenderer(), look = s, shine = HDRShine(map: HDRShine.picture([1, 0, 1, 0], 2, 2), peak: 3)
+        do {
+            try await PhotoEdits.saveLive(a, input, state: s, still: { r.liveStill($0, base, look, disparity: nil, original: data, shine: shine) }) { r.apply($0, look) }
+        } catch { expect(false, "saved: \((error as NSError).domain) \((error as NSError).code)"); return }
+        guard let now = asset(lid) else { expect(false, "still there"); return }
+        let res = PHAssetResource.assetResources(for: now)
+        expect(now.mediaSubtypes.contains(.photoLive) && res.contains { $0.type == .fullSizePairedVideo }, "still a Live Photo, with edited motion")
+        guard let f = res.first(where: { $0.type == .fullSizePhoto }) else { expect(false, "the edited still picture"); return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hdr-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try? await PHAssetResourceManager.default().writeData(for: f, toFile: url, options: nil)
+        expect(CGImageSourceCreateWithURL(url as CFURL, nil).map(HDRPhoto.hasGainMap) == true, "it is an HDR photo")
+        let again = await PhotoEdits.input(now)
+        expect(again?.state == s, "opens with its settings")
+    }
+
+    /// Done touched right after Auto: the photo is saved with the correction, which is still being worked out then.
+    static func autoThenDone() async {
+        begin("Auto, then Done at once")
+        let d = day(), k = count
+        let dull = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 900)).image { c in
+            for i in 0..<12 {
+                UIColor(white: 0.16 + 0.02 * CGFloat(i), alpha: 1).setFill()
+                c.fill(CGRect(x: i * 100, y: 0, width: 100, height: 900))
+            }
+        }.jpegData(compressionQuality: 0.95)!
+        guard let lid = await make([[(.photo, dull, "AUTO_\(k).JPG")]], date: d).first else { expect(false, "a photo is made"); return }
+        await index.linkCopies()
+        guard let item = index.item(id(lid)) else { expect(false, "the app knows the photo"); return }
+        let session = EditSession(asset: item.asset)
+        await session.load(show: false)
+        expect(session.error == nil && !session.savesCopy, "opened in the editor")
+        session.toggleAuto()
+        expect(session.state.auto && session.state.autoValues.isEmpty, "the correction is not there yet")
+        do { _ = try await session.save() } catch { expect(false, "saved: \((error as NSError).domain) \((error as NSError).code)"); return }
+        guard let now = asset(lid), let again = await PhotoEdits.input(now) else { expect(false, "still there"); return }
+        expect(again.state?.auto == true && again.state?.autoValues.isEmpty == false, "saved with the correction")
     }
 
     /// One check that never ends holds up nobody, and what was proven once is not asked about one by one again
@@ -705,6 +756,83 @@ enum HiddenSelfTest {
         return box.data
     }
 
+    /// Everything back into Photos: freed and hidden photos of this iPhone, other devices only when chosen, and nothing twice
+    static func restoreOriginals() async throws {
+        begin("Restore Originals")
+        let restore = RestoreOriginals.shared
+        restore.wifiOnly = false; restore.chargingOnly = false; restore.keepGB = RestoreRules.keepChoices[0]
+        let old = drime.add("Old iPhone", Data(), mime: "", in: camera(), folder: true).id
+        count += 1
+        let other = PhotoIndex.cloudID(drime.add("OLD_1.JPG", picture(count), mime: "image/jpeg", in: old).id)
+        let a = await photo(), b = await photo(), h = await photo()
+        try await list()
+        let ids = [a, b].map(id), hid = id(h)
+        await backUp([a, b])
+        var before: [Data] = []
+        for l in [a, b] { before.append(await original(l)); if let x = asset(l) { _ = await FreeUp.shared.prepare(x, storePreviews: false) } }
+        let freed = await FreeUp.shared.remove([a, b].compactMap(asset))
+        _ = await hide([hid])
+        await active(); await index.linkCopies()
+        let copies = ids.compactMap { ledger.record(asset: $0)?.standIn }
+        expect(freed == 2 && copies.count == 2 && !inPhotos(h), "two freed, one hidden")
+        let page = await restore.overview()
+        expect(page.count >= 3 && page.count == restore.missing && page.hidden >= 1, "what comes back: \(page.count), \(page.hidden) hidden")
+        expect(page.devices.contains { $0.name == "Old iPhone" && $0.count == 1 }, "the other device can be chosen: \(page.devices.count)")
+        let files = kept
+        /// Until it has come to an end, one way or another
+        func wait(_ seconds: Int = 90) async {
+            for _ in 0..<(seconds * 4) where restore.running || (restore.active && !restore.state.paused && restore.tooLarge == 0) { try? await Task.sleep(for: .milliseconds(250)) }
+            await active(); await index.linkCopies()
+        }
+
+        restore.start(devices: [], albums: [])
+        expect(restore.active && !OptimizeStorage.shared.auto, "started: \(restore.waitsFor ?? "runs")")
+        restore.pause()
+        for _ in 0..<80 where restore.running { try? await Task.sleep(for: .milliseconds(250)) }
+        expect(restore.active && !restore.running, "paused")
+        let more = await photo()
+        let none = await PrivateHide.finishPending()
+        expect(none.removed == 0 && inPhotos(more), "nothing leaves Photos while it is paused")
+        restore.resume()
+        await wait()
+        expect(restore.state.finished != nil && !restore.active, "came to its end: \(restore.state.done) back, \(restore.state.problems.count) problems, \(restore.tooLarge) too large, \(restore.waitsFor ?? "-")")
+        for (k, i) in ids.enumerated() {
+            let lid = index.item(i)?.localID ?? ""
+            let same = await original(lid) == before[k]
+            expect(inPhotos(lid) && shown(i) && same && !before[k].isEmpty, "the very same original")
+        }
+        expect(copies.allSatisfy { inPhotos($0) && restore.state.copies.contains($0) } && (restore.state.copyBytes ?? 0) > 0, "the small copies are collected, nobody was asked")
+        decline()
+        await restore.removeCopies()
+        await active()
+        expect(copies.allSatisfy(restore.state.copies.contains), "not allowed: they stay on the list")
+        answer = "Delete"; write()
+        await restore.removeCopies()
+        await active(); await index.linkCopies()
+        expect(!copies.contains(where: inPhotos) && restore.state.copies.isEmpty && restore.state.copyBytes == 0, "removed with the button")
+        expect(ids.allSatisfy { shown($0) && index.item($0)?.localID.map(inPhotos) == true }, "the originals stay")
+        // While Apple's Hidden album is locked no app can see into it: the photo is not in this app either then
+        expect(!shown(hid) && index.item(hid)?.asset.isHidden != false, "the hidden one is not in the library")
+        expect(ledger.extra(hid).hidden == true && ledger.record(asset: hid)?.freed == false, "known as hidden, and as back")
+        // (steps above put text in place of a photo in Drime: Photos rightly refuses that)
+        let broken = restore.state.problems.filter { i in
+            guard let e = index.item(i)?.entryID ?? ledger.record(asset: i)?.entryID, let f = drime.file(e), !f.trashed else { return true }
+            return f.mime.hasPrefix("image/") && UIImage(data: f.data) == nil
+        }
+        expect(broken.count == restore.state.problems.count, "only what Drime has no photo of is missing: \(broken.count) of \(restore.state.problems.count)")
+        expect(files == kept, "nothing was deleted or uploaded in Drime")
+        let again = await finishPending()
+        expect(again.removed == 0, "Hide does not take it out again: \(again)")
+        let rest = await restore.overview()
+        expect(rest.count == restore.state.problems.count, "nothing comes twice: \(rest.count) left, \(restore.state.problems.count) problems")
+
+        begin("Restore Originals, another device")
+        restore.start(devices: ["Old iPhone"], albums: [])
+        await wait()
+        expect(index.item(other)?.isLocal == true, "its photo is in Photos")
+        expect(files == kept, "nothing was deleted or uploaded in Drime")
+    }
+
     /// The owner's case: photos freed long ago, hidden, and the app started again before they had left Photos. More than
     /// ten, because so many failures in a row are treated differently.
     static func freedBefore() async {
@@ -941,6 +1069,67 @@ enum HiddenSelfTest {
         otherPhone(y.id, hidden: true, at: Date().timeIntervalSince1970 - 3600)
         await HiddenSync.sync(); await index.settled()
         expect(shown(yi), "an older change of the other iPhone does not count")
+    }
+
+    /// The backup goes to another folder, sorted by month: old and new files are in the library, also after a reinstall
+    static func otherFolder() async throws {
+        begin("Another backup folder")
+        let place = BackupPlace.shared
+        let a = await photo()
+        await backUp([a])
+        guard let old = ledger.record(local: a)?.entryID else { expect(false, "backed up"); return }
+        let top = drime.add("My Photos", Data(), mime: "", in: nil, folder: true), mine = drime.add("Phone", Data(), mime: "", in: top.id, folder: true)
+        let month = drime.add("07", Data(), mime: "", in: drime.add("2016", Data(), mime: "", in: mine.id, folder: true).id, folder: true)
+        let there = drime.add("ELSEWHERE.JPG", picture(301), mime: "image/jpeg", in: month.id)
+        place.choose(.folder(BackupLocation(id: mine.id, path: "My Photos/Phone")), sorted: true)
+        try await list()
+        expect(ledger.cloud[there.id]?.folder == "My Photos/Phone/2016/07", "photos in it belong to the library: \(ledger.cloud[there.id]?.folder ?? "-")")
+        expect(ledger.cloud[old] != nil, "those in the old folder still do")
+        let b = await photo()
+        await backUp([b])
+        let e = ledger.record(local: b).flatMap { drime.file($0.entryID) }
+        let m = e?.parent.flatMap { drime.file($0) }, y = m?.parent.flatMap { drime.file($0) }
+        expect(y?.parent == mine.id && [y?.name ?? "", m?.name ?? ""] == LocationRules.month(asset(b)?.creationDate ?? .distantPast), "a new one goes to its month")
+        expect(drime.files.filter { LocationFile.matches($0.name) && !$0.trashed }.count == 1, "one list of folders in Drime")
+
+        drime.change(mine.id) { $0.name = "Renamed" }
+        DrimeLayout.shared.placeChanged()
+        try await list()
+        expect(place.chosen?.path == "My Photos/Renamed", "renamed in Drime: the same folder")
+
+        place.forget()
+        await reinstall()
+        try await list()
+        expect(place.chosen == nil && [old, there.id, e?.id ?? 0].allSatisfy { ledger.cloud[$0] != nil }, "after a reinstall all of them are found")
+
+        place.choose(.folder(BackupLocation(id: mine.id, path: "My Photos/Renamed")))
+        drime.change(top.id) { $0.trashed = true }
+        DrimeLayout.shared.placeChanged()
+        try await list()
+        expect(DrimeLayout.shared.missing && ledger.cloud[old] != nil, "deleted in Drime: noticed, the rest stays")
+        let c = await photo(), n = drime.files.filter { $0.type == "image" }.count
+        _ = await BackupEngine.shared.backUpNow([c])
+        expect(ledger.record(local: c) == nil && drime.files.filter { $0.type == "image" }.count == n, "and nothing goes anywhere else")
+
+        begin("Backup folder in another workspace")
+        let team = drime.add("Team Photos", Data(), mime: "", in: nil, folder: true, workspace: 7)
+        let theirs = drime.add("THEIRS.JPG", picture(302), mime: "image/jpeg", in: team.id, workspace: 7)
+        place.sort(.month)
+        place.choose(.folder(BackupLocation(id: team.id, path: "Team Photos", workspace: 7, workspaceName: "Family")))
+        try await list()
+        expect(ledger.cloud[theirs.id]?.folder == "Family/Team Photos" && ledger.cloud[old] != nil, "both workspaces are in the library")
+        await backUp([c])
+        let f = ledger.record(local: c).flatMap { drime.file($0.entryID) }, dir = f?.parent.flatMap { drime.file($0) }
+        expect(f?.workspace == 7 && dir?.workspace == 7 && dir?.name.count == 2, "file and month folders are made in it")
+        if let f {
+            expect(try await DrimeAPI.shared.existing(sha256: f.sha)?.id == f.id, "found there by its content")
+            drime.change(f.id) { $0.trashed = true }
+            expect(try await DrimeAPI.shared.trashedMedia().contains { $0.id == f.id }, "and in its trash, so nothing is freed")
+            drime.change(f.id) { $0.trashed = false }
+        }
+        place.choose(.device("Test iPhone")); place.sort(.album)
+        try await list()
+        expect(f.map { ledger.cloud[$0.id] != nil } == true, "back to the first folder: still in the library")
     }
 
     static func afterReinstall() async throws {

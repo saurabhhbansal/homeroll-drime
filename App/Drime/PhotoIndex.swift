@@ -100,6 +100,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var builtLedger = -1
+    /// `Ledger.takenAway` when the finished build was begun
+    @ObservationIgnored private var builtTaken = -1
 
     nonisolated static let tagPrefix = "Kategorie/"
 
@@ -158,7 +160,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let favorites = ledger.extras.compactMapValues(\.favorite)
         let hidden = Set(ledger.extras.compactMap { $0.value.hidden == true ? $0.key : nil })
         let motion = ledger.extras.compactMapValues(\.motion)
-        let revision = ledger.revision
+        let revision = ledger.revision, taken = ledger.takenAway
         let canRead = authorized
         // "Limited Access" shows some photos only: an original that is not visible may still be on the iPhone
         let full = PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized
@@ -166,6 +168,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let previous = job
         job = Task {
             await previous?.value
+            #if DEBUG && targetEnvironment(simulator)
+            // as on a busy iPhone: Photos reports a change right after the first build, and the second one takes long
+            if Self.slowSecond, !self.items.isEmpty { Log.note("index: the second build waits (test)"); try? await Task.sleep(for: .seconds(120)) }
+            #endif
+            let begun = Date()
             var built = await Task.detached(priority: .userInitiated) {
                 Self.build(canRead: canRead, full: full, records: records, cloud: cloud, names: names,
                            ratios: ratios, favorites: favorites, hidden: hidden, motion: motion)
@@ -207,8 +214,12 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             }
             if linked > 0 { Log.note("compressed copies: \(linked) records linked") }
             self.builtLedger = current ? ledger.revision : revision
+            self.builtTaken = taken
             self.ready = true
-            Log.note("index built: auth=\(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue) canRead=\(canRead) items=\(built.items.count) months=\(built.months.count) hidden=\(built.hidden.count) sharedAlbums=\(built.sharedAlbums.count) sharedItems=\(built.shared.count)")
+            Log.note("index built: auth=\(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue) canRead=\(canRead) items=\(built.items.count) months=\(built.months.count) hidden=\(built.hidden.count) sharedAlbums=\(built.sharedAlbums.count) sharedItems=\(built.shared.count) seconds=\(String(format: "%.1f", Date().timeIntervalSince(begun)))")
+            #if DEBUG && targetEnvironment(simulator)
+            if Self.slowSecond, self.version == 0 { self.rebuild() }
+            #endif
             self.version += 1
             self.readNames(built.unread)
             ClipCheck.shared.kick()
@@ -241,6 +252,15 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         await naming?.value
         await job?.value
     }
+
+    /// The finished build may answer while another one runs: it has photos, and nothing was hidden, deleted or disconnected since.
+    /// For screens that would show nothing otherwise; they load again when the next build is done (`version`).
+    var answersNow: Bool { ready && !months.isEmpty && builtTaken == Ledger.shared.takenAway }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// The first start on a busy iPhone, for the test: nothing stored to show, and a second build that takes two minutes
+    nonisolated static let slowSecond = ProcessInfo.processInfo.environment["HR_SLOW_INDEX"] == "1"
+    #endif
 
     /// Waits for a build in progress (callers that need fresh data).
     func settled() async {
@@ -379,12 +399,12 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let video = a.mediaType == .video
         let w = a.pixelWidth, h = a.pixelHeight
         let live = a.mediaSubtypes.contains(.photoLive)
-        let loc = a.location?.coordinate
+        let loc = a.location?.coordinate, place = PlaceNames.shared?.place(loc?.latitude, loc?.longitude)
         let asset = Asset(id: id, isImage: !video, isFavorite: a.isFavorite,
                           date: taken.addingTimeInterval(TimeInterval(offset)),
                           ratio: w > 0 && h > 0 ? Double(w) / Double(h) : 1,
                           durationMs: video ? Int(a.duration * 1000) : nil,
-                          livePhotoVideoId: live ? "live-\(id)" : nil, city: nil, country: nil,
+                          livePhotoVideoId: live ? "live-\(id)" : nil, city: place?.city, country: place?.country,
                           addedAt: nil, ownerId: nil, isHidden: a.isHidden)
         return CatalogItem(asset: asset, source: .local(lid),
                            token: token(modified: (a.modificationDate ?? taken).timeIntervalSince1970),
@@ -803,11 +823,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             guard let s = r.snapshot else { continue }
             shown.add(.init(ref: .record(r.localID), name: s.filename, video: s.isVideo, date: s.date))
             if links.hiddenRecords.contains(r.localID) { continue }
-            let flags = links.flags[r.localID]
+            let flags = links.flags[r.localID], place = PlaceNames.shared?.place(s.latitude, s.longitude)
             let asset = Asset(id: r.assetID, isImage: !s.isVideo, isFavorite: flags?.favorite ?? favorites[r.assetID] ?? s.favorite,
                               date: s.date.addingTimeInterval(TimeInterval(s.offset)), ratio: ratio(s.width, s.height) ?? 1,
                               durationMs: s.durationMs, livePhotoVideoId: s.live && r.liveEntryHash != nil ? "live-\(r.assetID)" : nil,
-                              city: nil, country: nil, isHidden: (flags?.hidden ?? false) || hidden.contains(r.assetID))
+                              city: place?.city, country: place?.country, isHidden: (flags?.hidden ?? false) || hidden.contains(r.assetID))
             var t: [String] = s.screenshot ? [tagPrefix + "Bildschirmfotos"] : []
             if s.live && r.liveEntryHash != nil { t.append(tagPrefix + "Live Photos") }
             add(CatalogItem(asset: asset, source: .freed(r.localID), token: token(modified: r.modified), taken: s.date,
@@ -885,7 +905,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for id in sorted {
                 let it = b.items[id]!
                 h.combine(id); h.combine(it.token); h.combine(it.asset.isFavorite); h.combine(it.asset.ratio)
-                h.combine(it.asset.livePhotoVideoId)
+                h.combine(it.asset.livePhotoVideoId); h.combine(it.latitude); h.combine(it.longitude); h.combine(it.asset.city)
             }
             b.signatures[k] = h.finalize()
         }

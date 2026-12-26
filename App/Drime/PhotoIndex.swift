@@ -885,7 +885,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for id in sorted {
                 let it = b.items[id]!
                 h.combine(id); h.combine(it.token); h.combine(it.asset.isFavorite); h.combine(it.asset.ratio)
-                h.combine(it.asset.livePhotoVideoId); h.combine(it.asset.city); h.combine(it.asset.country)
+                h.combine(it.asset.livePhotoVideoId); h.combine(it.latitude); h.combine(it.longitude); h.combine(it.asset.city)
             }
             b.signatures[k] = h.finalize()
         }

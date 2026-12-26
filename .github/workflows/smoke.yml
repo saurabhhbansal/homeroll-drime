@@ -68,7 +68,9 @@ jobs:
       - name: Face model (SFace → Core ML)
         run: scripts/face-model.sh || echo "::warning::face model not built – People stays off in this build"
       - name: Check names of places
-        run: swiftc -O -parse-as-library App/Drime/PlaceNames.swift scripts/check-places.swift -o /tmp/check-places && /tmp/check-places Resources/places.bin
+        run: |
+          swiftc -O -parse-as-library App/Drime/PlaceNames.swift scripts/check-places.swift -o /tmp/check-places && /tmp/check-places Resources/places.bin
+          swiftc -O -parse-as-library App/Collections/TripRules.swift scripts/check-trips.swift -o /tmp/check-trips && /tmp/check-trips
       - name: Check viewer geometry
         run: |
           swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift App/Viewer/CaptionLines.swift scripts/check-viewer.swift -o /tmp/check-viewer

@@ -709,7 +709,9 @@ review at most 25 people can sign in; the access token has no such limit.
 - **On the iPhone, not with Apple's geocoder**: that one is sent every location and stops apps that ask much (Apple names no number; developers report 50 a minute). The list is GeoNames' towns from
   5 000 people on (64 813, 1.5 MB, CC BY 4.0: keep the credit in the README), made by `scripts/places.py`. The town whose edge is nearest wins, up to 40 km; up to 200 km the country only.
   The country is that town's, so near a border it can be the neighbour's (1.8 % of 12 000 villages tried that are not in the list).
-- **Trips are abroad only**: three or more photos outside the country most photos are from (`CollectionsView.trips`, as in HomeRoll).
+- **Trips** (`TripRules`, `scripts/check-trips.swift`), the owner's rule: also in the home country, but not around home, judged by how often photos are taken
+  there and by distance, not by city or state (Chandigarh, Panchkula and Mohali are home; Amritsar is a trip). Home = most days with photos, plus 40 km; a second
+  home needs photos in 6 months and a fifth of the days. Named after the town at home, the country abroad.
 - Photos that are only in Drime and were never freed by this app have no coordinates, so no place.
 - Assistants do not get these names; locations have their own switch there.
 - **Checks**: `scripts/check-places.swift`; the smoke test seeds a day in Rome (`scripts/place-photos.swift`).

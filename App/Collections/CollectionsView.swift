@@ -606,28 +606,14 @@ struct CollectionsView: View {
         }
     }
 
-    /// Reisen = zusammenhängende Tage außerhalb des Heimatlandes (häufigstes Land).
+    /// Days away from home, newest first (`TripRules`).
     nonisolated static func trips(from input: [Asset]) -> [Trip] {
-        let all = input.filter { $0.country != nil }
-        guard !all.isEmpty else { return [] }
-        let home = Dictionary(grouping: all, by: { $0.country! }).max { $0.value.count < $1.value.count }?.key
-        var out: [Trip] = []
-        var cur: [Asset] = []
-        func flush() {
-            guard cur.count >= 3, let f = cur.first, let l = cur.last else { cur = []; return }
-            let place = Dictionary(grouping: cur.compactMap(\.city), by: { $0 }).max { $0.value.count < $1.value.count }?.key
-            let country = Dictionary(grouping: cur.compactMap(\.country), by: { $0 }).max { $0.value.count < $1.value.count }?.key
-            out.append(Trip(title: country ?? place ?? String(localized: "Reise"), start: f.date, end: l.date, assets: cur))
-            cur = []
+        let all = input.filter { $0.latitude != nil && $0.longitude != nil }
+        let shots = all.map { TripRules.Shot(date: $0.date, lat: $0.latitude!, lon: $0.longitude!, city: $0.city, country: $0.country) }
+        return TripRules.trips(shots).map { t in
+            let a = t.shots.map { all[$0] }
+            return Trip(title: t.title ?? String(localized: "Reise"), start: a.first!.date, end: a.last!.date, assets: a)
         }
-        for (i, a) in all.sorted(by: { $0.date < $1.date }).enumerated() {
-            if i & 1023 == 0, Task.isCancelled { return [] }
-            if a.country == home { flush(); continue }
-            if let last = cur.last, a.date.timeIntervalSince(last.date) > 4 * 86400 || a.country != last.country { flush() }
-            cur.append(a)
-        }
-        flush()
-        return out.reversed()
     }
 
     private var tripsRow: some View {

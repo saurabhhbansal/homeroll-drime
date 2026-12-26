@@ -315,10 +315,18 @@ final class LocalServer {
             "livePhotoVideoId": list.map { $0.asset.livePhotoVideoId as Any? ?? NSNull() },
             "city": list.map { $0.asset.city as Any? ?? NSNull() },
             "country": list.map { $0.asset.country as Any? ?? NSNull() },
+            "latitude": list.map { Self.located($0) ? $0.latitude! as Any : NSNull() },
+            "longitude": list.map { Self.located($0) ? $0.longitude! as Any : NSNull() },
             "thumbhash": list.map(\.token),
             "createdAt": list.map { f.string(from: $0.taken) },
             "ownerId": list.map { _ in owner }
         ]
+    }
+
+    /// 0, 0 is how some cameras write "unknown"
+    static func located(_ it: CatalogItem) -> Bool {
+        guard let la = it.latitude, let lo = it.longitude else { return false }
+        return la != 0 || lo != 0
     }
 
     static let utc: DateFormatter = {

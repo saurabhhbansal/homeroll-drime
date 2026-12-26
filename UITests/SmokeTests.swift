@@ -548,6 +548,7 @@ final class SmokeTests: XCTestCase {
                 _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3)
                 sleep(1)
             }
+            back()   // from AI
             // Restore Originals: the choices, and the notice that has to be accepted
             let restore = any["account.restore"].firstMatch
             for _ in 0..<4 where !(restore.exists && restore.isHittable) { app.swipeUp() }

@@ -187,7 +187,11 @@ enum AIPicture {
             try AIEdit.call(service, model: model, quality: quality, key: key, photo: picture, mask: sentMask,
                             prompt: AIEdit.prompt(text, marked: isMarked, for: service, model: model), region: region, own: own, plain: plain)
         }
-        return AIJob(models: own.map { [$0.model.id] } ?? service.models(quality), call: { try call($0, plain: false) }, plain: service == .custom ? { try call($0, plain: true) } : nil,
+        let names: [String] = if let own { [own.model.id] } else { service.models(quality) }
+        let usual: @Sendable (String) throws -> AICall = { model in try call(model, plain: false) }
+        var less: (@Sendable (String) throws -> AICall)?
+        if service == .custom { less = { model in try call(model, plain: true) } }
+        return AIJob(models: names, call: usual, plain: less,
                      strict: !service.graded, region: region, photo: size, strokes: strokes, sent: pixels(part, context))
     }
 
@@ -267,7 +271,11 @@ enum AIPicture {
             try AIEdit.call(service, model: model, quality: quality, key: key, photo: photoData, mask: maskData,
                             prompt: AIEdit.surroundings(for: service, model: model), region: region, own: own, plain: plain)
         }
-        return AIJob(models: own.map { [$0.model.id] } ?? service.models(quality), call: { try call($0, plain: false) }, plain: service == .custom ? { try call($0, plain: true) } : nil,
+        let names: [String] = if let own { [own.model.id] } else { service.models(quality) }
+        let usual: @Sendable (String) throws -> AICall = { model in try call(model, plain: false) }
+        var less: (@Sendable (String) throws -> AICall)?
+        if service == .custom { less = { model in try call(model, plain: true) } }
+        return AIJob(models: names, call: usual, plain: less,
                      strict: !service.graded, region: region, photo: size, strokes: [], sent: pixels(picture, context), canvas: c, cover: pixels(covered, context))
     }
 

@@ -1057,7 +1057,8 @@ private struct LivePane: View {
     var body: some View {
         GeometryReader { g in viewer(g.size.width) }
             .frame(height: Self.height).padding(.horizontal, 15)
-            .padding(.top, 18).frame(maxHeight: .infinity, alignment: .top)
+            // where the rulers of the other pages are, just above the tabs, with room for "Make Key Photo" over it
+            .padding(.top, 58).padding(.bottom, 22)
             .task { await session.loadLive() }
     }
 

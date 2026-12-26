@@ -164,6 +164,8 @@ final class WorkTests: XCTestCase {
         about.tap()
         XCTAssertTrue(any["account.log"].firstMatch.waitForExistence(timeout: 20), "the log is ready")
         for id in ["settings.support", "about.star", "about.author", "account.news"] { XCTAssertTrue(any[id].firstMatch.exists, id) }
+        XCTAssertTrue(any["settings.support"].firstMatch.isHittable && any["about.star"].firstMatch.isHittable, "both can be tapped")
+        XCTAssertEqual(any["settings.support"].firstMatch.frame.width, any["about.star"].firstMatch.frame.width, accuracy: 2, "equally wide")
         XCTAssertEqual(any["settings.support"].firstMatch.frame.midY, any["about.star"].firstMatch.frame.midY, accuracy: 2, "side by side")
         sleep(1); shot("40-about")
         any["account.news"].firstMatch.tap(); sleep(2); shot("41-news")
@@ -180,6 +182,7 @@ final class WorkTests: XCTestCase {
     func testPortraitAndLive() throws {
         let app = XCUIApplication(), springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         app.launchEnvironment = ["HR_EDIT_SAMPLE": "1", "HR_EDIT_LINGER": "2.5"]       // what only a finger shows stays long enough for a picture
+        app.launchArguments = ["-analysis.enabled", "<false/>"]      // else the Mac is too busy for a finger's touches
         app.launch()
         let later = app.buttons.matching(NSPredicate(format: "label ==[c] 'Not Now'")).firstMatch
         if later.waitForExistence(timeout: 6) { later.tap() }
@@ -271,6 +274,8 @@ final class WorkTests: XCTestCase {
         XCTAssertEqual(frames.value as? String, "Original", "the pictures of the motion are there")
         shot("31-live")
         XCTAssertFalse(key.exists, "nothing else chosen yet")
+        let gap = live.frame.minY - frames.frame.maxY
+        XCTAssertTrue(gap > 0 && gap < 60, "the frames stand just above the tabs: \(gap)")
         frames.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap(); sleep(2)
         XCTAssertTrue(key.waitForExistence(timeout: 5), "another frame can become the key photo")
         shot("31a-live-frame")

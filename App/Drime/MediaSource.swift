@@ -628,6 +628,8 @@ final class PhotosAnswer<T>: @unchecked Sendable {
         if late { f?() }
     }
     private var over: Bool { lock.withLock { done } }
+    /// Not a word for so many seconds, and still waiting
+    func silent(for s: Int) -> Bool { lock.withLock { !done && still >= s } }
     private func tick() -> Int { lock.withLock { still += 1; return still } }
     /// Something arrived (a download from iCloud goes on)
     func moved() { lock.withLock { still = 0 } }

@@ -3,13 +3,39 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
+    # what cannot change the app (a tag always builds)
+    paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**"]
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: read
+
+# a newer push makes the build of the one before pointless
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  # The same files were built already (a merge to main): that run has the IPA. A tag and "Run workflow" always build.
+  needed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ startsWith(github.ref, 'refs/tags/') && '' || github.event.head_commit.tree_id }}
+        run: scripts/tested-already.sh build.yml
+
   ipa:
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
     # Xcode 27: what iOS 27 brings (Apple's face grouping) is only in its SDK. The app still runs from iOS 26.0 on.
     runs-on: xcode-27
     timeout-minutes: 40

@@ -296,6 +296,37 @@ enum Pictures {
         let gone = AIPicture.laid([filled], on: photo)
         check(gone.extent == e && like(at(gone, 0.3, 0.25), 0.5, 0.5, 0.5, 0.02) && like(at(gone, 0.8, 0.5), 0.2, 0.3, 0.7, 0.01), "removed, the rest untouched")
         AIPatchStore.delete([filled.id])
+        // What the model made up is a little too light and too red: carried over from the rim, where both show the same. Its colours are the
+        // photo's, wide ones too.
+        func numbers(_ r: Double, _ g: Double, _ b: Double) -> CIImage { fill(r, g, b, CGRect(x: 0, y: 0, width: 512, height: 512)) }
+        let off = try AIPicture.patch(numbers(0.55, 0.53, 0.49), job, context: c), matched = AIPicture.laid([off], on: photo)
+        check(like(at(matched, 0.3, 0.25), 0.5, 0.5, 0.5, 0.012) && like(at(matched, 0.265, 0.25), 0.5, 0.5, 0.5, 0.012), "the photo's own light \(at(matched, 0.3, 0.25))")
+        check(off.grain == nil && off.canvas == nil, "no grain where the photo has none")
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        let vivid = CIImage(color: CIColor(red: 0.95, green: 0.1, blue: 0.1, colorSpace: p3)!).cropped(to: e)
+        let (vjob, vimage, _) = try AIPicture.here(vivid, strokes: [mark], all: [mark], context: c)
+        let vpatch = try AIPicture.patch(CIImage(cgImage: vimage), vjob, context: c), vdone = AIPicture.laid([vpatch], on: vivid)
+        var vp = [UInt8](repeating: 0, count: 4)
+        c.render(vdone, toBitmap: &vp, rowBytes: 4, bounds: CGRect(x: 1200, y: 2250, width: 1, height: 1), format: .RGBA8, colorSpace: p3)
+        check(abs(Int(vp[0]) - 242) < 6 && abs(Int(vp[1]) - 26) < 8, "a red beyond sRGB stays \(vp)")
+        AIPatchStore.delete([off.id, vpatch.id])
+        // a photo with grain: the smooth filled part gets the same
+        let speck = CIFilter(name: "CIRandomGenerator")!.outputImage!.cropped(to: e).settingAlphaOne(in: e).applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0.02, y: 0.02, z: 0, w: 0), "inputGVector": CIVector(x: 0.02, y: 0.02, z: 0, w: 0), "inputBVector": CIVector(x: 0.02, y: 0.02, z: 0, w: 0),
+            "inputBiasVector": CIVector(x: 0.2, y: 0.2, z: 0.2, w: 0)])
+        func noise(_ i: CIImage, _ x: Int, _ y: Int) -> Double {
+            var px = [Float](repeating: 0, count: 40 * 40 * 4)
+            c.render(i, toBitmap: &px, rowBytes: 640, bounds: CGRect(x: x, y: y, width: 40, height: 40), format: .RGBAf, colorSpace: sRGB)
+            let v = stride(from: 0, to: px.count, by: 4).map { Double(px[$0]) }, m = v.reduce(0, +) / 1600
+            return (v.map { ($0 - m) * ($0 - m) }.reduce(0, +) / 1600).squareRoot()
+        }
+        let (gjob, gimage, _) = try AIPicture.here(speck, strokes: [mark], all: [mark], context: c)
+        let gpatch = try AIPicture.patch(CIImage(cgImage: gimage).clampedToExtent().applyingGaussianBlur(sigma: 20).cropped(to: CGRect(x: 0, y: 0, width: 512, height: 512)), gjob, context: c)
+        check(gpatch.grain != nil && gpatch.grainWidth == 4000, "grain is measured")
+        var bare = gpatch; bare.grain = nil
+        let own = noise(speck, 2500, 800), put = noise(AIPicture.laid([gpatch], on: speck), 1180, 2230), without = noise(AIPicture.laid([bare], on: speck), 1180, 2230)
+        check(put > own * 0.6 && put < own * 1.5 && without < own * 0.4, "as much grain as around it: \(own), \(put), without \(without)")
+        AIPatchStore.delete([gpatch.id])
         // Extend: half as wide again; Reframe: tilted
         for service in AIService.allCases {
             var wide = EditState(); wide.crop = CGRect(x: -0.25, y: 0, width: 1.5, height: 1)

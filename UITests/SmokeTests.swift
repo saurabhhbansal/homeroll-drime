@@ -476,6 +476,11 @@ final class SmokeTests: XCTestCase {
             field.typeText("grand total")
             sleep(12)
             shot("9-search-text")
+            // The keyboard should still be there. Seen gone once, without a reason in the app: noted, so that it is known if it comes back.
+            if field.value(forKey: "hasKeyboardFocus") as? Bool == false {
+                print("::warning::NOTE: the search field lost the keyboard while the results came")
+                field.tap(); sleep(1)
+            }
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 11))
             field.typeText("receipt")
             sleep(8)

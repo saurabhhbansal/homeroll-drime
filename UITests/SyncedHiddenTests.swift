@@ -137,8 +137,9 @@ final class SyncedHiddenTests: XCTestCase {
                     + failed.map { "FAILED \($0)" } + passed.map { "ok \($0)" }).joined(separator: "\n")
         try? text.write(toFile: "\(dir)/hidden.txt", atomically: true, encoding: .utf8)
         print(text)
+        // first, and in these words: test-report.py does not forgive it, even if a second try passes
+        XCTAssertTrue(failed.isEmpty, "the app's own check failed: " + failed.joined(separator: " | "))
         XCTAssertEqual(last["done"] as? Bool, true, "The self-test did not finish: \(last["step"] ?? "?")")
-        XCTAssertTrue(failed.isEmpty, failed.joined(separator: "\n"))
         XCTAssertGreaterThan(passed.count, 120)
     }
 }

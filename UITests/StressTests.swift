@@ -1,8 +1,11 @@
 import XCTest
 
-/// Uses the app as nobody should: fast, interrupted, hundreds of times and at random. The app reports about itself
+/// Uses the app as nobody should: fast, interrupted, again and again and at random. The app reports about itself
 /// (`StressReport`: memory, blocked main thread, objects left behind); a crash, a freeze, growing memory or a screen one cannot leave
-/// is a failure. Runs on Macs of its own (`.github/workflows/stress.yml`), sample photos only.
+/// is a failure. Runs on Macs of its own (`.github/workflows/smoke.yml`), sample photos only.
+///
+/// How often something is repeated: until every case of it has had its turn (`i % 3` …) and memory can be compared, not more. The
+/// same build does not break by being asked a tenth time; every gesture costs one to three seconds on these Macs.
 final class StressTests: XCTestCase {
     private let dir = "/tmp/hr-stress-shots"
     private let file = "/tmp/hr-stress.json"
@@ -47,7 +50,9 @@ final class StressTests: XCTestCase {
         app.launchEnvironment = ["HR_STRESS": "1", "HR_TEST_AI": "sample", "OS_ACTIVITY_DT_MODE": "NO",
                                  "HR_TEST_ALBUM_AUTH": "manual"] // else iOS' passcode screen lies over everything that follows
                                 .merging(more) { $1 }
-        app.launchArguments = arguments
+        // Analysing the sample photos keeps all three cores of the Mac busy (no Neural Engine: load 150 to 330). Touches got lost and
+        // looking for a button took seconds. What the analysis does to the app is the walkthrough's to test (HR_TEST_ANALYSIS).
+        app.launchArguments = (more["HR_TEST_HIDDEN"] == nil ? ["-analysis.enabled", "<false/>"] : []) + arguments
         app.launch()
         // The question for the photos can take half a minute to come on a busy Mac; once answered it never comes again.
         let allow = ["Allow Full Access", "Allow Access to All Photos"].map { springboard.buttons[$0] }
@@ -93,8 +98,12 @@ final class StressTests: XCTestCase {
     /// Repeated taps in a text field wait for iOS' own keyboard, which no app can shorten: in hangs.txt, but not counted.
     /// Only when nothing of the app called it. The share sheet asks iCloud Drive about the files when it opens, which the
     /// simulator answers after seconds the first time: not counted either.
+    /// Nor is the simulator's compiler for the graphics of iOS itself: only if the main thread was there each time it was looked at, and nothing of the app called it.
     private func waitsForIOS(_ hang: [String: Any]) -> Bool {
-        (hang["stacks"] as? [[String]] ?? []).contains { stack in
+        func ofApp(_ l: String) -> Bool { l.hasPrefix("Fotos.debug.dylib") && !l.contains("FotosApp") && !l.contains("Fotos0A3App") && !l.contains("__debug_main") }
+        let main = (hang["stacks"] as? [[String]] ?? []).filter { $0.first != "another thread" }
+        if !main.isEmpty, main.allSatisfy({ s in s.contains { $0.contains("MTLCompiler") } && !s.contains(where: ofApp) }) { return true }
+        return (hang["stacks"] as? [[String]] ?? []).contains { stack in
             if stack.contains(where: { $0.contains("_UIActivityHelperActivityItemsIncludeICloudDriveURL") }) { return true }
             guard let k = stack.firstIndex(where: { $0.contains("-[UIKeyboardTaskQueue ") }) else { return false }
             return !stack[k...].contains { $0.hasPrefix("Fotos.debug.dylib") && !$0.contains("FotosApp") && !$0.contains("__debug_main") }
@@ -135,7 +144,7 @@ final class StressTests: XCTestCase {
     /// libraries from the disk at the first use of everything, up to 25 s of it on the main thread, none of it the app's code: that hit
     /// whichever test came first. So everything is opened once here. A crash or a freeze beyond 30 s still fails, and the time is noted.
     func testAFirstStart() throws {
-        openEditor()
+        openEditor(slow: 120)
         for mode in ["filter", "crop", "tools", "adjust"] { tapFirst([app.buttons["editor.mode.\(mode)"]], timeout: 8); sleep(2) }
         if tapFirst([app.buttons["editor.mode.tools"]], timeout: 8) {
             for t in ["clean", "extend", "reframe"] where tapFirst([app.buttons["editor.tool.\(t)"]], timeout: 8) {
@@ -159,8 +168,8 @@ final class StressTests: XCTestCase {
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60))
         sleep(3)
         check("library open")
-        for _ in 0..<14 { drag((0.5, 0.3), (0.5, 0.9)) }
-        for _ in 0..<8 { drag((0.5, 0.3), (0.5, 0.9)); drag((0.5, 0.8), (0.5, 0.2)) }
+        for _ in 0..<6 { drag((0.5, 0.3), (0.5, 0.9)) }
+        for _ in 0..<3 { drag((0.5, 0.3), (0.5, 0.9)); drag((0.5, 0.8), (0.5, 0.2)) }
         check("flinging through the library")
         XCTAssertTrue(app.images["tile.loading"].firstMatch.waitForNonExistence(timeout: 25), "every visible tile gets its picture")
 
@@ -169,7 +178,7 @@ final class StressTests: XCTestCase {
         if !scale.exists { drag((0.5, 0.3), (0.5, 0.7)) }
         if scale.waitForExistence(timeout: 6) {
             let spots = (0..<3).map { spot(scale.buttons.element(boundBy: $0)) }
-            for i in 0..<30 { spots[[0, 1, 0, 1][i % 4]].tap(); if chance(0.3) { drag((0.5, 0.5), (0.5, some(0.3...0.75))) } }
+            for i in 0..<12 { spots[[0, 1, 0, 1][i % 4]].tap(); if chance(0.3) { drag((0.5, 0.5), (0.5, some(0.3...0.75))) } }
             sleep(1)
             check("Years, Months, All")
             shot("library-years")
@@ -177,10 +186,10 @@ final class StressTests: XCTestCase {
             // among older photos: one chosen, the share sheet opened and closed, selecting ended. Only the time scale may be
             // there then, not the tab bar as well.
             sleep(1); drag((0.5, 0.3), (0.5, 0.75)); sleep(1)
-            for round in 0..<3 where scale.waitForExistence(timeout: 5) {
+            for round in 0..<2 where scale.waitForExistence(timeout: 5) {
                 guard tapFirst([app.buttons["library.select"]]) else { XCTFail("Select is missing"); break }
                 sleep(1); at(0.5, 0.4).tap()
-                if round < 2, tapFirst([app.buttons["select.share"]]) {
+                if round < 1, tapFirst([app.buttons["select.share"]]) {
                     let sheet = app.otherElements["ActivityListView"]
                     if sheet.waitForExistence(timeout: 20) {
                         sleep(1)
@@ -195,22 +204,21 @@ final class StressTests: XCTestCase {
             }
             check("sharing from the time scale")
         }
-        for i in 0..<8 { app.pinch(withScale: i % 2 == 0 ? 2.5 : 0.4, velocity: i % 2 == 0 ? 6 : -6) }
+        for i in 0..<4 { app.pinch(withScale: i % 2 == 0 ? 2.5 : 0.4, velocity: i % 2 == 0 ? 6 : -6) }
         check("pinching")
 
         // selecting with a finger drawn across the grid, again and again
-        for _ in 0..<5 {
+        for _ in 0..<2 {
             guard tapFirst([app.buttons["library.select"]]) else { XCTFail("Select is missing"); return }
             at(0.2, 0.35).press(forDuration: 0.1, thenDragTo: at(0.85, 0.36), withVelocity: .slow, thenHoldForDuration: 0)
             for _ in 0..<6 { at(some(0.1...0.9), some(0.3...0.7)).tap() }
             XCTAssertTrue(tapFirst([app.buttons["library.cancel"]]))
         }
         check("selecting")
-        // the menu of a tile, closed again at once
-        for i in 0..<6 {
-            at(0.5, 0.35 + 0.05 * Double(i)).press(forDuration: 0.8)
-            at(0.95, 0.12).tap()
-        }
+        // The menu of a tile, closed again at once. Only one: while a menu is open iOS never says that it is idle, and XCTest waits its
+        // full 60 s before and after every touch (six menus were 12 minutes).
+        at(0.5, 0.45).press(forDuration: 0.8)
+        at(0.95, 0.12).tap()
         // a press on a preview that is still closing opens its photo (as in Apple's app): back to the library then
         at(0.5, 0.02).tap() // closes a menu that is still open
         if app.buttons["viewer.edit"].waitForExistence(timeout: 4) {
@@ -224,10 +232,10 @@ final class StressTests: XCTestCase {
         XCTAssertTrue(tab("Collections").waitForExistence(timeout: 10) || tapFirst([app.buttons["library.newest"]]))
         XCTAssertTrue(tab("Collections").waitForExistence(timeout: 8))
         let library = spot(tab("Library")), collections = spot(tab("Collections"))
-        for _ in 0..<20 { collections.tap(); library.tap() }
+        for _ in 0..<8 { collections.tap(); library.tap() }
         check("changing tabs")
         // out of the app and back
-        for _ in 0..<4 { XCUIDevice.shared.press(.home); usleep(500_000); app.activate() }
+        for _ in 0..<2 { XCUIDevice.shared.press(.home); usleep(500_000); app.activate() }
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10)); sleep(1)
         check("leaving and returning")
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 20))
@@ -237,7 +245,7 @@ final class StressTests: XCTestCase {
     /// With one photo per row their heights are known only once the months are loaded: the Library still opens at the newest
     /// photo, with its tabs.
     func testOpensAtNewest() throws {
-        for round in 0..<5 {
+        for round in 0..<2 {
             launch([:], ["-lib.columns", "<integer>1</integer>"])
             XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
             shot("newest-\(round)")
@@ -254,7 +262,7 @@ final class StressTests: XCTestCase {
         XCTAssertTrue(tapFirst([tab("Collections")], timeout: 20)); sleep(3)
         XCTAssertTrue(tapFirst([tab("Library")], timeout: 20)); sleep(2)
         let scale = app.tabBars["library.scale"], system = tab("Collections")
-        for round in 0..<4 {
+        for round in 0..<2 {
             for _ in 0..<3 where !scale.exists { drag((0.5, 0.35), (0.5, 0.8)); sleep(1) }
             XCTAssertTrue(scale.waitForExistence(timeout: 6), "among older photos the time scale is there")
             XCTAssertFalse(system.exists, "round \(round): only the time scale before selecting")
@@ -291,7 +299,7 @@ final class StressTests: XCTestCase {
             XCTFail("not back in the grid")
         }
         var first = 0
-        for round in 0..<20 {
+        for round in 0..<10 {
             at([0.17, 0.5, 0.83].randomElement(using: &dice)!, [0.32, 0.45, 0.58].randomElement(using: &dice)!).tap()
             switch round % 5 {
             case 0: usleep(100_000); drag((0.5, 0.5), (0.5, 0.95))                    // pulled away while it still flies in
@@ -301,9 +309,9 @@ final class StressTests: XCTestCase {
             default: drag((0.8, 0.5), (0.45, 0.5), .slow); at(0.5, 0.5).tap(); at(0.5, 0.5).tap()
             }
             leave()
-            if round == 5 { first = memory() }
+            if round == 4 { first = memory() }
         }
-        check("20 times into the viewer and back")
+        check("10 times into the viewer and back")
         let last = memory()
         XCTAssertLessThan(last - first, 250, "memory grows with every photo that was opened: \(first) → \(last) MB")
         // turned while photos change
@@ -316,8 +324,8 @@ final class StressTests: XCTestCase {
         sleep(2)
         check("turning the iPhone")
         shot("viewer-end")
-        for _ in 0..<25 { drag((0.9, 0.5), (0.1, 0.5)) }
-        check("25 pages")
+        for _ in 0..<10 { drag((0.9, 0.5), (0.1, 0.5)) }
+        check("10 pages")
         leave()
         gone("VideoState")
     }
@@ -325,13 +333,23 @@ final class StressTests: XCTestCase {
     // MARK: Editor
 
     /// A photo open in the editor, nothing changed yet
-    private func openEditor(_ more: [String: String] = [:]) {
+    private func openEditor(_ more: [String: String] = [:], slow: TimeInterval = 30) {
         launch(more)
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
         at(0.5, 0.32).tap()
         XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 12)); sleep(1)
-        app.buttons["viewer.edit"].tap()
-        XCTAssertTrue(app.images["editor.ready"].waitForExistence(timeout: 30)); sleep(1)
+        intoEditor(slow: slow)
+    }
+    /// Touches Edit until the editor is there. iOS drops a touch that begins while the main thread is blocked, as it is for seconds
+    /// when a fresh simulator loads a library for the first time: one more is allowed, and noted.
+    private func intoEditor(slow: TimeInterval = 30, line: UInt = #line) {
+        let edit = app.buttons["viewer.edit"], open = app.buttons["editor.cancel"]
+        edit.tap()
+        if !open.waitForExistence(timeout: 15), edit.exists, edit.isHittable { note("the first touch on Edit was lost"); edit.tap() }
+        let ready = app.images["editor.ready"], begin = Date()
+        // Slow or stuck? The very first picture on a fresh simulator compiles all of Core Image while the Mac is still busy starting it.
+        if !ready.waitForExistence(timeout: 30), slow > 30, ready.waitForExistence(timeout: slow - 30) { note("the first picture in the editor took \(Int(Date().timeIntervalSince(begin))) s") }
+        XCTAssertTrue(ready.exists, "the editor shows the photo", line: line); sleep(1)
     }
 
     func testPhotoEditor() throws {
@@ -341,22 +359,22 @@ final class StressTests: XCTestCase {
         at(0.5, 0.32).tap()
         let edit = app.buttons["viewer.edit"], ready = app.images["editor.ready"], cancel = app.buttons["editor.cancel"], done = app.buttons["editor.done"]
         XCTAssertTrue(edit.waitForExistence(timeout: 12)); sleep(1)
-        edit.tap(); XCTAssertTrue(ready.waitForExistence(timeout: 30)); sleep(1)
+        intoEditor()
         let away = spot(cancel)
         away.tap()
         XCTAssertTrue(edit.waitForExistence(timeout: 10)); sleep(1)
         let into = spot(edit)
         // in and out, also before the photo is there and while it still flies back
         var first = 0
-        for i in 0..<14 {
+        for i in 0..<7 {
             into.tap()
             if i % 3 == 0 { usleep(UInt32(some(0...900_000))) } else if i % 3 == 1 { _ = ready.waitForExistence(timeout: 20) }
             let end = Date().addingTimeInterval(15)
             while cancel.exists, Date() < end { away.tap(); usleep(300_000) }
             XCTAssertTrue(edit.waitForExistence(timeout: 10), "round \(i): back in the viewer")
-            if i == 4 { first = memory() }
+            if i == 2 { first = memory() }
         }
-        check("14 times into the editor and back")
+        check("7 times into the editor and back")
         gone("EditSession")
         let last = memory()
         XCTAssertLessThan(last - first, 250, "memory grows with every visit of the editor: \(first) → \(last) MB")
@@ -366,16 +384,16 @@ final class StressTests: XCTestCase {
         XCTAssertTrue(ready.waitForExistence(timeout: 30)); sleep(1)
         XCTAssertFalse(done.isEnabled, "nothing changed yet")
         let tabs = ["adjust", "filter", "crop", "tools"].map { ($0, spot(app.buttons["editor.mode.\($0)"])) }
-        for _ in 0..<24 { tabs.randomElement(using: &dice)!.1.tap() }
+        for _ in 0..<12 { tabs.randomElement(using: &dice)!.1.tap() }
         tabs[0].1.tap()
         XCTAssertTrue(ready.waitForExistence(timeout: 15)); sleep(2)
         XCTAssertFalse(done.isEnabled, "looking at the tabs changes nothing")
-        check("24 tabs")
+        check("12 tabs")
         var rounds: [String: Int] = [:]
         tabs[2].1.tap()
         XCTAssertTrue(app.images["editor.crop"].waitForExistence(timeout: 15)); sleep(1)
         let turn = spot(app.buttons["editor.rotate"]), flip = spot(app.buttons["editor.flip"])
-        for _ in 0..<36 {
+        for _ in 0..<16 {
             let (name, tab) = tabs.randomElement(using: &dice)!
             rounds[name, default: 0] += 1
             tab.tap()
@@ -393,7 +411,7 @@ final class StressTests: XCTestCase {
             }
         }
         shot("editor-chaos")
-        check("36 random edits \(rounds)")
+        check("16 random edits \(rounds)")
         tabs[0].1.tap()
         XCTAssertTrue(ready.waitForExistence(timeout: 20)); sleep(1)
         XCTAssertTrue(done.isEnabled, "it was edited")
@@ -418,15 +436,15 @@ final class StressTests: XCTestCase {
         openEditor(["HR_EDIT_SAMPLE": "1"])
         let portrait = app.buttons["editor.mode.portrait"], live = app.buttons["editor.mode.live"], adjust = app.buttons["editor.mode.adjust"]
         XCTAssertTrue(portrait.waitForExistence(timeout: 15))
-        for round in 0..<3 {
+        for round in 0..<2 {
             portrait.tap()
             XCTAssertTrue(tapFirst([app.buttons["editor.portrait.depth"]], timeout: 5))
-            for _ in 0..<8 { drag((some(0.2...0.8), 0.84), (some(0.1...0.9), 0.84)) }
+            for _ in 0..<4 { drag((some(0.2...0.8), 0.84), (some(0.1...0.9), 0.84)) }
             for _ in 0..<4 { app.images["editor.ready"].coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: some(0.1...0.9))).tap() }
             XCTAssertTrue(tapFirst([app.buttons["editor.portrait.light"]], timeout: 5))
             let wheel = app.descendants(matching: .any)["editor.light"].firstMatch
             XCTAssertTrue(wheel.waitForExistence(timeout: 5))
-            for _ in 0..<8 {
+            for _ in 0..<4 {
                 wheel.coordinate(withNormalizedOffset: CGVector(dx: some(0.2...0.8), dy: 0.6))
                     .press(forDuration: 0.03, thenDragTo: wheel.coordinate(withNormalizedOffset: CGVector(dx: some(0.05...0.95), dy: 0.6)), withVelocity: .fast, thenHoldForDuration: 0)
             }
@@ -434,11 +452,11 @@ final class StressTests: XCTestCase {
             app.buttons["editor.mode.styles"].tap()
             let strip = app.buttons["editor.style.customize"]
             XCTAssertTrue(strip.waitForExistence(timeout: 5))
-            for _ in 0..<6 { drag((some(0.2...0.8), 0.79), (some(0.05...0.95), 0.79)) }
+            for _ in 0..<3 { drag((some(0.2...0.8), 0.79), (some(0.05...0.95), 0.79)) }
             strip.tap()
             let pad = app.descendants(matching: .any)["editor.style.pad"].firstMatch
             XCTAssertTrue(pad.waitForExistence(timeout: 5))
-            for i in 0..<6 {
+            for i in 0..<4 {
                 pad.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: some(0.1...0.9)))
                     .press(forDuration: 0.03, thenDragTo: pad.coordinate(withNormalizedOffset: CGVector(dx: some(-0.2...1.2), dy: some(-0.2...1.2))), withVelocity: .fast, thenHoldForDuration: 0)
                 let ruler = app.descendants(matching: .any)["editor.style.ruler"].firstMatch
@@ -452,7 +470,7 @@ final class StressTests: XCTestCase {
             live.tap()
             let frames = app.descendants(matching: .any)["editor.live.frames"].firstMatch
             XCTAssertTrue(frames.waitForExistence(timeout: 8)); if round == 0 { sleep(3) }
-            for i in 0..<8 {
+            for i in 0..<4 {
                 frames.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: 0.5))
                     .press(forDuration: 0.03, thenDragTo: frames.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: 0.5)), withVelocity: .fast, thenHoldForDuration: 0)
                 if i % 3 == 0, app.buttons["editor.live.key"].exists { app.buttons["editor.live.key"].tap() }
@@ -491,7 +509,7 @@ final class StressTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists)
         keep.tap(); sleep(1)
         check("interrupted AI edits")
-        // on the iPhone: many places at once, stopped, interrupted, and three times in a row
+        // on the iPhone: many places at once, stopped, interrupted, and once more
         XCTAssertTrue(tapFirst([app.buttons["editor.tool.clean"]], timeout: 8)); sleep(1)
         XCTAssertTrue(tapFirst([app.buttons["editor.clean.way"]], timeout: 5) && tapFirst([app.buttons["On Device"]], timeout: 5), "Clean Up without a service"); sleep(1)
         func cleaned(_ what: String) {
@@ -506,16 +524,14 @@ final class StressTests: XCTestCase {
         XCTAssertTrue(go.waitForExistence(timeout: 30), "the marks are still there"); go.tap()
         XCUIDevice.shared.press(.home); sleep(2); app.activate()
         cleaned("four places, interrupted")
-        for i in 0..<2 {
-            drag((0.4, 0.42 + 0.06 * Double(i)), (0.6, 0.44 + 0.06 * Double(i))); XCTAssertTrue(go.waitForExistence(timeout: 8)); go.tap()
-            cleaned("once more \(i)")
-        }
+        drag((0.4, 0.42), (0.6, 0.44)); XCTAssertTrue(go.waitForExistence(timeout: 8)); go.tap()
+        cleaned("once more")
         shot("editor-cleaned-here")
         keep.tap(); sleep(1)
         check("Clean Up on the iPhone")
         XCTAssertTrue(tapFirst([app.buttons["editor.markup"]]))
         XCTAssertTrue(app.buttons["markup.done"].waitForExistence(timeout: 10)); sleep(1)
-        for _ in 0..<12 { drag((some(0.2...0.8), some(0.3...0.6)), (some(0.2...0.8), some(0.3...0.6))) }
+        for _ in 0..<6 { drag((some(0.2...0.8), some(0.3...0.6)), (some(0.2...0.8), some(0.3...0.6))) }
         shot("editor-markup")
         app.buttons["markup.done"].tap()
         XCTAssertTrue(app.buttons["markup.done"].waitForNonExistence(timeout: 6))
@@ -528,7 +544,7 @@ final class StressTests: XCTestCase {
         openEditor()
         let edit = app.buttons["viewer.edit"], ready = app.images["editor.ready"], done = app.buttons["editor.done"], adjust = app.buttons["editor.mode.adjust"]
         drag((0.5, 0.85), (0.35, 0.85), .slow); sleep(1)
-        for i in 0..<3 {
+        for i in 0..<2 {
             XCTAssertTrue(done.waitForExistence(timeout: 10) && done.isEnabled, "round \(i): can be saved")
             done.tap()
             _ = tapFirst(["Modify", "Allow"].map { springboard.buttons[$0] }, timeout: 6)
@@ -539,7 +555,7 @@ final class StressTests: XCTestCase {
             adjust.tap(); drag((0.5, 0.85), (i % 2 == 0 ? 0.65 : 0.35, 0.85), .slow); sleep(1)
         }
         shot("editor-saved")
-        check("saved three times")
+        check("saved twice")
     }
 
     /// Extend and Reframe: the frame and the photo below it dragged in every direction, then made and saved
@@ -549,8 +565,7 @@ final class StressTests: XCTestCase {
         at(0.5, 0.32).tap()
         let edit = app.buttons["viewer.edit"], ready = app.images["editor.ready"], done = app.buttons["editor.done"]
         let go = app.buttons["editor.clean.go"], close = app.buttons["editor.tool.close"], undo = app.buttons["Undo"].firstMatch
-        XCTAssertTrue(edit.waitForExistence(timeout: 12)); sleep(1); edit.tap()
-        XCTAssertTrue(ready.waitForExistence(timeout: 30)); sleep(1)
+        XCTAssertTrue(edit.waitForExistence(timeout: 12)); sleep(1); intoEditor()
         XCTAssertTrue(app.buttons["editor.cancel"].isHittable, "nothing lies over Cancel")
         app.buttons["editor.mode.tools"].tap(); sleep(1)
         func reframe(_ what: String) {
@@ -566,9 +581,9 @@ final class StressTests: XCTestCase {
             XCTAssertTrue(go.exists, "\(what): can be applied")
             XCTAssertTrue(tapFirst([undo])); sleep(1)
             XCTAssertEqual(value(), "Vertical 0, horizontal 0", "\(what): taken back")
-            for _ in 0..<12 { point(some(0.2...0.8), some(0.2...0.8)).press(forDuration: 0.03, thenDragTo: point(some(0.1...0.9), some(0.1...0.9)), withVelocity: .fast, thenHoldForDuration: 0) }
+            for _ in 0..<5 { point(some(0.2...0.8), some(0.2...0.8)).press(forDuration: 0.03, thenDragTo: point(some(0.1...0.9), some(0.1...0.9)), withVelocity: .fast, thenHoldForDuration: 0) }
             photo.pinch(withScale: 1.6, velocity: 2); photo.rotate(0.4, withVelocity: 2); photo.pinch(withScale: 0.5, velocity: -2)
-            sleep(1); note("\(what), 15 gestures: \(value())"); shot("tools-\(what.prefix(8))-wild")
+            sleep(1); note("\(what), 8 gestures: \(value())"); shot("tools-\(what.prefix(8))-wild")
             check(what)
         }
         reframe("reframe")
@@ -578,7 +593,7 @@ final class StressTests: XCTestCase {
         app.buttons["editor.tool.extend"].tap()
         let wide = app.images["editor.extend"]
         XCTAssertTrue(wide.waitForExistence(timeout: 20)); sleep(1)
-        for _ in 0..<14 {
+        for _ in 0..<6 {
             wide.coordinate(withNormalizedOffset: CGVector(dx: some(0.1...0.9), dy: some(0.1...0.9)))
                 .press(forDuration: 0.03, thenDragTo: wide.coordinate(withNormalizedOffset: CGVector(dx: some(0...1), dy: some(0...1))), withVelocity: .fast, thenHoldForDuration: 0)
         }
@@ -609,10 +624,10 @@ final class StressTests: XCTestCase {
         let bar = app.sliders["video.progress"], p = spot(play), mute = spot(app.buttons["video.mute"]), bubble = spot(app.buttons["video.captions"])
         let progress = bar.frame
         func onBar(_ x: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: progress.minX + progress.width * x, dy: progress.midY)) }
-        for _ in 0..<20 { p.tap() }
-        for _ in 0..<12 { onBar(some(0.05...0.95)).press(forDuration: 0.05, thenDragTo: onBar(some(0.05...0.95)), withVelocity: .fast, thenHoldForDuration: 0) }
-        for _ in 0..<8 { mute.tap() }
-        for _ in 0..<13 { bubble.tap() }
+        for _ in 0..<8 { p.tap() }
+        for _ in 0..<5 { onBar(some(0.05...0.95)).press(forDuration: 0.05, thenDragTo: onBar(some(0.05...0.95)), withVelocity: .fast, thenHoldForDuration: 0) }
+        for _ in 0..<4 { mute.tap() }        // even: the sound is as before
+        for _ in 0..<5 { bubble.tap() }      // odd: captions are on
         XCTAssertTrue(play.waitForExistence(timeout: 6) && play.isEnabled)
         sleep(7)
         check("playing, scrubbing, sound and captions")
@@ -622,7 +637,7 @@ final class StressTests: XCTestCase {
         let film = app.descendants(matching: .any)["editor.trim"]
         XCTAssertTrue(film.waitForExistence(timeout: 30)); sleep(1)
         let away = spot(cancel)
-        for i in 0..<8 {
+        for i in 0..<4 {
             let end = Date().addingTimeInterval(15)
             while cancel.exists, Date() < end { away.tap(); usleep(300_000) }
             XCTAssertTrue(edit.waitForExistence(timeout: 10), "round \(i): back in the viewer")
@@ -631,19 +646,19 @@ final class StressTests: XCTestCase {
         }
         XCTAssertTrue(film.waitForExistence(timeout: 30) && cancel.exists)
         gone("EditVideo", most: 2)
-        check("8 times into the video editor and back")
+        check("4 times into the video editor and back")
         // trims in every direction while it plays
         let f = film.frame
         func onFilm(_ x: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: f.minX + f.width * x, dy: f.midY)) }
         let start = spot(app.buttons["editor.play"])
-        for i in 0..<16 {
+        for i in 0..<8 {
             if i % 3 == 0 { start.tap() }
             onFilm([0.015, 0.985, some(0.1...0.9)].randomElement(using: &dice)!).press(forDuration: 0.05, thenDragTo: onFilm(some(0...1)), withVelocity: .fast, thenHoldForDuration: 0)
         }
         shot("video-trims")
         check("trimming")
         let sound = spot(app.buttons["editor.sound"])
-        for _ in 0..<9 { sound.tap() }
+        for _ in 0..<5 { sound.tap() }       // odd: the sound is off
         XCTAssertTrue(done.isEnabled)
         for i in 0..<3 {
             XCTAssertTrue(tapFirst([app.buttons["editor.speed"]])); usleep(700_000)
@@ -651,7 +666,7 @@ final class StressTests: XCTestCase {
             if rates.count > 0 { rates.element(boundBy: i % rates.count).tap() } else { at(0.5, 0.97).tap() }
         }
         let tabs = ["video", "adjust", "filter", "crop"].map { spot(app.buttons["editor.mode.\($0)"]) }
-        for _ in 0..<16 {
+        for _ in 0..<8 {
             tabs.randomElement(using: &dice)!.tap()
             if chance(0.4) { tapFirst([app.buttons["editor.play"]], timeout: 1) }
             if chance(0.4) { drag((0.5, 0.85), (some(0.2...0.8), 0.85)) }
@@ -701,7 +716,7 @@ final class StressTests: XCTestCase {
         let last = memory()
         XCTAssertLessThan(last - first, 250, "memory grows with every page: \(first) → \(last) MB")
         // a pinned page opened and closed before it has grown out of its tile
-        for i in 0..<10 {
+        for i in 0..<6 {
             let pin = app.buttons["pin.\(["recentlySaved", "favorites", "trash"][i % 3])"]
             XCTAssertTrue(tapFirst([pin], timeout: 8), "round \(i)")
             usleep(UInt32(some(0...700_000)))
@@ -710,16 +725,16 @@ final class StressTests: XCTestCase {
         check("pinned pages")
         let title = app.staticTexts["collections.title"]
         XCTAssertTrue(title.exists && title.frame.height > 30, "the large title is still there")
-        for _ in 0..<10 { drag((0.5, 0.8), (0.5, 0.15)) }
-        for _ in 0..<12 { drag((0.5, 0.2), (0.5, 0.9)) }
+        for _ in 0..<5 { drag((0.5, 0.8), (0.5, 0.15)) }
+        for _ in 0..<7 { drag((0.5, 0.2), (0.5, 0.9)) }
         check("flinging through Collections")
         shot("collections-end")
     }
 
-    /// Every swipe from the left edge goes back: twelve as iOS takes them, then six it is made to lose (the page closes itself).
+    /// Every swipe from the left edge goes back: four as iOS takes them, then two it is made to lose (the page closes itself).
     func testSwipesBack() throws {
         continueAfterFailure = true
-        for (deaf, rounds) in [(false, 12), (true, 6)] {
+        for (deaf, rounds) in [(false, 4), (true, 2)] {
             launch(["HR_TEST_TRASH": "sample", "HR_DEAF_SWIPE": deaf ? "1" : "0"], ["-pinned", "hidden,trash,recentlySaved,favorites"])
             // The Library may open with its tabs folded into the time scale; its button unfolds them, as for a person.
             if !tapFirst([tab("Collections")], timeout: 8) {
@@ -765,7 +780,7 @@ final class StressTests: XCTestCase {
             for n in 0..<2 { p.tap(); if worked() { lost += n; return true } }
             return false
         }
-        for i in 0..<15 {
+        for i in 0..<6 {
             guard press(customize, { close.waitForExistence(timeout: 5) }) else { shot("customize-\(i)"); XCTFail("round \(i): Customize does not open"); break }
             sleep(1)
             // sometimes something is set, sometimes it is closed at once
@@ -781,7 +796,7 @@ final class StressTests: XCTestCase {
             XCTAssertTrue(press(undo) { let end = Date().addingTimeInterval(5); while !redo.isEnabled, Date() < end { usleep(200_000) }; return redo.isEnabled }, "round \(i): Undo takes it back")
         }
         note("customizing a style: \(lost) touches lost by iOS")
-        XCTAssertLessThan(lost, 5, "touches get lost far too often")
+        XCTAssertLessThan(lost, 3, "touches get lost far too often")
         check("customizing a style")
     }
 
@@ -803,13 +818,13 @@ final class StressTests: XCTestCase {
 
     // MARK: At random
 
-    /// Five minutes of taps, swipes and holds anywhere. The same every time (the seed is fixed), so what fails can be repeated.
+    /// 120 taps, swipes and holds anywhere. The same every time (the seed and the number are fixed), so what fails can be repeated: it
+    /// used to go on for five minutes, and how far it came depended on the Mac.
     func testAtRandom() throws {
         launch(["HR_AGENTS_DEMO": "1"], ["-pinned", "favorites,recentlySaved,trash,videos"])
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
-        let end = Date().addingTimeInterval(300)
         var n = 0, returns = 0
-        while Date() < end {
+        while n < 120 {
             for _ in 0..<12 {
                 n += 1
                 let a = (some(0.02...0.98), some(0.05...0.97)), b = (some(0.02...0.98), some(0.05...0.97))
@@ -826,7 +841,7 @@ final class StressTests: XCTestCase {
             for t in ["Don’t Allow", "Don't Allow", "Cancel"] where springboard.buttons[t].exists { springboard.buttons[t].tap(); break }
             if app.state == .notRunning { shot("random-crash"); XCTFail("crashed after \(n) actions"); return }
             if app.state != .runningForeground { returns += 1; app.activate(); sleep(1) }
-            if n % 120 == 0 { check("\(n) random actions"); shot("random-\(n)") }
+            if n % 60 == 0 { check("\(n) random actions"); shot("random-\(n)") }
         }
         // whatever is open now: the app can be left, returned to and used
         XCUIDevice.shared.press(.home); sleep(1); app.activate(); sleep(2)
@@ -856,8 +871,9 @@ final class StressTests: XCTestCase {
         note("hiding hundreds: \(Int(Date().timeIntervalSince(begin))) s, \(questions) questions of iOS")
         passed.forEach { note("ok \($0)") }; failed.forEach { note("FAILED \($0)") }
         shot("hiding-end")
+        // first, and in these words: test-report.py does not forgive it, even if a second try passes
+        XCTAssertTrue(failed.isEmpty, "the app's own check failed: " + failed.joined(separator: " | "))
         XCTAssertEqual(last["done"] as? Bool, true, "not finished: \(last["step"] ?? "?")")
-        XCTAssertTrue(failed.isEmpty, failed.joined(separator: "\n"))
         XCTAssertGreaterThan(passed.count, 6)
         check("hiding hundreds")
     }

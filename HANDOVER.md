@@ -77,11 +77,18 @@ Without the models the app still builds; People / sentence search stay off.
 ## CI (GitHub Actions, macOS 26 runners, Xcode 26.4.1)
 
 - **Build IPA** (`build.yml`): every push; artifact; attaches to `v*` releases.
-- **Simulator smoke test** (`smoke.yml`, `UITests/SmokeTests.swift`): seeds photos (incl. a receipt and face
-  photos), walks the app, prints screenshots as base64 between `=====BEGIN name` / `=====END` and a `=====summary`.
-- **Stress test** (`stress.yml`, `UITests/StressTests.swift`): the app used fast, interrupted and at random, on two Macs of its own. The app
-  writes memory, hangs and living objects to `/tmp/hr-stress.json` (`App/Testing/StressReport.swift`, debug + simulator only; `Alive` counts a
-  class). `HR_TEST_HIDDEN_MANY=300` hides hundreds of freed photos. The random numbers are fixed, so a failure can be repeated.
+- **Simulator tests** (`smoke.yml`): one build, then five Macs at the same time: `checks` (rules and pictures without a simulator), `walkthrough`
+  (`UITests/SmokeTests.swift`: seeds photos incl. a receipt and face photos, walks the app, prints screenshots as base64 between `=====BEGIN name`
+  / `=====END` and a `=====summary`) and `tests` in four parts (`WorkTests`, `SyncedHiddenTests`, `StressTests`: the app used fast, interrupted and at
+  random). The app writes memory, hangs and living objects to `/tmp/hr-stress.json` (`App/Testing/StressReport.swift`, debug + simulator only; `Alive`
+  counts a class). `HR_TEST_HIDDEN_MANY=300` hides hundreds of freed photos. Random numbers, the number of actions and the photos' order are fixed.
+- **What a failure means** is on the summary page of the run (`scripts/test-report.py`): `APP BUG` (crash, freeze, memory, or a failed check of `HiddenSelfTest`, i.e. a photo could be lost; never forgiven), `FAILED` (twice in a
+  row, so it can be repeated), `UNSTABLE` (failed, then passed on the same build: a warning, to be looked into), `TEST MACHINE` (simulator or Xcode gave up).
+  A report `ExcUserFault_…` without the app's code in it is no crash: iOS notes it about its own XPC code when a widget of an unsigned build starts.
+- **Not run again**: files that have passed once (`scripts/tested-already.sh`, by git tree: a merge to main), changes of texts only, and runs overtaken by a newer push.
+  *Run workflow* always runs. Merge once the branch is green, else both runs do the work.
+- **Writing a stress test**: the analysis of the photos is off there (it kept the Mac at a load of 150 to 330: lost touches, seconds per lookup). Repeat until every case had
+  its turn, not more. While a context menu is open, XCTest waits 60 s before and after every touch.
 - **On-device analysis check** (`vision-check.yml`, `VisionCheck/`): analyzer, clustering, face model on OpenCV
   sample portraits, CLIP tokenizer vs OpenAI IDs, MobileCLIP zero-shot on sample pictures (5/5).
 - **Drime live check** (`drime-live.yml`, `LiveCheck/`, `SyncCheck/`): against the owner's real account with the
@@ -262,7 +269,7 @@ Under the name the Drime address with a small button that refreshes the library.
 one row per subject, every setting in exactly one place: **Backup** (`BackupPage`: switch, when, background, notifications,
 what holds it back, Recent Activity) · **Storage** (`StoragePage`: Drime bar, clips, Optimize, Free Up, previews) ·
 **Search & People** (`SearchAnalysisPage`) · **AI** (`AgentPage`: assistants, what they may do, photo editing) · view options ·
-**About Fotos** (`AboutPage`: version, author, Support, Star on GitHub, What's New, Share Log) · **Disconnect Drime…**, always last
+**About Fotos** (`AboutPage`: icon and version, Support and GitHub as glass buttons, What's New, Share Log, developer) · **Disconnect Drime…**, always last
 ("Disconnect and Erase Previews" is the former Sign Out). Shared albums are managed in Albums only. The status line of the Library opens
 `BackupView`, the same `BackupPage` in a sheet. What needs explaining has an ⓘ: texts in `InfoTopic.points` (short points, never
 paragraphs), rows with `InfoToggle` / `InfoLabel`. A new setting gets its place in one of these pages and, if its name is not enough, an ⓘ.
@@ -346,7 +353,10 @@ Sections below that say "Backup & Offline" mean these pages.
   2.0.11, drawn with `savedGeometry` until Crop is opened. `colorVersion == nil` = warmth/tint were the wrong way round; their
   sign is changed while decoding so the photo keeps its look. Videos: "2" = all settings; "1" only noted a cut and opens
   as rendered. Adjustment data we cannot decode is not claimed as ours, so an earlier edit is never lost.
-- **Limits**: an edited HDR photo is saved as SDR (Display P3), a filtered video as Rec. 709; only cut or muted videos are copied
+- **HDR photos** (`HDREdit`): the editor calculates with, and shows, the ordinary picture. On saving, `HDRShine` (how much brighter the original is, from its gain map) goes through the same
+  Clean Up, Portrait, turns and crop and is written as the new file's gain map; ink does not glow. Live Photos: the still picture Photos rendered is replaced by one with HDR (`liveStill`), and if
+  Photos refuses it, its own is saved. SDR still: another key frame, High-Key Light Mono. `check-editor.swift` `hdr()` (macOS), `HiddenSelfTest.hdrLive`.
+- **Limits**: a filtered video is saved as Rec. 709; only cut or muted videos are copied
   without encoding. A new Live Photo key frame saves a still. Photographic Styles saved earlier that used warmth/tint look
   different when saved again.
 
@@ -380,6 +390,13 @@ Sections below that say "Backup & Offline" mean these pages.
 - `AIEdit.swift` (Foundation only: services, models, which part is sent, requests, answers, error texts; `scripts/check-ai.swift`),
   `AIPatches.swift` (masks, putting the answer into the photo; same check with `-D RENDER` on a Mac), `AIEditor.swift` (key in the
   Keychain `ai.key.*`, UserDefaults `ai.service`/`ai.quality`, network, settings page under Account → AI Editing).
+- **A cleaned part is part of the photo.** All effects run over it (`EditRenderer.patched` comes first), so what stands out is the filling itself: `AIPicture.toned` carries the light
+  of the photo over from the rim (the model fills wider than the marks, there both show the same), `grain`/`grained` give it the photo's grain, and patches made on the iPhone are in Display P3.
+  `AIPatch.removed` (nothing was put in its place): `EditRenderer.depth` also takes the thing out of the depth map, the matte and the faces, so aperture, focus and light no longer see it.
+  Older edits have none of these fields and keep their look. Order with Extend/Reframe: Clean Up, Portrait, canvas.
+- **Auto** (`AutoTone`, `EditRenderer.autoValues`): kind of light first (night, high-key, sunset, haze), then only what is wrong; Apple's `autoAdjustmentFilters` has a say in shadows, vibrance
+  and skin. Always for the photo without what was cleaned up. The checks job saves `auto-…` (before, Apple's, ours) to look at.
+- **Another key photo** switches Portrait off (its depth belongs to the photo itself), it is back with the photo.
 - The answer becomes `EditState.patches` (area, strokes) plus a JPEG in `Application Support/Drime/ai-edits/`, laid over the unedited
   photo before everything else (`EditRenderer.patched`), only inside the marks. Such edits are written with format version "2"
   (`PhotoEdits.patchedVersion`). If a file is missing (new iPhone) the settings do not count as ours: the finished photo is edited
@@ -636,7 +653,7 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Save to Device** (`App/Backup/SaveToDevice.swift`): the original of an item that is only in Drime goes back into Photos and takes the place of its compressed copy (iOS asks before that copy is deleted; after "Don't Allow" it stays, still known as a copy). It stays the same item here, nothing is uploaded again. `BackupRecord.kept` (optional) says when it was saved.
   Free Up Space and Optimize Storage leave it alone for `SaveToDevice.rest` (7 days after saving or the last edit), then offer it like any other. An edit made in Apple Photos is noticed and backed up as usual, the unedited original stays in Drime. Hidden items are left out: in Photos everybody would see them. **Remove from Device** backs up an edit first, then frees the original again.
 - **Editor**: `EditModel` (state, undo, preview) and `EditorStage`/`CropCanvas` (picture, frame) are apart from the controls (`EditorView`, `EditTools`). The crop frame is only there on the Crop page (`idle` elsewhere). Marks of Clean Up stay until the cleaned picture is drawn (`drawn()`).
-- **Stress tests** (`UITests/StressTests.swift`, `stress.yml`, three Macs): `StressReport` divides every freeze of the main thread into its own time (`busy` + `waited` for locks and other processes), `disk` (the simulator's own files being read in) and time in which the overloaded Mac gave it no processor; only its own time counts against the limit of 4 s.
+- **Stress tests** (`UITests/StressTests.swift`, in `smoke.yml`): `StressReport` divides every freeze of the main thread into its own time (`busy` + `waited` for locks and other processes), `disk` (the simulator's own files being read in) and time in which the overloaded Mac gave it no processor; only its own time counts against the limit of 4 s.
   `hangs.txt` of the artifact holds the main thread's stack of long ones. Do not start `sample` on the Mac meanwhile: it took a minute each time and made the Mac slower.
 - **Not on the main thread**, found that way: `Activity.request` and `ActivityAuthorizationInfo` (`LongWork.show`), the widget's file and reload (`WorkStatus.publish`), the group's folder (`AppGroup.container`, asked for once). Each waits for another process.
 - A picture that is cut off by `clipped`/`clipShape` still takes taps outside its tile: `AssetThumb` and `PersonThumb` switch that off for the image.

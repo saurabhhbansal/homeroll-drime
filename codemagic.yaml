@@ -1,0 +1,27 @@
+# Codemagic (codemagic.io): the same check as .github/workflows/compile.yml while GitHub's Macs are busy.
+# A free personal account has 250 minutes a month, so there is no `triggering`: it only starts by hand ("Start new build").
+# It needs no signing, no keys and no access to anything but the code.
+workflows:
+  compile:
+    name: Does it compile
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    inputs:
+      branch:
+        description: Branch to compile (HEAD = the one chosen above)
+        default: HEAD
+    environment:
+      vars:
+        WANTED: ${{ inputs.branch }}
+      xcode: 27.2
+    scripts:
+      - name: Get the branch
+        script: |
+          cp scripts/compile.sh "$TMPDIR/"
+          if [ "$WANTED" != HEAD ]; then git fetch --depth 1 origin "$WANTED" && git checkout -q --force FETCH_HEAD; fi
+          git log -1 --format='%h %s'
+      - name: Install XcodeGen
+        script: HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
+      - name: Compile the app and its tests
+        script: |
+          "$TMPDIR/compile.sh" simulator

@@ -8,7 +8,7 @@ on:
   push:
     branches: ["**"]
     # what cannot change the app; worker/test/fixture is compared with what the app writes
-    paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**", "worker/test/fixture/**"]
+    paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**", "!codemagic.yaml", "!scripts/compile.sh", "!.github/workflows/compile.yml", "worker/test/fixture/**"]
   workflow_dispatch:
 
 permissions:

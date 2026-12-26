@@ -214,8 +214,9 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  # both wait for the checks as well (as long as the build): a broken rule used to keep five Macs busy for half an hour for nothing
   walkthrough:
-    needs: build
+    needs: [build, checks]
     runs-on: macos-26
     timeout-minutes: 55
     env:
@@ -305,10 +306,27 @@ jobs:
             done
           ) &
           result=0
-          # once: its first steps need the untouched library
-          xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "platform=iOS Simulator,id=$UDID" \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 1320 \
-            -only-testing:FotosUITests/SmokeTests >simulator.log 2>&1 || result=$?
+          walk() {
+            result=0
+            xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "platform=iOS Simulator,id=$UDID" \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 1320 \
+              -only-testing:FotosUITests/SmokeTests >simulator.log 2>&1 || result=$?
+          }
+          walk
+          # Its first steps need the untouched library, so a failure is not tried again. One exception: the simulator gave up (no start, no
+          # screenshot) before the library was even seen. Then once more on an erased one, or a person has to start 25 minutes again.
+          reports=(); for f in ~/Library/Logs/DiagnosticReports/*Fotos*; do [ -f "$f" ] && reports+=("$f"); done
+          if [ "$result" -ne 0 ] && [ ! -f /tmp/hr-shots/2-library.png ] && python3 scripts/test-report.py --only-machine "$result" simulator.log ${reports[@]+"${reports[@]}"}; then
+            echo "::warning::The simulator gave up at the start: once more on an erased one"
+            cp simulator.log simulator-first.log
+            xcrun simctl shutdown "$UDID" || true
+            xcrun simctl erase "$UDID"
+            xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl ui "$UDID" appearance dark
+            xcrun simctl addmedia "$UDID" media/few/*
+            walk
+            cp simulator-first.log /tmp/hr-shots/ || true
+          fi
           touch /tmp/hr-walkthrough-finished
           wait "$scrub" || echo "::warning::Scrubbing screenshot unavailable"
           wait "$clip" || echo "::warning::Selection clip unavailable"
@@ -343,7 +361,7 @@ jobs:
           done
 
   tests:
-    needs: build
+    needs: [build, checks]
     name: tests (${{ matrix.part }})
     runs-on: macos-26
     timeout-minutes: 45
@@ -352,16 +370,17 @@ jobs:
       matrix:
         include:
           # StressTests/testAFirstStart comes first everywhere (the names are sorted): it answers iOS' question for the photos and
-          # opens everything once, so that no other test meets a cold simulator
+          # opens everything once, so that no other test meets a cold simulator.
+          # The parts take about as long as each other (seconds of every test: the summary page of a run); the longest one is what is waited for.
           - part: pages
             photos: few
             tests: StressTests/testAFirstStart SyncedHiddenTests WorkTests
           - part: library
             photos: many
-            tests: StressTests/testAFirstStart StressTests/testLibrary StressTests/testOneBarAfterSelecting StressTests/testSwipesBack StressTests/testViewer
+            tests: StressTests/testAFirstStart StressTests/testLibrary StressTests/testOneBarAfterSelecting StressTests/testSwipesBack StressTests/testViewer StressTests/testAtRandom
           - part: collections
             photos: many
-            tests: StressTests/testAFirstStart StressTests/testCollections StressTests/testSearch StressTests/testOpensAtNewest StressTests/testHidingHundreds StressTests/testAtRandom
+            tests: StressTests/testAFirstStart StressTests/testCollections StressTests/testSearch StressTests/testOpensAtNewest StressTests/testHidingHundreds
           - part: editor
             photos: many
             tests: StressTests/testAFirstStart StressTests/testPhotoEditor StressTests/testPortraitLive StressTests/testCustomizeAndBack StressTests/testEditorTools StressTests/testSavingEdits StressTests/testTools StressTests/testVideo

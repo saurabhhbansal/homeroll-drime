@@ -565,6 +565,17 @@ review at most 25 people can sign in; the access token has no such limit.
 - New UserDefaults keys: `backup.continue`, `backup.continueWorks`, `backup.notify`, `backup.notifiedProblem`,
   `backup.savedAway`, `backup.history`.
 
+## 26 Dec 2026: The check for new photos goes on after leaving the app
+
+- Before: only a backup of 10 or more items that had already begun uploading asked iOS for more time. A check still running (the list from Drime alone
+  can take two minutes) or a small backup was cut off about 30 s after leaving, and photos taken meanwhile were not noticed.
+- `LongWork.carryOn()` asks for the continued processing task when a run is still going after 3 s, and once more when the app is being left
+  (scene no longer active, not yet in the background: iOS takes it only then). The backup that follows the check runs under the same task.
+  A check that ends sooner asks for nothing. Without iOS' consent it is the ~30 s as before, and no Live Activity of the app's own for a mere check (`quiet`).
+- `LibraryWatcher` also listens while the app works on after being left: a photo taken then joins the run.
+- Limits: iOS decides, may end it at any time, and shows its Live Activity; nothing runs once the work is done (then only the wake-ups iOS picks);
+  swiping the app away ends everything. **Not seen on a real iPhone yet** (the simulator has no continued processing): Recent Activity must say "Continued After Leaving".
+
 ## 23 Dec 2026: Browse only (backup off, e.g. on an iPad)
 
 - `BackupEngine.browse()`: with the backup off, Drime is still listed (app opened, every 15 minutes at most, same Wi-Fi rule),
@@ -701,14 +712,3 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Free Up Space** asks iOS in parts (`FreeUp.part`), so that a nearly full iPhone and a "Don't Allow" cost only one part.
 - **Editor**: Done without a change takes back only what this app had set; an edit made in Apple's Photos stays.
 - Looked at and left: resuming multipart uploads after a wake-up, reading the ledger off the main thread at launch.
-
-## 26 Dec 2026: The check for new photos goes on after leaving the app
-
-- Before: only a backup of 10 or more items that had already begun uploading asked iOS for more time. A check still running (the list from Drime alone
-  can take two minutes) or a small backup was cut off about 30 s after leaving, and photos taken meanwhile were not noticed.
-- `LongWork.carryOn()` asks for the continued processing task when a run is still going after 3 s, and once more when the app is being left
-  (scene no longer active, not yet in the background: iOS takes it only then). The backup that follows the check runs under the same task.
-  A check that ends sooner asks for nothing. Without iOS' consent it is the ~30 s as before, and no Live Activity of the app's own for a mere check (`quiet`).
-- `LibraryWatcher` also listens while the app works on after being left: a photo taken then joins the run.
-- Limits: iOS decides, may end it at any time, and shows its Live Activity; nothing runs once the work is done (then only the wake-ups iOS picks);
-  swiping the app away ends everything. **Not seen on a real iPhone yet** (the simulator has no continued processing): Recent Activity must say "Continued After Leaving".

@@ -199,7 +199,12 @@ struct EditToolPage: View {
                 hint(tool == .extend ? "Add more to the edges of your photos." : "Remove things from your photos, or describe a change.")
                 Button("Set Up AI Editing") { settings = true }.buttonStyle(.glass).controlSize(.large).accessibilityIdentifier("editor.clean.setup")
                 small("Works with your own key or your own AI server.")
-                if tool == .clean { apple }
+                if tool == .clean {
+                    PlaygroundButton(photo: session.preview) { error in
+                        if let error { Haptics.error(); failure = AIFailure(kind: .other, text: error.localizedDescription) }
+                        else { Haptics.success(); playground = true }
+                    }
+                }
             }
             .padding(.top, 18)
         } else {
@@ -208,19 +213,10 @@ struct EditToolPage: View {
                 else if !touching { hint(advice) }
                 if tool == .clean ? !session.marks.isEmpty || !wish.isEmpty : moved && !touching { goButton }
                 if let sent { small(sent) }
-                // the model on this iPhone knows no words, Apple's does
-                if tool == .clean, ai.here, session.marks.isEmpty, !session.cleaning { apple }
             }
             .padding(.top, 18).padding(.bottom, 12)
             .animation(.easeInOut(duration: 0.2), value: moved)
             .animation(.easeInOut(duration: 0.2), value: session.marks.isEmpty)
-        }
-    }
-
-    private var apple: some View {
-        PlaygroundButton(photo: session.preview) { error in
-            if let error { Haptics.error(); failure = AIFailure(kind: .other, text: error.localizedDescription) }
-            else { Haptics.success(); playground = true }
         }
     }
 

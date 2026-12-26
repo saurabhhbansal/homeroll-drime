@@ -21,7 +21,7 @@ enum CheckAI {
     }
 
     static func main() throws {
-        regions(); try calls(); answers(); try own(); words(); addresses(); models(); try marks(); steps(); brush()
+        regions(); try calls(); answers(); try own(); addresses(); models(); try marks(); steps(); brush()
         #if RENDER
         try Pictures.run()
         #endif
@@ -88,7 +88,7 @@ enum CheckAI {
         check(np.count == 3 && (np[0]["imageMetadata"] as! [String: String])["referenceType"] == "BASE_IMAGE" && (np[1]["imageMetadata"] as! [String: String])["referenceType"] == "MASK" && np[2]["text"] as? String == "p", "photo, mask, text")
         check((np[0]["inlineData"] as! [String: String])["mimeType"] == "image/jpeg" && (np[1]["inlineData"] as! [String: String])["mimeType"] == "image/png", "kinds of pictures")
         let nc = no["generationConfig"] as! [String: Any]
-        check((nc["thinkingConfig"] as! [String: String]) == ["thinkingLevel": "MEDIUM"] && (nc["imageConfig"] as! [String: String]) == ["imageSize": "1K"], "with a mask no shape is asked for")
+        check((nc["thinkingConfig"] as! [String: String]) == ["thinkingLevel": "HIGH"] && (nc["imageConfig"] as! [String: String]) == ["imageSize": "1K"], "with a mask no shape is asked for")
         let nw = try AIEdit.call(.google, model: "gemini-nano-banana-3", quality: .fast, key: key, photo: jpeg, mask: nil, prompt: "p", region: region)
         let wc = (try JSONSerialization.jsonObject(with: nw.body!) as! [String: Any])["generationConfig"] as! [String: Any]
         check((wc["thinkingConfig"] as! [String: String]) == ["thinkingLevel": "MINIMAL"] && (wc["imageConfig"] as! [String: String])["aspectRatio"] == region.ratio, "the whole photo keeps its shape")
@@ -100,7 +100,6 @@ enum CheckAI {
         check(a.url.absoluteString == "https://api.openai.com/v1/images/edits" && a.headers["Authorization"] == "Bearer " + key, "OpenAI's address")
         check(a.headers["Content-Type"] == "multipart/form-data; boundary=B" && text.hasPrefix("--B\r\n") && text.hasSuffix("\r\n--B--\r\n"), "form")
         check(text.contains("name=\"model\"\r\n\r\ngpt-image-2.6-sunburst\r\n") && text.contains("name=\"size\"\r\n\r\n1024x1024\r\n"), "fields")
-        check(text.contains("name=\"quality\"\r\n\r\nhigh\r\n") && text.contains("name=\"complexity\"\r\n\r\nmedium\r\n"), "the price is not left to chance")
         check(text.contains("name=\"image[]\"; filename=\"photo.png\"") && text.contains("name=\"mask\"; filename=\"mask.png\"") && !text.contains(key), "files")
         let none = try AIEdit.call(.openAI, model: AIService.openAI.models(.fast)[0], quality: .fast, key: key, photo: png, mask: nil, prompt: "x", region: region)
         check(!String(decoding: none.body!, as: UTF8.self).contains("mask"), "no mask")
@@ -133,10 +132,6 @@ enum CheckAI {
         check(o["model"] as? String == "a/b" && o["prompt"] as? String == "p" && o["aspect_ratio"] as? String == region.ratio && o["resolution"] as? String == "1K", "shape and size")
         check(!String(decoding: c.body!, as: UTF8.self).contains(key), "no key in the body")
         let (_, two) = try routed(["2K", "4K"], mask: nil)
-        check(o["quality"] == nil, "no quality where none is known")
-        let fine = AIModel(id: "a/b", qualities: ["low", "medium"])
-        let priced = String(decoding: try AIEdit.call(.openRouter, model: "a/b", quality: .fast, key: key, photo: jpeg, mask: nil, prompt: "p", region: region, own: AIOwn(model: fine)).body!, as: UTF8.self)
-        check(priced.contains("\"quality\":\"medium\""), "nor there")
         check(two["resolution"] as? String == "2K" && (two["input_references"] as! [Any]).count == 1, "only a size it knows")
         let unknown = try routed(nil, mask: nil).1, small = try routed(["512"], mask: nil).1
         check(unknown["resolution"] == nil && small["resolution"] == nil, "no size where none is known")
@@ -150,7 +145,7 @@ enum CheckAI {
         }
         let (full, text) = try call(false, key: key)
         check(full.url.absoluteString == "http://192.168.1.10:8080/v1/images/edits" && full.headers["Authorization"] == "Bearer " + key, "the owner's address")
-        check(text.contains("name=\"mask\"; filename") && text.contains("name=\"mask_image\"; filename") && text.contains("name=\"response_format\"\r\n\r\nb64_json\r\n") && !text.contains("complexity") && !text.contains(key), "all names of the mask")
+        check(text.contains("name=\"mask\"; filename") && text.contains("name=\"mask_image\"; filename") && text.contains("name=\"response_format\"\r\n\r\nb64_json\r\n") && !text.contains(key), "all names of the mask")
         let (_, less) = try call(true, key: key)
         check(less.contains("name=\"mask\"; filename") && !less.contains("mask_image") && !less.contains("response_format"), "only what OpenAI knows")
         let keyless = try call(false, key: ""), bare = try call(false, key: "", mask: nil)
@@ -169,22 +164,6 @@ enum CheckAI {
         check(AIEdit.triesPlain(.custom, status: 400, kind: said(400, "{}").kind) && !AIEdit.triesPlain(.openAI, status: 400, kind: .other) && !AIEdit.triesPlain(.custom, status: 500, kind: .other), "asked once more, plainly")
         let sq = AIRegion(rect: .zero, width: 1536, height: 1024, ratio: "3:2")
         check(AIEdit.fits(width: 1264, height: 848, sq) && AIEdit.fits(width: 768, height: 512, sq) && !AIEdit.fits(width: 1024, height: 1024, sq) && !AIEdit.fits(width: 0, height: 0, sq), "the same shape in any size")
-    }
-
-    /// The owner's own instructions take the place of the app's, never of what the app itself has to say.
-    static func words() {
-        typealias W = AIWords
-        var w = W()
-        for s in AIService.allCases {
-            w.own = [:]
-            let area = s.maskIsPicture ? "white in the second image" : s == .openAI ? "transparent area" : "masked area"
-            check(AIEdit.prompt(nil, marked: true, for: s).contains(W.standard(.remove)) && AIEdit.surroundings(for: s).contains(W.standard(.extend)), "the app's words")
-            w.own = [.remove: "MINE-R", .change: "MINE-C", .extend: "MINE-E"]
-            let a = AIEdit.prompt("", marked: true, for: s, words: w), b = AIEdit.prompt("hat", marked: true, for: s, words: w), c = AIEdit.prompt("hat", marked: false, for: s, words: w), d = AIEdit.surroundings(for: s, words: w)
-            check(a.contains("MINE-R") && !a.contains(W.standard(.remove)) && b.contains("MINE-C") && b.contains("hat") && c.contains("MINE-C") && c.contains("hat") && d.contains("MINE-E"), "each in its place")
-            check([a, b, d].allSatisfy { $0.contains(area) && $0.contains("framing and size") } && c.contains("framing and size"), "marks and place are always told")
-        }
-        check(W.clean("  ", .remove) == nil && W.clean(W.standard(.change) + "\n", .change) == nil && W.clean(" x ", .extend) == "x" && W.clean(String(repeating: "a", count: 9000), .remove)!.count == W.limit, "what is kept")
     }
 
     static func addresses() {

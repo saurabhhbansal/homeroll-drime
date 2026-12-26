@@ -159,7 +159,7 @@ enum AIPicture {
 
     /// photo: the unedited photo with earlier AI edits, lower left corner at 0/0. Only pixels are sent: no place, date or name.
     static func job(_ photo: CIImage, strokes: [CleanStroke], text: String?, service: AIService, quality: AIQuality, key: String,
-                    own: AIOwn? = nil, words: AIWords = AIWords(), context: CIContext) throws -> AIJob {
+                    own: AIOwn? = nil, context: CIContext) throws -> AIJob {
         let size = photo.extent.size
         var marked: CGRect?
         if !strokes.isEmpty {
@@ -185,7 +185,7 @@ enum AIPicture {
         let isMarked = marked != nil, sentMask = mask
         @Sendable func call(_ model: String, plain: Bool) throws -> AICall {
             try AIEdit.call(service, model: model, quality: quality, key: key, photo: picture, mask: sentMask,
-                            prompt: AIEdit.prompt(text, marked: isMarked, for: service, model: model, words: words), region: region, own: own, plain: plain)
+                            prompt: AIEdit.prompt(text, marked: isMarked, for: service, model: model), region: region, own: own, plain: plain)
         }
         let names: [String] = if let own { [own.model.id] } else { service.models(quality) }
         let usual: @Sendable (String) throws -> AICall = { model in try call(model, plain: false) }
@@ -249,7 +249,7 @@ enum AIPicture {
     }
 
     /// Extend and Reframe: the photo on its canvas is sent, and which part of that is still free.
-    static func job(_ photo: CIImage, canvas c: AICanvas, service: AIService, quality: AIQuality, key: String, own: AIOwn? = nil, words: AIWords = AIWords(), context: CIContext) throws -> AIJob {
+    static func job(_ photo: CIImage, canvas c: AICanvas, service: AIService, quality: AIQuality, key: String, own: AIOwn? = nil, context: CIContext) throws -> AIJob {
         let (lies, mask, size) = lying(photo, on: c)
         let region = AIRegion.plan(photo: size, marked: nil, for: service), r = region.rect
         let all = CGRect(x: 0, y: 0, width: region.width, height: region.height)
@@ -269,7 +269,7 @@ enum AIPicture {
         guard let photoData, let maskData else { throw EditError.render }
         @Sendable func call(_ model: String, plain: Bool) throws -> AICall {
             try AIEdit.call(service, model: model, quality: quality, key: key, photo: photoData, mask: maskData,
-                            prompt: AIEdit.surroundings(for: service, model: model, words: words), region: region, own: own, plain: plain)
+                            prompt: AIEdit.surroundings(for: service, model: model), region: region, own: own, plain: plain)
         }
         let names: [String] = if let own { [own.model.id] } else { service.models(quality) }
         let usual: @Sendable (String) throws -> AICall = { model in try call(model, plain: false) }

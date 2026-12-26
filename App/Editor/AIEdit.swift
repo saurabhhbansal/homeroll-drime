@@ -35,7 +35,7 @@ enum AIService: String, CaseIterable, Identifiable, Sendable {
     func models(_ q: AIQuality) -> [String] {
         switch (self, q) {
         case (.google, .fast): ["gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-3.1-flash-lite-image"]
-        case (.google, .best): ["gemini-nano-banana-3", "gemini-nano-banana-2.1", "gemini-3-pro-image"]      // the last costs several times as much
+        case (.google, .best): ["gemini-nano-banana-3", "gemini-3-pro-image", "gemini-nano-banana-2.1"]
         case (.openAI, .fast): ["gpt-image-2.6-flare"]
         case (.openAI, .best): ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare"]
         case (.openRouter, _), (.custom, _): []
@@ -71,8 +71,6 @@ struct AIModel: Codable, Hashable, Identifiable, Sendable {
     var name: String?
     /// The sizes it knows ("1K", "2K", …), nil = not told
     var sizes: [String]?
-    /// How finely it can work ("low", "medium", …), nil = not told
-    var qualities: [String]?
     var title: String {
         let n = name ?? id
         // "Google: Nano Banana 3"
@@ -95,7 +93,7 @@ struct AIModel: Codable, Hashable, Identifiable, Sendable {
             func values(_ k: String) -> [String]? { (can[k] as? [String: Any])?["values"] as? [String] }
             guard ((can["input_references"] as? [String: Any])?["max"] as? Int ?? 0) >= 2, values("output_format") != ["svg"],
                   let shapes = values("aspect_ratio"), Set(AIRegion.common.map(\.name)).isSubset(of: shapes) else { return nil }
-            return AIModel(id: id, name: m["name"] as? String, sizes: values("resolution"), qualities: values("quality"))
+            return AIModel(id: id, name: m["name"] as? String, sizes: values("resolution"))
         }
     }
     /// What any other server says it has
@@ -230,33 +228,6 @@ struct AIRegion: Equatable, Sendable {
     }
 }
 
-/// What the service is told about how to work, for each kind of edit. The owner may write their own.
-struct AIWords: Equatable, Sendable {
-    enum Kind: String, CaseIterable, Identifiable, Sendable {
-        case remove, change, extend
-        var id: String { rawValue }
-    }
-    /// Only what the owner changed: whoever keeps the app's words gets better ones with an update
-    var own: [Kind: String] = [:]
-    static let limit = 2000
-
-    subscript(_ k: Kind) -> String { own[k] ?? Self.standard(k) }
-
-    /// nil: nothing of their own (empty, or the same as the app's)
-    static func clean(_ t: String, _ k: Kind) -> String? {
-        let t = String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(limit))
-        return t.isEmpty || t == standard(k) ? nil : t
-    }
-    static func standard(_ k: Kind) -> String {
-        let keep = "Keep the perspective, light, colors, sharpness and grain, and keep every person looking exactly the same. Do not add text, borders or watermarks."
-        return switch k {
-        case .remove: "Remove everything in the marked area and continue the surroundings there, so that it looks as if nothing had ever been there. Do not put anything new in its place. " + keep
-        case .change: "Let the change blend in with the rest of the photo. " + keep
-        case .extend: "Continue the scene naturally beyond the edges of the photo, as if the camera had seen more of it. Do not add new people. " + keep
-        }
-    }
-}
-
 enum AIEdit {
     /// How the marked part is called: every service is told of it in its own way
     private static func area(_ service: AIService, _ model: String) -> String {
@@ -264,25 +235,26 @@ enum AIEdit {
         return service.maskIsPicture ? "the area that is white in the second image, a mask of the same size" : "the transparent area of the mask"
     }
 
-    /// What the service is asked for. `text` is what the owner typed (nil or empty = take the marked part away). The owner's own
-    /// instructions stand between what the app itself has to say: which part may change, and that the photo stays where it is.
-    static func prompt(_ text: String?, marked: Bool, for service: AIService, model: String = "", words: AIWords = AIWords()) -> String {
+    /// What the service is asked for. `text` is what the owner typed (nil or empty = take the marked part away).
+    static func prompt(_ text: String?, marked: Bool, for service: AIService, model: String = "") -> String {
         let wish = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let end = "Keep the same framing and size. Return only the edited photo."
+        let keep = "Keep the same framing, size, perspective, light, colors, sharpness and grain, and keep every person looking exactly the same. Do not add text, borders or watermarks."
         guard marked else {
-            return "Edit this photo: \(wish)\nChange only what this asks for and leave everything else exactly as it is. \(words[.change])\n\(end)"
+            return "Edit this photo: \(wish)\nChange only what this asks for and leave everything else exactly as it is. \(keep) Return only the edited photo."
         }
         let area = area(service, model)
         let first = service.maskIsPicture && !(service == .google && AIService.thinks(model)) ? "The first image is a photo. " : ""
-        let rest = "Leave everything outside that area exactly as it is. \(end)"
-        return wish.isEmpty ? "\(first)The marked area is \(area).\n\(words[.remove])\n\(rest)" : "\(first)Change only \(area), like this: \(wish)\n\(words[.change])\n\(rest)"
+        if wish.isEmpty {
+            return "\(first)Remove everything inside \(area), and continue the surroundings there so that it looks as if nothing had ever been there. Do not put anything new in its place. Leave everything outside that area exactly as it is. \(keep) Return only the edited photo."
+        }
+        return "\(first)Change only \(area), like this: \(wish)\nLet it blend in with the surroundings. Leave everything outside that area exactly as it is. \(keep) Return only the edited photo."
     }
 
     /// Extend and Reframe: the photo lies on a larger canvas, what is around it has to be made up.
-    static func surroundings(for service: AIService, model: String = "", words: AIWords = AIWords()) -> String {
+    static func surroundings(for service: AIService, model: String = "") -> String {
         let area = area(service, model)
         let first = service.maskIsPicture && !(service == .google && AIService.thinks(model)) ? "The first image is a photo on a larger gray canvas. " : "The image is a photo on a larger gray canvas. "
-        return "\(first)Fill \(area). Nothing gray may be left.\n\(words[.extend])\nKeep the photo itself exactly where and as it is, with the same framing and size. Return only the finished photo."
+        return "\(first)Fill \(area) by continuing the scene of the photo naturally beyond its edges, as if the camera had seen more of it. Nothing gray may be left. Keep the photo itself exactly where and as it is: the same framing, size, perspective, light, colors, sharpness and grain, and every person looking exactly the same. Do not add new people, text, borders or watermarks. Return only the finished photo."
     }
 
     /// photo and mask show the same region in the same size. Google: photo JPEG, mask white on black. OpenAI: both PNG, mask
@@ -309,7 +281,7 @@ enum AIEdit {
                 if mask == nil { shape["aspectRatio"] = region.ratio }
                 let parts = [image(photo, mask == nil ? nil : "BASE_IMAGE")] + (mask.map { [image($0, "MASK")] } ?? []) + [["text": prompt]]
                 let body: [String: Any] = ["contents": [["parts": parts]],
-                                           "generationConfig": ["responseModalities": ["TEXT", "IMAGE"], "thinkingConfig": ["thinkingLevel": quality == .best ? "MEDIUM" : "MINIMAL"], "imageConfig": shape]]
+                                           "generationConfig": ["responseModalities": ["TEXT", "IMAGE"], "thinkingConfig": ["thinkingLevel": quality == .best ? "HIGH" : "MINIMAL"], "imageConfig": shape]]
                 headers["Content-Type"] = "application/json"
                 return AICall(url: URL(string: "https://\(service.host!)/v1beta/models/\(model):generateContent")!, headers: headers,
                               body: try JSONSerialization.data(withJSONObject: body))
@@ -330,8 +302,6 @@ enum AIEdit {
             var body: [String: Any] = ["model": model, "prompt": prompt, "input_references": [image(photo)] + (mask.map { [image($0)] } ?? []), "aspect_ratio": region.ratio]
             // only a size the model knows: others are refused
             if let sizes = own?.model.sizes, let size = (max(region.width, region.height) > 1536 ? ["2K", "1K"] : ["1K", "2K"]).first(where: sizes.contains) { body["resolution"] = size }
-            // left to itself a model may take the dearest
-            if own?.model.qualities?.contains("medium") == true { body["quality"] = "medium" }
             headers["Content-Type"] = "application/json"
             return AICall(url: URL(string: "https://\(service.host!)/api/v1/images")!, headers: headers, body: try JSONSerialization.data(withJSONObject: body))
         case .openAI, .custom:
@@ -346,10 +316,6 @@ enum AIEdit {
                 d.append(data); d.append(Data("\r\n".utf8))
             }
             field("model", model); field("prompt", prompt); field("size", "\(region.width)x\(region.height)"); field("output_format", "png")
-            if service == .openAI {
-                // Left out, OpenAI picks: a picture may then cost ten times another. And it plans as much as it can, which changes more than was asked for.
-                field("quality", quality == .best ? "high" : "medium"); field("complexity", quality == .best ? "medium" : "low")
-            }
             file("image[]", "photo.png", photo)
             if let mask { file("mask", "mask.png", mask) }
             if service == .custom, !plain {

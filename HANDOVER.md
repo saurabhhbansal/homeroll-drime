@@ -412,10 +412,6 @@ Sections below that say "Backup & Offline" mean these pages.
   picture; `AIModel.openRouter` offers only models that take two pictures and know `AIRegion.common`. Custom is OpenAI's `/images/edits`. Servers disagree about the mask: OpenAI changes what is
   see-through, LocalAI and stable-diffusion.cpp what is white, vLLM-Omni wants it as `mask_image`. `AIMask.both` is right for all of them, so its colours must never be multiplied with alpha. Tried on a real stable-diffusion.cpp server (SD 1.5): with it the marks change, with OpenAI's mask everything but the marks. A server that refuses the
   extra fields is asked once more with only what OpenAI knows (`AIJob.plain`). An answer in another shape is refused (`AIJob.strict`).
-- **Cost** (prices of Dec 2026, not measured with a key): the picture that comes back is nearly all of it, the words are under 2 %. OpenAI is told `quality` and `complexity` (left out: `auto` and `high`), Google's best thinks
-  `MEDIUM`, and `gemini-3-pro-image` comes last because it costs about four times as much. OpenRouter: `quality` medium where the model has it.
-- **Instructions** (`AIWords`, UserDefaults `ai.words.*`): the owner's own words for removing, changing and extending, for every service. Only what differs from the app's is stored. What the app must say itself (marked part, framing) is
-  added around them. No service takes a separate system prompt for picture edits. The model on the iPhone knows no words; with On Device chosen, Image Playground is offered (iOS 27).
 - The owner's server: `AIAddress` allows http only in their own network; a key belongs to the address it was saved with, both go together (`setServer`), and `AIEdit.mayGo` keeps requests on that host and port.
 - Model names are in `AIService.models` (newest first, an older one behind it); they get old. `HR_TEST_AI=sample` (DEBUG): the app answers itself, nothing is sent.
 - **Not tested with a real key yet** (none was available): requests and answers follow the documentation of December 2026.

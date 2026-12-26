@@ -735,4 +735,10 @@ review at most 25 people can sign in; the access token has no such limit.
 - Photos tells for videos on the iPhone (`.videoScreenRecording`); freed ones keep it in their snapshot (`screenRecording`); those freed
   earlier and those only in Drime are known by iOS' file names (`CatalogRules.isScreenRecording`). Tags are made anew with every build of
   the index, so recordings already backed up appear at the first start.
-- **Still never filled: ProRes and Imports.** Apple gives apps neither a subtype nor a smart album for them.
+- **ProRes and Imports** (`FileMarks`, `FileMarkRules`): Apple gives apps neither a subtype nor a smart album, so each file is looked into
+  once: the codec of a video, the camera's maker of a photo or video. On the iPhone without downloads, otherwise a few kilobytes from Drime on
+  Wi-Fi with the app open, one a second. The answers are in `file-marks.json`.
+- **Imports means "not shot with an iPhone or iPad"** (Pranav's rule), not Apple's own list: another maker's camera or phone, or a file that names
+  no camera (WhatsApp, the web, scans). Screenshots and screen recordings stay out. A photo from another iPhone is not recognised, and an
+  iPhone photo that lost its camera data on the way counts.
+- **Checks**: `scripts/check-file-marks.swift`, on files Apple's own writers make. Not yet seen with a real ProRes video.

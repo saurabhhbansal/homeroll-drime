@@ -21,6 +21,7 @@ The owner uses the app daily; an update must never lose backup progress, preview
   offline picture). `Ledger.reset()` only on an explicit Disconnect.
 - `album-sync.json` (same folder) holds which photos of iCloud Shared Albums the owner syncs to Drime, and which they left out;
   a copy lies in each album's folder in Drime. Never removed because an album or a photo is missing in iCloud.
+- `file-marks.json` (same folder) holds which files were looked into for ProRes and Imports (`FileMarks`); it can be made again.
 - `backup-issues.json` (same folder) holds why items are not backed up yet.
 - People on iOS 27 started from zero with Apple's own grouping, as the owner asked (Dec 2026): no names or corrections taken over.
   They live in `faces-apple.sqlite` and `faces-apple/`; `faces.sqlite` (iOS 26) stays where it is and is not touched. Not a precedent:

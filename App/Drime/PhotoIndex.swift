@@ -31,7 +31,7 @@ struct CatalogItem: Sendable {
     let entryID: Int64?
     let entryHash: String?
     let liveHash: String?
-    let tags: [String]
+    var tags: [String]
     /// Freed items: localIdentifier of their compressed copy in the Photos library (previews come from there)
     var standIn: String? = nil
     /// Further compressed copies of this photo in the Photos library (localIdentifiers): not items of their own
@@ -157,7 +157,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let ratios = ledger.extras.compactMapValues(\.ratio)
         let favorites = ledger.extras.compactMapValues(\.favorite)
         let hidden = Set(ledger.extras.compactMap { $0.value.hidden == true ? $0.key : nil })
-        let motion = ledger.extras.compactMapValues(\.motion)
+        let motion = ledger.extras.compactMapValues(\.motion), marks = FileMarks.shared.all
         let revision = ledger.revision
         let canRead = authorized
         // "Limited Access" shows some photos only: an original that is not visible may still be on the iPhone
@@ -168,7 +168,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             await previous?.value
             var built = await Task.detached(priority: .userInitiated) {
                 Self.build(canRead: canRead, full: full, records: records, cloud: cloud, names: names,
-                           ratios: ratios, favorites: favorites, hidden: hidden, motion: motion)
+                           ratios: ratios, favorites: favorites, hidden: hidden, motion: motion, marks: marks)
             }.value
             #if DEBUG && targetEnvironment(simulator)
             if AlbumSync.shared.isSample {
@@ -212,6 +212,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             self.version += 1
             self.readNames(built.unread)
             ClipCheck.shared.kick()
+            FileMarks.shared.kick()
         }
     }
 
@@ -705,12 +706,13 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     // MARK: Build
 
     nonisolated static func build(canRead: Bool, full: Bool, records: [String: BackupRecord], cloud: [Int64: CloudItem], names: [String: String],
-                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>, motion: [String: Bool] = [:]) -> Built {
+                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>, motion: [String: Bool] = [:], marks: [String: String] = [:]) -> Built {
         var b = Built()
         var links = CopyLinks(records)
         links.flagged = hidden
         func add(_ item: CatalogItem, _ ref: CatalogRules.Ref) {
             var it = item
+            it.tags += FileMarks.tags(marks[it.asset.id])
             it.copies = links.extra[ref] ?? []; it.twins = links.twins[ref] ?? []; it.copyEntries = links.copyEntries[ref] ?? []
             // freed items with a copy in Photos take its hidden flag (set below); other Drime items the app's own
             if !it.isLocal, it.standIn == nil { it.asset.isHidden = hidden.contains(it.asset.id) }

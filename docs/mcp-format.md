@@ -264,7 +264,7 @@ Items are sorted by capture time and ID and cut per year of `taken`, at most 150
 | `live`, `fav` | `true` or left out |
 | `cap` | caption, up to 2000 characters |
 | `labels` | up to 8 scene labels, best first |
-| `tags` | kinds: `screenshot`, `screen recording`, `selfie`, `portrait`, `panorama`, `live photo`, `time-lapse`, `slo-mo`, `cinematic`, `burst`, `animated`, `raw`, `receipt`, `document`, `handwriting`, `illustration`, `qr code`, `pet`, `food`, … |
+| `tags` | kinds: `screenshot`, `screen recording`, `prores`, `import`, `selfie`, `portrait`, `panorama`, `live photo`, `time-lapse`, `slo-mo`, `cinematic`, `burst`, `animated`, `raw`, `receipt`, `document`, `handwriting`, `illustration`, `qr code`, `pet`, `food`, … |
 | `albums` | album IDs |
 | `people` | person IDs, only with `shares_people` |
 | `where` | `phone`, `freed`, `drime` |

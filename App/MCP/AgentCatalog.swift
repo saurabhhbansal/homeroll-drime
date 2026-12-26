@@ -31,7 +31,7 @@ enum AgentCatalog {
     struct Person: Sendable { var id: String; var name: String; var items: Set<String>; var fit: AgentFit? }
 
     static let kinds: [String: String] = [
-        "Bildschirmfotos": "screenshot", "Bildschirmaufnahmen": "screen recording", "Panoramen": "panorama", "Porträt": "portrait", "Live Photos": "live photo", "Zeitraffer": "time-lapse",
+        "Bildschirmfotos": "screenshot", "Bildschirmaufnahmen": "screen recording", "ProRes": "prores", "Importe": "import", "Panoramen": "panorama", "Porträt": "portrait", "Live Photos": "live photo", "Zeitraffer": "time-lapse",
         "Slo-Mo": "slo-mo", "Kino": "cinematic", "Serien": "burst", "Selfies": "selfie", "Animiert": "animated", "RAW": "raw", "Belege": "receipt",
         "Dokumente": "document", "Handschrift": "handwriting", "Illustrationen": "illustration", "QR-Codes": "qr code", "Haustiere": "pet",
         "Essen": "food", "Karten": "map",

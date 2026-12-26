@@ -428,13 +428,13 @@ final class FreeUp {
     /// SHA-256 of a file in Photos, read as it comes: no copy on the disk, and PhotoKit really stops when this is
     /// cancelled or takes too long (a request that is only left alone goes on and keeps the next ones waiting).
     /// `as`: with this burst ID in place of its own (`BurstID`). `moved`: another piece has arrived, and how far that is.
-    static func localHash(_ res: PHAssetResource, burst: String? = nil, as other: String? = nil,
+    static func localHash(_ res: PHAssetResource, burst: String? = nil, as other: String? = nil, network: Bool = true,
                           also: (@Sendable (Data) -> Void)? = nil, moved: (@Sendable (HideTrouble, Double?) -> Void)? = nil) async throws -> String {
         let burst = burst != other && other != nil ? burst : nil
         let got = Hashing(whole: burst != nil)
         // (never without a limit: Photos does not always answer for an original in iCloud)
         let all = Self.size(of: [res]), read = Counter()
-        try await BackupEngine.read(res, network: true, stall: 90, loading: { if read.add(0) == 0, $0 < 1 { moved?(.icloud, $0) } }) { d in
+        try await BackupEngine.read(res, network: network, stall: 90, loading: { if read.add(0) == 0, $0 < 1 { moved?(.icloud, $0) } }) { d in
             got.add(d); also?(d)
             let n = read.add(Int64(d.count))
             moved?(.photos, all > 0 ? min(1, Double(n) / Double(all)) : nil)

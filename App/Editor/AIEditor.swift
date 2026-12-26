@@ -24,6 +24,13 @@ final class AIEditor {
         case .custom: AIOwn(model: AIModel(id: customModel), base: address)
         }
     }
+    /// The owner's own instructions
+    private(set) var words = AIWords()
+    func say(_ text: String, for k: AIWords.Kind) {
+        words.own[k] = AIWords.clean(text, k)
+        keep(words.own[k], "ai.words." + k.rawValue)
+    }
+
     /// Who gets the photo, as the owner knows them
     var who: String { service == .custom ? address?.host ?? "your server" : service.company }
     var missing: String { service == .custom ? "Add the address of your server and a model first." : "Add your key first." }
@@ -49,6 +56,7 @@ final class AIEditor {
         routed = d.data(forKey: "ai.openRouter.model").flatMap { try? JSONDecoder().decode(AIModel.self, from: $0) } ?? .suggested
         address = d.string(forKey: "ai.custom.address").flatMap(AIAddress.parse)
         customModel = d.string(forKey: "ai.custom.model") ?? ""
+        for k in AIWords.Kind.allCases { words.own[k] = d.string(forKey: "ai.words." + k.rawValue).flatMap { AIWords.clean($0, k) } }
         look()
     }
     private func keep(_ v: Any?, _ name: String) {
@@ -192,6 +200,9 @@ struct AIEditingPage: View {
                 if ai.service == .custom { server; serverModel; serverKey } else { key }
                 if ai.service == .openRouter { routedModel }
             } footer: { about }
+            if ai.hasKey {
+                Section { NavigationLink("Instructions") { AIWordsPage() }.accessibilityIdentifier("ai.words") }
+            }
         }
         .navigationTitle("AI Editing")
         .navigationBarTitleDisplayMode(.inline)
@@ -374,5 +385,37 @@ struct AIEditingPage: View {
             typed = ""; message = note
             Haptics.success()
         }
+    }
+}
+
+/// What the service is told for each kind of edit, to change or to put back.
+struct AIWordsPage: View {
+    @State private var ai = AIEditor.shared
+    @State private var typed: [AIWords.Kind: String] = [:]
+    @FocusState private var typing: AIWords.Kind?
+
+    var body: some View {
+        List {
+            ForEach(AIWords.Kind.allCases) { k in
+                Section {
+                    TextField("Instructions", text: text(k), axis: .vertical).lineLimit(3...14).focused($typing, equals: k)
+                        .accessibilityIdentifier("ai.words." + k.rawValue)
+                    if AIWords.clean(text(k).wrappedValue, k) != nil {
+                        Button("Use Fotos’ Instructions") { typing = nil; typed[k] = AIWords.standard(k) }
+                    }
+                } header: { Text(name(k)).textCase(nil) } footer: {
+                    if k == .extend { Text("Fotos always adds which part of the photo may change and that the rest stays in place.") }
+                }
+            }
+        }
+        .navigationTitle("Instructions")
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { typing = nil } } }
+        .onDisappear { for (k, t) in typed { ai.say(t, for: k) } }
+    }
+    private func text(_ k: AIWords.Kind) -> Binding<String> { Binding(get: { typed[k] ?? ai.words[k] }, set: { typed[k] = $0 }) }
+    private func name(_ k: AIWords.Kind) -> LocalizedStringKey {
+        switch k { case .remove: "Remove Something"; case .change: "Describe a Change"; case .extend: "Extend and Reframe" }
     }
 }

@@ -153,7 +153,7 @@ struct PinCard: View {
         case .album, .section(.albums), .section(.sharedAlbums), .section(.people), .section(.folders): return nil
         case .section(.featured): return model.featured.first?.id
         case .section(.memories): return MemoryCenter.shared.items.first?.key.id
-        case .section: return all.last(where: \.isImage)?.id
+        case .section: return timeline.shownLoaded.last(where: \.isImage)?.id
         }
     }
 }

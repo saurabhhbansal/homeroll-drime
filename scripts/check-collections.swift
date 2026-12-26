@@ -1,6 +1,6 @@
 import Foundation
 
-// Compile alongside App/Collections/SectionOrder.swift and FeaturedRules.swift. Runs without a simulator.
+// Compile alongside App/Collections/SectionOrder.swift, FeaturedRules.swift and App/Library/LeftOutRules.swift. Runs without a simulator.
 @main
 enum CheckCollections {
     static func main() {
@@ -21,6 +21,7 @@ enum CheckCollections {
             expect(out.sorted() == known && out.filter(shown.contains) == shown, "random move")
         }
         featured()
+        leftOut()
         print("Passed collections checks")
     }
 
@@ -48,6 +49,20 @@ enum CheckCollections {
         expect(pick(photos(36, apart: 0), 4).count == 4 && pick(many, 0).isEmpty && pick([], 200).isEmpty, "limits")
         expect(!FeaturedRules.isTextHeavy("") && !FeaturedRules.isTextHeavy("STOP\nExit 5"), "a sign")
         expect(FeaturedRules.isTextHeavy("a\nb\nc\nd\ne\nf") && FeaturedRules.isTextHeavy(String(repeating: "x", count: 80)), "a letter")
+    }
+
+    /// Albums excluded from All Photos
+    static func leftOut() {
+        let months = ["a": "2026-01-01", "b": "2026-01-01", "c": "2026-02-01"]
+        // "x" is deleted or hidden; "b" is in two excluded albums
+        let l = LeftOut(["a", "b", "x", "b", "c"]) { months[$0] }
+        expect(l.ids == ["a", "b", "c"] && l.months == ["2026-01-01": 2, "2026-02-01": 1], "each photo once, no missing one")
+        expect(l.shown("2026-01-01", of: 5) == 3 && l.shown("2026-02-01", of: 1) == 0 && l.shown("2026-03-01", of: 4) == 4, "numbers of the months")
+        expect(l.shown("2026-01-01", of: 1) == 0, "never below zero while the numbers are of two builds")
+        expect(l.without(["a", "d", "c"], id: { $0 }) == ["d"], "the others stay, in order")
+        expect(LeftOut().without(["a"], id: { $0 }) == ["a"] && LeftOut().shown("2026-01-01", of: 2) == 2, "nothing excluded")
+        let numbers = LeftOut(months: l.months)
+        expect(numbers.ids.isEmpty && numbers.shown("2026-01-01", of: 5) == 3, "the numbers of the last use")
     }
 
     static func expect(_ ok: Bool, _ what: String, line: Int = #line) {

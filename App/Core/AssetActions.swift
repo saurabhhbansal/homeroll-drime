@@ -712,7 +712,7 @@ struct AssetMenu: View {
     }
 
     @ViewBuilder private var showInLibraryButton: some View {
-        if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden {
+        if assets.count == 1, let a = assets.first, app.outsideLibrary, !a.isHidden, !PhotoIndex.shared.leftOut.ids.contains(a.id) {
             Button("Show in Library", systemImage: "photo.on.rectangle") { app.showInLibrary(a.id) }
         }
     }
@@ -855,7 +855,7 @@ enum AssetMenuUIKit {
                 UIAction(title: "Adjust Location", image: img("mappin.circle")) { _ in app.sheet = .location([a]) },
             ]),
         ]
-        if app.outsideLibrary, !a.isHidden {
+        if app.outsideLibrary, !a.isHidden, !PhotoIndex.shared.leftOut.ids.contains(a.id) {
             place.append(UIAction(title: "Show in Library", image: img("photo.on.rectangle")) { _ in app.showInLibrary(a.id) })
         }
         let delete = UIMenu(options: .displayInline, children: [

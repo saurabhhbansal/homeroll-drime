@@ -827,3 +827,15 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Merge** reads every file again, gives the kept copy the albums, captions, favorite and place of the others, then `Actions.delete`: iOS asks, Recently Deleted keeps them.
   A file in Drime that the kept copy needs stays. A copy with versions of its own in Drime is not offered.
 - **Checks**: `scripts/check-catalog.swift`, `UITests/DuplicatesTests.swift` (`HR_TEST_DUPLICATES=1` adds two copies). Not seen on a real iPhone yet.
+
+## 26 Dec 2026: Exclude an album from All Photos (`LeftOut`, `ExcludedAlbums`)
+
+- A tick in the menu of every own album ("…" and holding it). Its photos leave the Library tab (All, Months, Years, its filters and the item count) and what
+  the app picks by itself: memories (not those somebody made), "On This Day" notifications, Featured, Recent Days, widgets. They stay in their albums, search,
+  Favorites, People, Map, Trips, categories, the photo picker and the backup. Nothing is hidden or moved, Apple's Photos still shows them.
+- **One excluded album is enough**, whatever other albums a photo is in. The members are those of the album's page (`Albums.members`), freed ones included; a deleted album
+  leaves nothing out. The Android app follows the same rules.
+- **How**: `PhotoIndex.leftOut`, found with every build and right after a tap (`findLeftOut`). `TimelineStore` still loads everything (`buckets`, `allLoaded`); the Library uses
+  `shownBuckets`, `shownLoaded`, `gridCells`, `days`. **A new screen of the Library has to use those**, everything else `allLoaded`.
+- **Kept** in UserDefaults on this device: `album.excluded` (album IDs) and `album.excluded.months` (numbers for the first frame). Not passed on to other devices: album IDs differ there.
+- **Checks**: `scripts/check-collections.swift`, `UITests/ExcludedAlbumTests.swift` (`HR_TEST_EXCLUDED=1` makes an album of three photos). Not seen on a real iPhone yet.

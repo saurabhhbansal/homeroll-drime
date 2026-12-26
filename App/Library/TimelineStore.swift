@@ -23,7 +23,25 @@ struct DayGroup: Identifiable, Hashable, Sendable {
 @MainActor @Observable
 final class BucketData {
     private(set) var assets: [Asset]?
+    /// The month's days as the Library shows them, without photos of excluded albums (`LeftOut`)
     private(set) var days: [DayGroup] = []
+    @ObservationIgnored private var allDays: [DayGroup] = []
+    @ObservationIgnored private var out: Set<String> = []
+    init(leavingOut ids: Set<String> = []) { out = ids }
+
+    func leaveOut(_ ids: Set<String>) {
+        let old = out
+        out = ids
+        guard let assets, assets.contains(where: { old.contains($0.id) != ids.contains($0.id) }) else { return }
+        days = Self.without(ids, allDays)
+    }
+    private static func without(_ ids: Set<String>, _ days: [DayGroup]) -> [DayGroup] {
+        guard !ids.isEmpty else { return days }
+        return days.compactMap { d in
+            let rest = d.assets.filter { !ids.contains($0.id) }
+            return rest.isEmpty ? nil : rest.count == d.assets.count ? d : DayGroup(day: d.day, assets: rest)
+        }
+    }
     /// Objekte ohne Server-Vorschau (kein thumbhash) → Monat wird später erneut abgefragt.
     @ObservationIgnored private(set) var missing = 0
     /// Zuletzt angezeigt (Wächter fragt zuerst die Monate nach, die man gerade ansieht).
@@ -34,7 +52,8 @@ final class BucketData {
     func set(_ a: [Asset], days d: [DayGroup]? = nil) {
         assets = a
         missing = a.reduce(0) { $0 + (ImageCache.shared.isMissing($1.id) ? 1 : 0) }
-        days = d ?? Self.group(a)
+        allDays = d ?? Self.group(a)
+        days = Self.without(out, allDays)
     }
     /// Tage eines Monats (im Hintergrund vorberechnet, wenn viele Monate auf einmal kommen).
     nonisolated static func group(_ a: [Asset]) -> [DayGroup] {
@@ -47,7 +66,37 @@ final class BucketData {
 @MainActor @Observable
 final class TimelineStore {
     /// Älteste zuerst – die Mediathek zeigt wie Apple Fotos das Neueste unten.
-    private(set) var buckets: [TimeBucket] = [] { didSet { contentRevision += 1 } }
+    private(set) var buckets: [TimeBucket] = [] { didSet { contentRevision += 1; countShown() } }
+
+    /// Photos of excluded albums: they are loaded like all others (`buckets`, `allLoaded`: albums, search, backup …),
+    /// but the Library shows neither them nor months without other photos.
+    private(set) var leftOut = ExcludedAlbums.lastCounts
+    private(set) var shownBuckets: [TimeBucket] = []
+    @ObservationIgnored private var leftOutAssets: [String: Asset] = [:]
+    var shownCount: Int { shownBuckets.reduce(0) { $0 + $1.count } }
+    /// `allLoaded` as the Library shows it
+    var shownLoaded: [Asset] { leftOut.without(allLoaded, id: \.id) }
+
+    private func countShown() {
+        let new = leftOut.months.isEmpty ? buckets : buckets.compactMap { b -> TimeBucket? in
+            let n = leftOut.shown(b.timeBucket, of: b.count)
+            return n > 0 ? TimeBucket(timeBucket: b.timeBucket, count: n) : nil
+        }
+        if shownBuckets != new { shownBuckets = new }
+    }
+
+    /// Takes over what the catalog found, before anything new from it is shown.
+    private func readLeftOut() {
+        let index = PhotoIndex.shared
+        guard index.ready, index.leftOut != leftOut else { return }
+        leftOut = index.leftOut
+        for d in data.values { d.leaveOut(leftOut.ids) }
+        contentRevision += 1
+        countShown()
+    }
+
+    /// An album was excluded or shown again, or got other photos.
+    func leftOutChanged() async { readLeftOut(); await rebuildNow() }
     @ObservationIgnored private var data: [String: BucketData] = [:]
     private(set) var loading = false
     var error: String?
@@ -78,15 +127,18 @@ final class TimelineStore {
     /// Objekt per Kennung über das Raster-Verzeichnis – `allLoaded.filter` ging bei 85 000 Objekten jedes Mal alle
     /// durch (gemessen ~25 ms für „Zuletzt angesehen“ je Tastendruck, ~7 ms je Auswahl-Änderung).
     func asset(_ id: String) -> Asset? {
-        guard let i = gridIndex[id], i < gridCells.count, case .asset(let a, _) = gridCells[i] else { return nil }
+        guard let i = gridIndex[id], i < gridCells.count, case .asset(let a, _) = gridCells[i] else { return leftOutAssets[id] }
         return a
     }
     /// Mehrere Objekte in Zeitleisten-Reihenfolge (älteste zuerst, wie `allLoaded.filter`), ohne Doppelte.
     func assets(_ ids: some Sequence<String>) -> [Asset] {
-        Set(ids.compactMap { gridIndex[$0] }).sorted().compactMap { i in
+        let ids = Set(ids)
+        let inGrid = ids.compactMap { gridIndex[$0] }.sorted().compactMap { i -> Asset? in
             guard i < gridCells.count, case .asset(let a, _) = gridCells[i] else { return nil }
             return a
         }
+        let others = leftOutAssets.isEmpty ? [] : ids.compactMap { gridIndex[$0] == nil ? leftOutAssets[$0] : nil }
+        return others.isEmpty ? inGrid : (inGrid + others).sorted { ($0.date, $0.id) < ($1.date, $1.id) }
     }
 
     var years: [Int] {
@@ -100,7 +152,7 @@ final class TimelineStore {
     /// Monatsdaten (beobachtet nur diesen Monat).
     func bucket(_ b: String) -> BucketData {
         if let d = data[b] { return d }
-        let d = BucketData(); data[b] = d; return d
+        let d = BucketData(leavingOut: leftOut.ids); data[b] = d; return d
     }
     func assets(_ b: String) -> [Asset]? { bucket(b).assets }
     func days(in b: String) -> [DayGroup] { bucket(b).days }
@@ -121,7 +173,8 @@ final class TimelineStore {
         provisional = true
         buckets = s.months.map { TimeBucket(timeBucket: $0.key, count: $0.count) }
         tail = Dictionary(grouping: s.tiles, by: \.month).mapValues { $0.map(\.asset) }
-        let (_, cells, idx) = Self.build(buckets, buckets.map { _ in nil }, tail: tail)
+        countShown()
+        let (_, cells, idx, _) = Self.build(buckets, buckets.map { _ in nil }, tail: tail, out: leftOut)
         gridCells = cells; gridIndex = idx
         Task { @MainActor [weak self] in
             let gone = await Task.detached(priority: .userInitiated) { s.gone() }.value
@@ -261,6 +314,7 @@ final class TimelineStore {
             }
             // Photos may have hidden a cached item while the app was closed.
             await PhotoIndex.shared.settled()
+            self?.readLeftOut()
             for await (k, a, days) in stream {
                 guard let self, self.generation == gen else { return }
                 // Frisch vom Server Geholtes nie mit dem älteren Stand vom iPhone überschreiben
@@ -289,6 +343,7 @@ final class TimelineStore {
         do {
             let raw = try await ImmichClient.shared.bucketsData(atOnce: buckets.isEmpty)
             let b = try JSONDecoder().decode([TimeBucket].self, from: raw).sorted { $0.timeBucket < $1.timeBucket }
+            readLeftOut()
             let old = Dictionary(buckets.map { ($0.timeBucket, $0.count) }, uniquingKeysWith: { a, _ in a })
             if buckets != b { buckets = b }
             provisional = false
@@ -342,6 +397,7 @@ final class TimelineStore {
         guard let d = try? await ImmichClient.shared.bucketData(b, atOnce: bucket(b).assets == nil) else { return }
         let r = await Task.detached(priority: .userInitiated) { ImmichClient.decodeBucket(d).map { ($0, BucketData.group($0)) } }.value
         guard let (a, days) = r, gen == generation else { return }
+        readLeftOut()
         loadedSignature[b] = signature
         save(d, to: file(b))
         // Nur neue Vorschauen (thumbhash) → Kacheln melden sich selbst (.thumbChanged); das 80k-Raster nicht neu bauen
@@ -417,11 +473,12 @@ final class TimelineStore {
         let prev = rebuildChain
         let t = Task { @MainActor in
             await prev?.value
+            readLeftOut()
             guard builtRevision != contentRevision else { return }
             let rev = contentRevision
-            let bs = buckets, lists = bs.map { data[$0.timeBucket]?.assets }, local = localAssets, tail = self.tail
-            let (all, cells, idx) = await Task.detached(priority: .userInitiated) { Self.build(bs, lists, local, tail: tail) }.value
-            allLoaded = all; gridCells = cells; gridIndex = idx
+            let bs = buckets, lists = bs.map { data[$0.timeBucket]?.assets }, local = localAssets, tail = self.tail, out = leftOut
+            let (all, cells, idx, left) = await Task.detached(priority: .userInitiated) { Self.build(bs, lists, local, tail: tail, out: out) }.value
+            allLoaded = all; gridCells = cells; gridIndex = idx; leftOutAssets = left
             builtRevision = rev
             version += 1
             if !restoring, !allLoaded.isEmpty, OfflineSync.shared.timeline === self {
@@ -434,17 +491,21 @@ final class TimelineStore {
     }
 
     private nonisolated static func build(_ bs: [TimeBucket], _ lists: [[Asset]?], _ local: [Asset] = [],
-                                          tail: [String: [Asset]] = [:]) -> ([Asset], [GridItemRef], [String: Int]) {
+                                          tail: [String: [Asset]] = [:], out: LeftOut) -> ([Asset], [GridItemRef], [String: Int], [String: Asset]) {
         let total = bs.reduce(0) { $0 + $1.count }
         var all: [Asset] = []; all.reserveCapacity(total)
         var cells: [GridItemRef] = []; cells.reserveCapacity(total)
+        var left: [String: Asset] = [:]
         for (b, list) in zip(bs, lists) {
             if let list {
                 all += list
-                cells += list.map { .asset($0, bucket: b.timeBucket) }
+                for a in list {
+                    if out.ids.contains(a.id) { left[a.id] = a } else { cells.append(.asset(a, bucket: b.timeBucket)) }
+                }
             } else {
-                let known = (tail[b.timeBucket] ?? []).suffix(b.count)
-                cells += (0..<(b.count - known.count)).map { .placeholder(bucket: b.timeBucket, index: $0) }
+                let count = out.shown(b.timeBucket, of: b.count)
+                let known = out.without(tail[b.timeBucket] ?? [], id: \.id).suffix(count)
+                cells += (0..<(count - known.count)).map { .placeholder(bucket: b.timeBucket, index: $0) }
                 cells += known.map { .asset($0, bucket: b.timeBucket) }
             }
         }
@@ -452,7 +513,7 @@ final class TimelineStore {
         cells += local.sorted { $0.date < $1.date }.map { .asset($0, bucket: "local") }
         var idx: [String: Int] = [:]; idx.reserveCapacity(cells.count)
         for (i, c) in cells.enumerated() { idx[c.id] = i }
-        return (all, cells, idx)
+        return (all, cells, idx, left)
     }
 
     /// Änderungen aus der App: Monat im Speicher verwerfen, damit der nächste Start ihn frisch holt.
@@ -481,6 +542,6 @@ final class TimelineStore {
         generation += 1
         loadAllTask?.cancel(); loadAllTask = nil
         buckets = []; data = [:]; tail = [:]; provisional = false; restored = false
-        allLoaded = []; gridCells = []; gridIndex = [:]; version += 1
+        allLoaded = []; gridCells = []; gridIndex = [:]; leftOutAssets = [:]; version += 1
     }
 }

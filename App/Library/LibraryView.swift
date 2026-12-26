@@ -98,7 +98,7 @@ struct LibraryView: View {
             }
         }
         .overlay {
-            if timeline.buckets.isEmpty {
+            if timeline.shownBuckets.isEmpty {
                 if timeline.loading { LoadingIndicator().tint(Color.primary) }
                 else if let e = timeline.error {
                     ContentUnavailableView {
@@ -496,7 +496,7 @@ struct AllGrid: View {
                       guard i < items.count, case .asset(let a, _) = items[i] else { return }
                       zoomRect = rect
                       // noch nicht gesicherte iPhone-Fotos stehen hinter der Server-Zeitleiste
-                      let all = app.libraryCustomized ? (query.list ?? []) : timeline.allLoaded + timeline.localAssets.sorted { $0.date < $1.date }
+                      let all = app.libraryCustomized ? (query.list ?? []) : timeline.shownLoaded + timeline.localAssets.sorted { $0.date < $1.date }
                       // The grid snapshot can be ahead of the backing list during a refresh.
                       guard let index = all.firstIndex(where: { $0.id == a.id }) else {
                           // tapped in the first moments: swipe through the rows remembered from the last use
@@ -528,7 +528,7 @@ struct AllGrid: View {
                       guard app.columns < GridZoom.dense else { return }
                       // like Photos: "4,600 Items" at the newest end, the dates of the visible rows while scrolling
                       if scroll.atEnd, !app.libraryCustomized {
-                          caption.show(subtitle: String(localized: "\(timeline.totalCount.formatted()) Items"), atRest: true)
+                          caption.show(subtitle: String(localized: "\(timeline.shownCount.formatted()) Items"), atRest: true)
                       } else {
                           let a = date(items[lo]), b = date(items[hi])
                           caption.show(subtitle: Self.range.string(from: min(a, b), to: max(a, b)))
@@ -536,7 +536,7 @@ struct AllGrid: View {
                   },
                   // Apple shows no footer; ours only when the backup needs a tap (paused, failed)
                   footer: app.libraryCustomized || !LibraryFooter.needsAttention ? nil
-                      : AnyView(LibraryFooter(refresh: timeline.totalCount) { app.showBackup = true }))
+                      : AnyView(LibraryFooter(refresh: timeline.shownCount) { app.showBackup = true }))
             // beside a sidebar the photos keep clear of it; under the bars at the side of an iPhone Duo they go on, as in Photos
             .ignoresSafeArea(edges: app.sidebar ? .vertical : .all)
             .background { Color.clear.onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets = $0 } }
@@ -629,12 +629,12 @@ final class LibraryQuery {
     @ObservationIgnored private(set) var index: [String: Int] = [:]
 
     func key(_ app: AppModel, _ t: TimelineStore) -> String {
-        "\(app.sortByAdded)|\(app.filter.rawValue)|\(app.showScreenshots)|\(app.showShared)|\(t.totalCount)|\(t.allLoaded.count)"
+        "\(app.sortByAdded)|\(app.filter.rawValue)|\(app.showScreenshots)|\(app.showShared)|\(t.totalCount)|\(t.allLoaded.count)|\(t.leftOut.ids.hashValue)"
     }
 
     func refresh(app: AppModel, timeline: TimelineStore) async {
         await timeline.loadAll()
-        var all = timeline.allLoaded
+        var all = timeline.shownLoaded
         func ids(_ c: Category) async -> Set<String> { Set(await CategoryLoader.load(c, timeline: timeline).map(\.id)) }
         if !app.showScreenshots { let shots = await ids(.screenshots); all.removeAll { shots.contains($0.id) } }
         if !app.showShared, !app.userID.isEmpty { all.removeAll { ($0.ownerId ?? app.userID) != app.userID } }
@@ -772,7 +772,7 @@ struct MonthsList: View {
         ScrollViewReader { proxy in
             List {
                 Color.clear.frame(height: 60).plainRow()
-                ForEach(timeline.buckets) { b in
+                ForEach(timeline.shownBuckets) { b in
                     MonthHeader(bucket: b).id(b.timeBucket).plainRow()
                         .onAppear { track("h", of: b.timeBucket, true) }
                         .onDisappear { track("h", of: b.timeBucket, false) }
@@ -825,8 +825,8 @@ extension MonthsList {
             proxy.scrollTo(t, anchor: .top)
             return
         }
-        guard first, !timeline.buckets.isEmpty else { return }
-        for b in timeline.buckets.suffix(2) { await timeline.load(b.timeBucket) }
+        guard first, !timeline.shownBuckets.isEmpty else { return }
+        for b in timeline.shownBuckets.suffix(2) { await timeline.load(b.timeBucket) }
         try? await Task.sleep(for: .milliseconds(50))
         proxy.scrollTo("ende", anchor: .bottom)
     }
@@ -1068,7 +1068,7 @@ struct YearsList: View {
         // iPad: zwei Spalten statt bildschirmbreiter Karten (GitHub #47); Reihen von oben, das neueste Jahr unten rechts
         let n = width > 700 ? 2 : 1
         let cardHeight: CGFloat = n == 2 ? 340 : 270
-        let grouped = Dictionary(grouping: timeline.buckets) { String($0.timeBucket.prefix(4)) }
+        let grouped = Dictionary(grouping: timeline.shownBuckets) { String($0.timeBucket.prefix(4)) }
         let years = grouped.keys.sorted()
         let rows = stride(from: 0, to: years.count, by: n).map { Array(years[$0..<min($0 + n, years.count)]) }
         let center = max(0, min(rows.count - 1, rowInView ?? rows.count - 1))
@@ -1116,11 +1116,15 @@ struct YearsList: View {
 }
 
 extension TimelineStore {
+    /// Photos of a month the Library shows
+    private func images(_ month: String) -> [Asset] { leftOut.without((assets(month) ?? []).filter(\.isImage), id: \.id) }
     /// Titelbild eines Jahres: neuestes Foto mit Vorschau (fehlt sie noch auf dem Server oder offline, wäre die Karte grau)
     func yearKey(_ months: [TimeBucket]) -> Asset? {
-        return months.reversed().lazy.compactMap { self.assets($0.timeBucket)?.last(where: { $0.isImage && ImageCache.shared.hash($0.id) != nil }) }.first
-            ?? months.reversed().lazy.compactMap { self.assets($0.timeBucket)?.last(where: \.isImage) }.first
+        return months.reversed().lazy.compactMap { self.images($0.timeBucket).last(where: { ImageCache.shared.hash($0.id) != nil }) }.first
+            ?? months.reversed().lazy.compactMap { self.images($0.timeBucket).last }.first
     }
+    /// The month has a photo for the card of its year.
+    func hasPicture(_ month: String) -> Bool { images(month).contains { ImageCache.shared.hash($0.id) != nil } }
 }
 
 /// A year as in Photos: a 270 pt card, radius ≈ 14, the year 23 pt bold inset 20 at the top left.
@@ -1155,7 +1159,7 @@ struct YearCard: View {
             for m in months.reversed() {
                 guard !Task.isCancelled else { return }
                 await timeline.load(m.timeBucket)
-                if timeline.assets(m.timeBucket)?.contains(where: { $0.isImage && ImageCache.shared.hash($0.id) != nil }) == true { break }
+                if timeline.hasPicture(m.timeBucket) { break }
             }
         }
     }

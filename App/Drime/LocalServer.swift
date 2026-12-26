@@ -187,7 +187,8 @@ final class LocalServer {
             return try json(["assets": a])
         case "search/random":
             let n = f["size"] as? Int ?? 12
-            return try json(search([:], text: "").shuffled().prefix(n).map { dto($0) })
+            // only what the app picks by itself is asked for here (featured, widgets)
+            return try json(index.leftOut.without(search([:], text: ""), id: \.asset.id).shuffled().prefix(n).map { dto($0) })
         case "albums":
             let name = f["albumName"] as? String ?? String(localized: "Neues Album")
             let album = try await Albums.create(name, assets: (f["assetIds"] as? [String]) ?? [])
@@ -602,7 +603,7 @@ final class LocalServer {
         let today = cal.dateComponents([.month, .day, .year], from: now.addingTimeInterval(TimeInterval(TimeZone.current.secondsFromGMT())))
         var byYear: [Int: [CatalogItem]] = [:]
         for ids in index.months.values {
-            for id in ids {
+            for id in ids where !index.leftOut.ids.contains(id) {
                 guard let it = index.items[id] else { continue }
                 let c = cal.dateComponents([.month, .day, .year], from: it.asset.date)
                 if c.month == today.month, c.day == today.day, let y = c.year, y != today.year { byYear[y, default: []].append(it) }

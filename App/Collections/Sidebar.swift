@@ -97,12 +97,17 @@ struct CollectionsFeed: ViewModifier {
             .task(id: Turn(on: on, version: timeline.version)) { if on { await model.rebuildDerived(timeline) } }
             .onChange(of: PhotoIndex.shared.version) {
                 guard on else { return }
-                model.featured.removeAll { PhotoIndex.shared.item($0.id)?.asset.isHidden != false }
+                model.featured.removeAll { !CollectionsModel.offers($0.id) }
                 memories.removeUnavailable()
                 Task { await model.reloadAlbums() }
             }
             .onChange(of: timeline.totalCount) {
                 if on { Task { await memories.rebuild(timeline: timeline, server: model.memories) } }
+            }
+            .onChange(of: PhotoIndex.shared.leftOut) {
+                guard on, model.loaded else { return }
+                model.featured.removeAll { !CollectionsModel.offers($0.id) }
+                Task { await memories.rebuild(timeline: timeline, server: model.memories) }
             }
             .onReceive(NotificationCenter.default.publisher(for: .albumsChanged)) { _ in
                 if on { Task { await model.reloadAlbums() } }

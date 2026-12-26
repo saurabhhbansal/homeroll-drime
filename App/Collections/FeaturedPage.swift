@@ -17,6 +17,7 @@ enum FeaturedPage {
         out.formUnion(UserDefaults.standard.stringArray(forKey: "featured.removed") ?? [])
         out.formUnion(PhotoIndex.shared.tagged[PhotoIndex.tagPrefix + "Bildschirmfotos"] ?? [])
         for c in ["Belege", "Dokumente", "Handschrift", "QR-Codes"] { out.formUnion(VisionStore.shared.members(c)) }
+        out.formUnion(PhotoIndex.shared.leftOut.ids)   // albums excluded from All Photos
         out.formUnion(row.map(\.id))   // on the page anyway
         let excluded = out, seed = MemoryPrefs.dayKey(Date()), room = max(0, FeaturedRules.most - row.count)
 

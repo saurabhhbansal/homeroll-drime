@@ -223,7 +223,7 @@ final class MemoryCenter {
         let account = timeline.account
         // anderes Konto: alte Rückblicke sofort weg (sonst zeigt das neue Konto Fotos des vorigen)
         if account != builtAccount { items = []; settled = false; builtAccount = account; builtFor = ""; generation += 1 }
-        let stamp = "\(account)-\(all.count)-\(server.count)-\(MemoryPrefs.shared.custom.count)-\(NotFeatured.people.count)"
+        let stamp = "\(account)-\(all.count)-\(server.count)-\(MemoryPrefs.shared.custom.count)-\(NotFeatured.people.count)-\(PhotoIndex.shared.leftOut.ids.hashValue)"
         if all.isEmpty { settled = true }   // leere Mediathek: dann wirklich „Keine Rückblicke“
         guard force || stamp != builtFor, !all.isEmpty else { return }
         builtFor = stamp
@@ -236,10 +236,13 @@ final class MemoryCenter {
         }
         skip.formUnion(await SensitiveFilter.ids())
         skip.formUnion(await NotFeatured.assetIDs())   // „Diese Person nicht vorschlagen“ (GitHub #65)
+        // photos of albums excluded from All Photos: only in memories somebody made
+        let own = all.filter { !skip.contains($0.id) }
+        skip.formUnion(PhotoIndex.shared.leftOut.ids)
         let serverSets = server.map { ($0.data.year, $0.assets.map(\.asset).filter { visible.contains($0.id) && !skip.contains($0.id) }) }
         let prefs = MemoryPrefs.shared
         let pool = all.filter { !skip.contains($0.id) }
-        let built = await Task.detached(priority: .utility) { MemoryEngine.build(all: pool, server: serverSets, prefs: prefs) }.value
+        let built = await Task.detached(priority: .utility) { MemoryEngine.build(all: pool, own: own, server: serverSets, prefs: prefs) }.value
         guard gen == generation else { return }   // inzwischen Konto gewechselt oder neuer Aufbau
         // schon bekannte heikle Fotos fehlen sofort (nicht erst nach der Prüfung sichtbar)
         var shown = Self.without(SensitiveFilter.known(built.flatMap { [$0.key.id] + $0.assets.map(\.id) }, account: account), built)
@@ -453,11 +456,12 @@ final class MemoryCenter {
 /// Baut Rückblicke aus der Zeitleiste – wie Apple ohne Cloud: Jahrestage, Reisen, Jahres-Highlights,
 /// Jahreszeiten und Orte im Laufe der Jahre.
 enum MemoryEngine {
-    nonisolated static func build(all: [Asset], server: [(Int?, [Asset])], prefs: MemoryPrefs) -> [Memory] {
+    /// `own`: what memories somebody made can hold
+    nonisolated static func build(all: [Asset], own: [Asset], server: [(Int?, [Asset])], prefs: MemoryPrefs) -> [Memory] {
         // „Diesen Tag weniger zeigen“: Fotos dieser Tage kommen in keinen Rückblick mehr
-        let photos = all.filter { $0.isImage && (prefs.lessDays.isEmpty || !prefs.lessDays.contains(MemoryPrefs.dayKey($0.date))) }
-            .sorted { $0.date < $1.date }
-        guard !photos.isEmpty else { return [] }
+        func wanted(_ a: Asset) -> Bool { a.isImage && (prefs.lessDays.isEmpty || !prefs.lessDays.contains(MemoryPrefs.dayKey(a.date))) }
+        let photos = all.filter(wanted).sorted { $0.date < $1.date }
+        guard !own.isEmpty else { return [] }
         let cal = Calendar.wall
         let now = Date(), thisYear = cal.component(.year, from: now)
         var out: [Memory] = []
@@ -525,7 +529,7 @@ enum MemoryEngine {
         }
 
         // 6. Selbst erstellte (oben, neueste zuerst)
-        let byID = Dictionary(photos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byID = prefs.custom.isEmpty ? [:] : Dictionary(own.filter(wanted).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var custom: [Memory] = []
         for c in prefs.custom where !prefs.deleted.contains(c.id) {
             let list = c.ids.compactMap { byID[$0] }.filter { !(prefs.removed[c.id]?.contains($0.id) ?? false) }

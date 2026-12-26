@@ -1,16 +1,17 @@
 import SwiftUI
 
-/// What the album screen can show for an album shared through Drime.
+/// What the album screen can show for an album shared through Drime, or for an iCloud one that can be synced there.
 enum SharedAlbumStep: Identifiable, Equatable {
-    case add, people, rename, stop, delete, leave
+    case add, people, rename, stop, delete, leave, sync, unsync
     case remove([String])
     var id: String {
         switch self {
         case .add: "add"; case .people: "people"; case .rename: "rename"; case .stop: "stop"
         case .delete: "delete"; case .leave: "leave"; case .remove: "remove"
+        case .sync: "sync"; case .unsync: "unsync"
         }
     }
-    var isSheet: Bool { self == .add || self == .people || self == .rename }
+    var isSheet: Bool { self == .add || self == .people || self == .rename || self == .sync }
 }
 
 /// One change to a shared album with the taps and words that belong to its outcome. true = it worked.
@@ -77,6 +78,15 @@ struct SharedAlbumMenu: View {
                 Button(String(localized: "Leave Shared Album"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { step = .leave }
             }
             Divider()
+        } else if AlbumSync.shared.offers(id) {
+            // an album made in Apple's Photos
+            if AlbumSync.shared.complete(id) {
+                Button(String(localized: "Unsync"), systemImage: "icloud.slash", role: .destructive) { step = .unsync }
+            } else {
+                Button(String(localized: "Sync to Drime"), systemImage: "icloud.and.arrow.up") { step = .sync }
+                    .accessibilityIdentifier("album.sync")
+            }
+            Divider()
         }
     }
 }
@@ -111,8 +121,8 @@ private struct SharedAlbumHold: ViewModifier {
     @State private var step: SharedAlbumStep?
 
     func body(content: Content) -> some View {
-        // an album from iCloud can't be changed by apps: no menu
-        if SharedAlbums.shared.album(id) != nil || step != nil {
+        // an album from iCloud can't be changed by apps: only synced to Drime
+        if SharedAlbums.shared.album(id) != nil || AlbumSync.shared.offers(id) || step != nil {
             content.contextMenu { SharedAlbumMenu(id: id, step: $step) }
                 .modifier(SharedAlbumSteps(id: id, step: $step, refreshes: false, gone: {}))
         } else { content }
@@ -126,7 +136,7 @@ private struct SharedAlbumSteps: ViewModifier {
     let gone: () -> Void
     @Environment(AppModel.self) private var app
 
-    private var name: String { SharedAlbums.shared.album(id)?.name ?? "" }
+    private var name: String { SharedAlbums.shared.album(id)?.name ?? PhotoIndex.shared.sharedAlbum(id)?.title ?? "" }
     private var sheet: Binding<SharedAlbumStep?> {
         Binding(get: { step?.isSheet == true ? step : nil }, set: { step = $0 })
     }
@@ -156,6 +166,7 @@ private struct SharedAlbumSteps: ViewModifier {
                     }
                 }
             }
+        case .sync: AlbumSyncPage(id: id)
         default:
             NavigationStack { SharedPeopleView(id: id) }
         }
@@ -166,6 +177,7 @@ private struct SharedAlbumSteps: ViewModifier {
         case .stop: String(localized: "Stop sharing “\(name)”?")
         case .delete: String(localized: "Delete “\(name)”?")
         case .leave: String(localized: "Leave “\(name)”?")
+        case .unsync: String(localized: "Unsync “\(name)”?")
         case .remove(let ids): ids.count == 1 ? String(localized: "Remove this item?") : String(localized: "Remove \(ids.count) items?")
         default: ""
         }
@@ -176,6 +188,7 @@ private struct SharedAlbumSteps: ViewModifier {
         case .stop: String(localized: "Stop Sharing")
         case .delete: String(localized: "Delete Shared Album")
         case .leave: String(localized: "Leave")
+        case .unsync: String(localized: "Unsync")
         default: String(localized: "Remove")
         }
     }
@@ -185,6 +198,10 @@ private struct SharedAlbumSteps: ViewModifier {
         case .stop: String(localized: "Nobody else can open it any more. The album stays in your Drime.")
         case .delete: String(localized: "The album moves to your Drime trash for everyone, with everything other people added. Your library and its backup are not changed.")
         case .leave: String(localized: "You can’t open it again until you are invited again. Photos you saved to your library stay.")
+        case .unsync:
+            AlbumSync.shared.icloud(id) == nil
+                ? String(localized: "The album is gone from iCloud, so these are your last copies. They move to your Drime trash.")
+                : String(localized: "The copies move to your Drime trash and new photos are no longer synced. The shared album is not changed.")
         default: String(localized: "It disappears for everyone in this album. Your library and its backup are not changed.")
         }
     }
@@ -204,6 +221,11 @@ private struct SharedAlbumSteps: ViewModifier {
             if await SharedAlbumActions.run(app, busy: String(localized: "Leaving …"), done: String(localized: "You left the album"), {
                 try await shared.leave(id)
             }) { gone() }
+        case .unsync:
+            let last = AlbumSync.shared.icloud(id) == nil
+            AlbumSync.shared.unsync(id)
+            Haptics.success()
+            if last { gone() }
         case .remove(let ids):
             app.endSelection()
             await SharedAlbumActions.run(app, busy: String(localized: "Removing …"), done: nil) {

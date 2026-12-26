@@ -6,7 +6,7 @@ import WidgetKit
 @MainActor
 enum WorkStatus {
     struct Line: Equatable {
-        enum Kind: Int { case hiding, uploading, freeing, sending, checking, previews, analysis }
+        enum Kind: Int { case hiding, uploading, freeing, albums, sending, checking, previews, analysis }
         var kind: Kind
         var title: String
         var symbol: String
@@ -17,7 +17,7 @@ enum WorkStatus {
         /// Somebody is waiting for it: also shown in place of the dates while scrolling
         var important: Bool { kind.rawValue <= Kind.freeing.rawValue }
         /// What may go on after the app has been left, with a Live Activity
-        var long: Bool { kind == .hiding || kind == .uploading }
+        var long: Bool { kind == .hiding || kind == .uploading || kind == .albums }
     }
 
     static var current: Line? {
@@ -39,6 +39,11 @@ enum WorkStatus {
         }
         if FreeUp.shared.removing || FreeUp.shared.phase == .checking {
             return Line(kind: .freeing, title: String(localized: "Freeing Up Space …"), symbol: "externaldrive.badge.checkmark")
+        }
+        if let p = AlbumSync.shared.progress, p.total > 0 {
+            let left = max(1, p.total - p.done)
+            return Line(kind: .albums, title: left == 1 ? String(localized: "Syncing 1 Shared Photo …") : String(localized: "Syncing \(left) Shared Photos …"), symbol: "arrow.up.circle",
+                        detail: String(localized: "\(p.done.formatted()) of \(p.total.formatted()) done"), fraction: Double(p.done) / Double(p.total))
         }
         if b.background > 0 || ShareInboxSender.shared.sending {
             let title = b.background > 0 ? String(localized: "\(b.background) Uploads in the Background …") : String(localized: "Sending Shared Items …")

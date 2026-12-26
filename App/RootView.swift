@@ -15,6 +15,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
 
     @State private var optimize = OptimizeStorage.shared
+    @State private var albumSync = AlbumSync.shared
     /// Behind Collections and the sidebar
     @State private var model = CollectionsModel()
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -102,6 +103,7 @@ struct RootView: View {
     var body: some View {
         @Bindable var app = app
         @Bindable var optimize = optimize
+        @Bindable var albumSync = albumSync
         TabView(selection: rootTab) {
             SwiftUI.Tab(String(localized: "Mediathek"), systemImage: "photo.on.rectangle.angled", value: RootTab.library) {
                 LibraryView()
@@ -167,6 +169,7 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $optimize.reviewing) { OptimizeReview() }
+        .sheet(item: $albumSync.reviewing) { AlbumSyncPage(id: $0.id) }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($app.sheet)
         .sheet(isPresented: $app.showSettings) { SettingsView() }
@@ -205,8 +208,12 @@ struct RootView: View {
             // the pages of album sharing, with a made-up Drime behind them
             if let page = ProcessInfo.processInfo.environment["HR_ALBUM_SHARE"] {
                 await index.settled()
-                SharedAlbums.shared.sample(linked: page == "linked")
-                if page == "new" { sampleAlbum = true }
+                if !page.hasPrefix("sync") { SharedAlbums.shared.sample(linked: page == "linked") }
+                if page.hasPrefix("sync") {
+                    AlbumSync.shared.sample(fresh: page == "sync")
+                    index.rebuild()
+                }
+                else if page == "new" { sampleAlbum = true }
                 else if page == "space" { sampleSpace = true }
                 else if page == "clips" {
                     // a video first; found to be a clip it leaves the library for its own page
@@ -231,6 +238,7 @@ struct RootView: View {
             LibraryWatcher.shared.start()
             LocalPending.shared.refresh()
             BackupEngine.shared.runIfDue()
+            AlbumSync.shared.kick()
             Task { await resumeHiding() }
             DrimeConnection.shared.refresh()   // tells the share extension too
             Task { await ShareInboxSender.shared.send() }
@@ -253,6 +261,7 @@ struct RootView: View {
         }
         // Photos or Drime changed (new photo, edit, backup, freed items) → the timeline picks up what differs
         .onChange(of: index.version) {
+            AlbumSync.shared.kick()
             AgentCenter.libraryChanged()
             VisionIndexer.shared.kick()   // also without a Drime account
             fillSmallPictures()
@@ -282,6 +291,7 @@ struct RootView: View {
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
                 HiddenSync.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy(); await resumeHiding() }
+                AlbumSync.shared.kick()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
             }
             // wie Fotos: geschützte Alben sperren sich wieder, sobald die App in den Hintergrund geht

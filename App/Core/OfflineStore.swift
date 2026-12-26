@@ -261,7 +261,7 @@ final class Connectivity {
                 if c.previewNetworkOK {
                     OfflineSync.shared.kick()
                     ClipCheck.shared.kick()
-                    if !wasEligible, UIApplication.shared.applicationState == .active { BackupEngine.shared.runIfDue() }
+                    if !wasEligible, UIApplication.shared.applicationState == .active { BackupEngine.shared.runIfDue(); AlbumSync.shared.kick() }
                 }
                 else { OfflineSync.shared.stop() }
             }

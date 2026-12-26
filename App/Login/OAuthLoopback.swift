@@ -34,6 +34,10 @@ final class OAuthLoopback: @unchecked Sendable {
     func reopen() async throws {
         let p = queue.sync { port }
         guard p != 0, !isOpen else { return }
+        // Just closed, the system may hold the port for a moment ("Address already in use")
+        for _ in 0..<20 {
+            do { return try await listen(p, again: true) } catch NWError.posix(.EADDRINUSE) { try await Task.sleep(for: .milliseconds(100)) }
+        }
         try await listen(p, again: true)
     }
 

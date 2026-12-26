@@ -48,7 +48,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
             Point("iphone", "Nothing is removed from this iPhone."),
             Point("moon.zzz", "Runs by itself while the app is open, and at night when iOS allows it.")]
         case .continueInBackground: [
-            Point("lock.iphone", "A long backup goes on after you leave the app and shows its progress on the Lock Screen."),
+            Point("lock.iphone", "The check for new photos and the backup go on after you leave the app. iOS shows the progress on the Lock Screen, where you can stop it."),
             Point("battery.25percent", "Low Power Mode pauses it."),
             Point("xmark.app", "Swiping the app away in the app switcher stops everything until you open it again.")]
         case .notifications: [

@@ -7,7 +7,8 @@ import UserNotifications
 ///
 /// iOS decides what runs in the background. What there is, best first:
 /// 1. A continued processing task (iOS 26): begun with the app in front, it goes on as long as it makes progress; iOS
-///    shows it as a Live Activity, where it can be stopped. A backup of many photos, hiding many.
+///    shows it as a Live Activity, where it can be stopped. A backup of many photos, hiding many, and a check for new
+///    photos that is still under way when the app is left (`carryOn`).
 /// 2. Uploads handed to iOS (`BackgroundUploader`): sent when it suits the system, also with the app suspended.
 /// 3. Wake-ups at times iOS picks (`BackupEngine.registerBackgroundTask`): short ones by day, a long one at night.
 /// Where 1 is not to be had (a sideloading tool changed the bundle ID, or iOS is short of resources), the app shows a
@@ -38,6 +39,8 @@ final class LongWork {
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var watch: Task<Void, Never>?
     @ObservationIgnored private var submitted = false
+    /// Only a check for new photos or a few uploads so far: not worth a Live Activity of the app's own
+    @ObservationIgnored private var quiet = false
     @ObservationIgnored private var began = Date()
     @ObservationIgnored private var before = 0
 
@@ -65,16 +68,38 @@ final class LongWork {
 
     /// Something longer has begun (`items` of it) with the app in front.
     func begin(_ items: Int) {
-        guard enabled, items >= Self.enough, UIApplication.shared.applicationState == .active, watch == nil else { return }
-        if Self.registered, !submitted {
-            let line = WorkStatus.current
-            let r = BGContinuedProcessingTaskRequest(identifier: Self.taskID, title: line.map { $0.lockTitle ?? $0.title } ?? String(localized: "Backing Up"),
-                                                     subtitle: line?.detail ?? "")
-            r.strategy = .fail
-            do { try BGTaskScheduler.shared.submit(r); submitted = true }
-            catch { works = false; Log.note("long work: not taken by iOS (\((error as NSError).code))") }
+        guard enabled, items >= Self.enough, UIApplication.shared.applicationState == .active, watch == nil || quiet else { return }
+        quiet = false
+        ask()
+        if watch == nil { watch = Task { await follow() } }
+    }
+
+    /// The backup looks for new photos or sends a few, and the app is being left or that takes longer than a moment: without
+    /// this it ended after the half minute iOS gives any app. iOS takes such work only before the app is in the background.
+    func carryOn() {
+        guard enabled, BackupEngine.shared.enabled, BackupEngine.shared.running, task == nil,
+              UIApplication.shared.applicationState != .background else { return }
+        ask()
+        if watch == nil { quiet = true; watch = Task { await follow() } }
+    }
+
+    private func ask() {
+        guard Self.registered, !submitted, task == nil else { return }
+        let line = WorkStatus.current
+        let r = BGContinuedProcessingTaskRequest(identifier: Self.taskID, title: line.map { $0.lockTitle ?? $0.title } ?? String(localized: "Backing Up"),
+                                                 subtitle: line?.detail ?? "")
+        r.strategy = .fail
+        do { try BGTaskScheduler.shared.submit(r); submitted = true }
+        catch {
+            // while the app is being left it may simply have been too late
+            if UIApplication.shared.applicationState == .active { works = false }
+            Log.note("long work: not taken by iOS (\((error as NSError).code))")
         }
-        watch = Task { await follow() }
+    }
+
+    /// What this follows: long work, and the check for new photos that comes before a backup
+    private func goesOn(_ l: WorkStatus.Line) -> Bool {
+        l.long || l.kind == .checking && BackupEngine.shared.enabled && BackupEngine.shared.phase == .scanning
     }
 
     private func launched(_ t: BGTask) {
@@ -94,7 +119,7 @@ final class LongWork {
         // (iOS may need a moment to answer)
         for n in 0... {
             guard !Task.isCancelled else { return }
-            if let l = WorkStatus.current, l.long {
+            if let l = WorkStatus.current, goesOn(l) {
                 idle = 0
                 if let task {
                     let done = Int64((l.fraction ?? 0) * 100_000)
@@ -104,13 +129,13 @@ final class LongWork {
                     let was = task.progress.completedUnitCount
                     task.progress.completedUnitCount = min(l.kind != kind || done > was ? done : was + 1, 99_999)
                     if l != shown { task.updateTitle(l.lockTitle ?? l.title, subtitle: l.detail) }
-                } else if n >= 3, l != shown || activity == nil { show(l) }
+                } else if !quiet, n >= 3, l != shown || activity == nil { show(l) }
                 shown = l; kind = l.kind
             } else {
                 // between two jobs (a second run, the next part) there is a moment without any
                 idle += 1
-                // (looking for new photos before the second run can take longer than that)
-                if idle > (WorkStatus.current == nil ? 5 : 45) { break }
+                // (after a check that found nothing, no longer than that: a bar that stands still looks stuck)
+                if idle > (WorkStatus.current == nil || kind == .checking ? 5 : 45) { break }
             }
             WorkStatus.publish()
             try? await Task.sleep(for: .seconds(1))

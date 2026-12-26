@@ -7,7 +7,7 @@ extension Asset {
     var localIdentifier: String? { MediaSource.shared.item(id)?.localID }
 }
 
-/// New photos and screenshots while the app is open → back them up right away.
+/// New photos and screenshots while the app is open, or still working after it was left → back them up right away.
 final class LibraryWatcher: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sendable {
     static let shared = LibraryWatcher()
     private var registered = false
@@ -26,7 +26,7 @@ final class LibraryWatcher: NSObject, PHPhotoLibraryChangeObserver, @unchecked S
             pending?.cancel()
             pending = Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled, UIApplication.shared.applicationState == .active else { return }
+                guard !Task.isCancelled, LongWork.inFrontOrGranted || BackupEngine.shared.running else { return }
                 BackupEngine.shared.libraryChanged()
             }
         }

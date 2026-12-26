@@ -50,7 +50,7 @@ struct CatalogItem: Sendable {
 /// timeline or its counts, never backed up, analysed or freed. Its items live in `PhotoIndex.sharedItems`.
 struct SharedAlbum: Sendable {
     let id: String
-    /// the PHAssetCollection's localIdentifier
+    /// the PHAssetCollection's localIdentifier; empty: gone from iCloud, shown from its copies in Drime (`AlbumSync`)
     let localID: String
     let title: String
     /// item IDs, oldest first
@@ -166,16 +166,26 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let previous = job
         job = Task {
             await previous?.value
-            let built = await Task.detached(priority: .userInitiated) {
+            var built = await Task.detached(priority: .userInitiated) {
                 Self.build(canRead: canRead, full: full, records: records, cloud: cloud, names: names,
                            ratios: ratios, favorites: favorites, hidden: hidden, motion: motion)
             }.value
+            #if DEBUG && targetEnvironment(simulator)
+            if AlbumSync.shared.isSample {
+                let some = built.items.values.filter { $0.localID != nil && !$0.asset.isHidden }.sorted { ($0.taken, $0.asset.id) < ($1.taken, $1.asset.id) }.prefix(6)
+                for i in some { built.shared[i.asset.id] = i }
+                built.sharedAlbums.append(SharedAlbum(id: AlbumSync.sampleID, localID: "sample", title: "Summer", members: some.map(\.asset.id),
+                                                      start: some.first?.taken, end: some.last?.taken))
+            }
+            #endif
             // albums shared through Drime: apart from the library like the iCloud ones
             let drime = SharedAlbums.shared.catalog()
-            let shared = built.shared.merging(drime.items) { icloud, _ in icloud }
+            // copies of iCloud albums' photos, where iCloud has them no more
+            let synced = AlbumSync.shared.catalog(items: built.shared, albums: built.sharedAlbums)
+            let shared = built.shared.merging(drime.items) { icloud, _ in icloud }.merging(synced.items) { first, _ in first }
             MediaSource.shared.update(built.items, shared: shared.merging(built.clips) { s, _ in s }, sharedAssets: built.sharedAssets)
             let own: [(Int64, String)] = cloud.values.compactMap { c in c.thumbnail.map { (c.entryID, $0) } }
-            CloudThumbs.shared.set(drime.thumbs.merging(own) { _, library in library })
+            CloudThumbs.shared.set(drime.thumbs.merging(synced.thumbs) { a, _ in a }.merging(own) { _, library in library })
             self.items = built.items
             self.months = built.months
             self.signatures = built.signatures
@@ -183,7 +193,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             self.hiddenIDs = built.hidden
             self.tagged = built.tags
             self.sharedItems = shared
-            self.sharedAlbums = built.sharedAlbums + drime.albums
+            self.sharedAlbums = synced.albums + drime.albums
             if !self.clips.isEmpty || !built.clips.isEmpty { self.clips = built.clips }
             self.unsureClips = built.unsureClips
             self.foldedCopies = built.folded

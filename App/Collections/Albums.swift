@@ -131,7 +131,7 @@ struct AlbumScreen: View {
     }
 
     var body: some View {
-        AssetGridScreen(title: name, assets: assets ?? [], loading: assets == nil, total: loadingRest ? info?.assetCount : nil,
+        AssetGridScreen(title: name, subtitle: AlbumSync.shared.status(ref.id) ?? "", assets: assets ?? [], loading: assets == nil, total: loadingRest ? info?.assetCount : nil,
                         cover: cover,
                         menu: AnyView(Menu { albumMenu } label: { Image(systemName: "ellipsis") }
                             .accessibilityLabel(String(localized: "More")).accessibilityIdentifier("album.more")),

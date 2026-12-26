@@ -399,12 +399,12 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let video = a.mediaType == .video
         let w = a.pixelWidth, h = a.pixelHeight
         let live = a.mediaSubtypes.contains(.photoLive)
-        let loc = a.location?.coordinate
+        let loc = a.location?.coordinate, place = PlaceNames.shared?.place(loc?.latitude, loc?.longitude)
         let asset = Asset(id: id, isImage: !video, isFavorite: a.isFavorite,
                           date: taken.addingTimeInterval(TimeInterval(offset)),
                           ratio: w > 0 && h > 0 ? Double(w) / Double(h) : 1,
                           durationMs: video ? Int(a.duration * 1000) : nil,
-                          livePhotoVideoId: live ? "live-\(id)" : nil, city: nil, country: nil,
+                          livePhotoVideoId: live ? "live-\(id)" : nil, city: place?.city, country: place?.country,
                           addedAt: nil, ownerId: nil, isHidden: a.isHidden)
         return CatalogItem(asset: asset, source: .local(lid),
                            token: token(modified: (a.modificationDate ?? taken).timeIntervalSince1970),
@@ -823,11 +823,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             guard let s = r.snapshot else { continue }
             shown.add(.init(ref: .record(r.localID), name: s.filename, video: s.isVideo, date: s.date))
             if links.hiddenRecords.contains(r.localID) { continue }
-            let flags = links.flags[r.localID]
+            let flags = links.flags[r.localID], place = PlaceNames.shared?.place(s.latitude, s.longitude)
             let asset = Asset(id: r.assetID, isImage: !s.isVideo, isFavorite: flags?.favorite ?? favorites[r.assetID] ?? s.favorite,
                               date: s.date.addingTimeInterval(TimeInterval(s.offset)), ratio: ratio(s.width, s.height) ?? 1,
                               durationMs: s.durationMs, livePhotoVideoId: s.live && r.liveEntryHash != nil ? "live-\(r.assetID)" : nil,
-                              city: nil, country: nil, isHidden: (flags?.hidden ?? false) || hidden.contains(r.assetID))
+                              city: place?.city, country: place?.country, isHidden: (flags?.hidden ?? false) || hidden.contains(r.assetID))
             var t: [String] = s.screenshot ? [tagPrefix + "Bildschirmfotos"] : []
             if s.live && r.liveEntryHash != nil { t.append(tagPrefix + "Live Photos") }
             add(CatalogItem(asset: asset, source: .freed(r.localID), token: token(modified: r.modified), taken: s.date,
@@ -905,7 +905,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             for id in sorted {
                 let it = b.items[id]!
                 h.combine(id); h.combine(it.token); h.combine(it.asset.isFavorite); h.combine(it.asset.ratio)
-                h.combine(it.asset.livePhotoVideoId)
+                h.combine(it.asset.livePhotoVideoId); h.combine(it.latitude); h.combine(it.longitude); h.combine(it.asset.city)
             }
             b.signatures[k] = h.finalize()
         }

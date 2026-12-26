@@ -30,6 +30,8 @@ struct BucketColumns: Decodable {
     let livePhotoVideoId: [String?]
     let city: [String?]?
     let country: [String?]?
+    var latitude: [Double?]? = nil
+    var longitude: [Double?]? = nil
     let thumbhash: [String?]?
     let createdAt: [String]?             // Upload-Zeitpunkt (für „Nach zuletzt hinzugefügt“)
     let ownerId: [String]?
@@ -49,7 +51,8 @@ struct BucketColumns: Decodable {
                   city: city?[i] ?? nil,
                   country: country?[i] ?? nil,
                   addedAt: createdAt.flatMap { DateParsing.wallClock($0[i]) },
-                  ownerId: ownerId?[i])
+                  ownerId: ownerId?[i],
+                  latitude: latitude?[i] ?? nil, longitude: longitude?[i] ?? nil)
         }
     }
 }
@@ -68,6 +71,8 @@ struct Asset: Identifiable, Hashable, Sendable, Codable {
     let country: String?
     var addedAt: Date? = nil
     var ownerId: String? = nil
+    var latitude: Double? = nil      // only in the timeline (trips need the distance from home)
+    var longitude: Double? = nil
     var isHidden = false             // liegt in „Ausgeblendet“ (Immich „archive“; „hidden“ sind Live-Videoteile)
     var trashedAt: Date? = nil       // liegt in „Zuletzt gelöscht“ (seit ungefähr)
 

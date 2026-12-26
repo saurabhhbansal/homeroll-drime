@@ -186,7 +186,7 @@ struct SearchView: View {
             heading(String(localized: "Orte"), inset: 16)
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
-                    ForEach(cities, id: \.id) { c in
+                    ForEach(cities.prefix(30), id: \.id) { c in
                         Button { add(.place(c.exifInfo?.city ?? "")) } label: { SmallCard(assetID: c.id, title: c.exifInfo?.city ?? "") }
                             .buttonStyle(.plain)
                     }
@@ -679,14 +679,17 @@ struct SearchPlan {
             }
             p.labels.append(cat.title)
         }
+        /// Whole words only: "goat" is not Goa
+        func word(_ w: String, in text: String) -> Bool {
+            text.range(of: "(?<![\\p{L}\\p{N}])\(NSRegularExpression.escapedPattern(for: w))(?![\\p{L}\\p{N}])", options: [.regularExpression, .caseInsensitive]) != nil
+        }
         // Ort (längster Treffer zuerst, damit „Bad Boll“ vor „Boll“ greift)
-        if let city = cities.sorted(by: { $0.count > $1.count }).first(where: { rest.range(of: $0, options: .caseInsensitive) != nil }) {
+        if let city = cities.sorted(by: { $0.count > $1.count }).first(where: { word($0, in: rest) }) {
             p.filter["city"] = ["eq": city]; p.labels.append(city); take(city)
         }
         // Land, deutsch oder wie vom Server („Türkei“ / „Turkey“)
         if p.filter["city"] == nil,
-           let c = countries.first(where: { rest.range(of: $0, options: .caseInsensitive) != nil
-                                            || rest.range(of: $0, options: .caseInsensitive) != nil }) {
+           let c = countries.first(where: { word($0, in: rest) }) {
             p.filter["country"] = ["eq": c]; p.labels.append(c); take(c)
         }
         // Personen

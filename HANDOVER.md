@@ -718,6 +718,20 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Editor**: Done without a change takes back only what this app had set; an edit made in Apple's Photos stays.
 - Looked at and left: resuming multipart uploads after a wake-up, reading the ledger off the main thread at launch.
 
+## 26 Dec 2026: Towns and countries (`PlaceNames`, `Resources/places.bin`)
+
+- `city` and `country` were empty since the move away from Immich, whose server filled them in. So Trips, trip and city memories, places in Search and
+  the town above a photo never showed. `PhotoIndex` fills them in with every build from the coordinates; nothing is stored in the ledger.
+- **On the iPhone, not with Apple's geocoder**: that one is sent every location and stops apps that ask much (Apple names no number; developers report 50 a minute). The list is GeoNames' towns from
+  5 000 people on (64 813, 1.5 MB, CC BY 4.0: keep the credit in the README), made by `scripts/places.py`. The town whose edge is nearest wins, up to 40 km; up to 200 km the country only.
+  The country is that town's, so near a border it can be the neighbour's (1.8 % of 12 000 villages tried that are not in the list).
+- **Trips** (`TripRules`, `scripts/check-trips.swift`), the owner's rule: also in the home country, but not around home, judged by how often photos are taken
+  there and by distance, not by city or state (Chandigarh, Panchkula and Mohali are home; Amritsar is a trip). Home = most days with photos, plus 40 km; a second
+  home needs photos in 6 months and a fifth of the days. Named after the town at home, the country abroad.
+- Photos that are only in Drime and were never freed by this app have no coordinates, so no place.
+- Assistants do not get these names; locations have their own switch there.
+- **Checks**: `scripts/check-places.swift`; the smoke test seeds a day in Rome (`scripts/place-photos.swift`).
+
 ## 26 Dec 2026: "Sync to Drime" for iCloud Shared Albums (`AlbumSync`, `AlbumSyncPage`, `AlbumSyncRules`)
 
 - **What it is**: in the menu of an album made in Apple's Photos. The review selects everything the first time; what is left out is remembered.

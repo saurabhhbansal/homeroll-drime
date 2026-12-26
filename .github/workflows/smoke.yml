@@ -67,6 +67,10 @@ jobs:
         run: scripts/clip-model.sh || echo "::warning::MobileCLIP not fetched – natural-language search stays off in this build"
       - name: Face model (SFace → Core ML)
         run: scripts/face-model.sh || echo "::warning::face model not built – People stays off in this build"
+      - name: Check names of places
+        run: |
+          swiftc -O -parse-as-library App/Drime/PlaceNames.swift scripts/check-places.swift -o /tmp/check-places && /tmp/check-places Resources/places.bin
+          swiftc -O -parse-as-library App/Collections/TripRules.swift scripts/check-trips.swift -o /tmp/check-trips && /tmp/check-trips
       - name: Check viewer geometry
         run: |
           swiftc App/Viewer/ViewerFit.swift App/Library/LibraryScrollState.swift App/Core/ShareProgress.swift App/Viewer/CaptionLines.swift scripts/check-viewer.swift -o /tmp/check-viewer
@@ -146,6 +150,7 @@ jobs:
           fi
           [ -f faces-src/messi5.jpg ] && sips -s format jpeg faces-src/messi5.jpg --out media/face5.jpg >/dev/null
           ls -la media
+          swift scripts/place-photos.swift media      # home in Munich, a trip to Rome: Trips must show it
           swift -DSAMPLES_ONLY VisionCheck/main.swift --samples media
           # A cached cloud PNG with distinctive end bands, plus a local portrait video.
           sips -p 2400 1100 --padColor 00C6E0 Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png --out /tmp/hr-tall.png >/dev/null

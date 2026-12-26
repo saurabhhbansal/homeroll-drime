@@ -733,7 +733,7 @@ review at most 25 people can sign in; the access token has no such limit.
   as often as they like, also while the restore runs (the owner's decision). They land in Apple's Recently Deleted, which no app can empty: the page says so, because only that frees the space.
   A small copy edited in Photos stays.
 - **Hidden photos** are made hidden in the same step. A locked Hidden album is out of reach of apps, so `restore.json` remembers them: they would
-  come again with every restore, and Hide would take them out again.
+  come again with every restore, and Hide would take them out again. While it is locked they are in no album of this app (the notice says so).
 - **While it is active** (paused, too) nothing leaves Photos: Free Up Space, Optimize, Hide's removal and `StandIn.migrate` check `active`. Backup, album sync,
   previews and analysis rest only while it `running`. Optimize Storage is turned off at the start.
 - **What is left** is read from the library each time. Too large for the space: skipped, and the restore stays open. Failed: shown as such, never as finished.

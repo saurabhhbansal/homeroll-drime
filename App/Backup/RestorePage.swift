@@ -110,7 +110,7 @@ struct RestorePage: View {
     }
     private var notice: String {
         var s = "The originals come back from Drime to Apple’s Photos, checked one by one. Their small copies are collected for you to remove with a button, whenever you want the space.\n\n"
-        s += "Hidden photos go into Apple’s Hidden album.\n\n"
+        s += "Hidden photos go into Apple’s Hidden album. While that is locked, this app can’t show them.\n\n"
         s += "Backup and other work rest meanwhile, and Optimize Storage is turned off. Nothing is deleted in Drime.\n\n"
         s += "Names of people and the order inside albums can’t be restored. With iCloud Photos on, the originals also use your iCloud storage."
         return s

@@ -1,0 +1,68 @@
+name: Android build
+on:
+  push:
+    branches: ["claude/project-thread-b6ilkg"]
+    # a full build takes long: only for a new version, or when this file changes
+    paths: ["mobile/pubspec.yaml", "scripts/codegen.sh", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.9
+  FLUTTER_SUPPRESS_ANALYTICS: "true"
+  # SHA-256 of the certificate every build of Fotos has to carry: phones refuse an update with another one
+  CERTIFICATE: 01999c38f33c98edb06af179c7817c1550703ad4d8d070daff74205c2cac8b67
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          git clone -q --depth 1 -b "$FLUTTER_VERSION" https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          npm install -g --silent @openapitools/openapi-generator-cli@2.44.1
+      - name: Generated code
+        run: scripts/codegen.sh
+      - name: Analyze and test
+        working-directory: mobile
+        run: |
+          dart analyze lib test
+          flutter test test/drime
+      - name: Signing key
+        env:
+          ANDROID_KEY: ${{ secrets.ANDROID_KEY }}
+        run: |
+          if [ -z "$ANDROID_KEY" ]; then
+            echo "No key in the secrets: this build gets a throwaway one."
+          else
+            (umask 077; printf %s "$ANDROID_KEY" | base64 -d > mobile/android/key.jks)
+            echo "SIGNED=yes" >> "$GITHUB_ENV"
+          fi
+      - name: Build
+        working-directory: mobile
+        env:
+          ALIAS: fotos
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: flutter build apk --release --split-per-abi --target-platform android-arm64
+      - name: Remove the key
+        if: always()
+        run: rm -f mobile/android/key.jks
+      - name: Certificate
+        if: env.SIGNED == 'yes'
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs mobile/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk > certificate.txt
+          grep -q "SHA-256 digest: $CERTIFICATE" certificate.txt && echo "CHECK same key as before: ok"

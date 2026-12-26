@@ -8,7 +8,7 @@ step() { echo "== $1"; }
 
 if [ "${1:-}" != quick ]; then
   step "API client"
-  (cd open-api && npm ci --silent >/dev/null 2>&1 || true; bash bin/generate-dart-sdk.sh >/dev/null)
+  (cd open-api && bash bin/generate-dart-sdk.sh >/dev/null)
 fi
 cd mobile
 step "packages"

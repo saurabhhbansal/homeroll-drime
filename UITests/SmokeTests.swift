@@ -550,6 +550,19 @@ final class SmokeTests: XCTestCase {
                     XCTAssertTrue(remove.isHittable)
                     XCTAssertEqual(remove.frame.midY, row, accuracy: 3, "The rows must stay where they were")
                 }
+                // a server of one's own: address, model, no key
+                if tapFirst([any["ai.service"].firstMatch], timeout: 3), tapFirst([app.buttons["Custom"]], timeout: 3) {
+                    let address = app.textFields["ai.address"], model = app.textFields["ai.model.name"]
+                    XCTAssertTrue(address.waitForExistence(timeout: 4), "Custom asks for an address")
+                    if address.exists {
+                        address.tap(); address.typeText("192.168.1.10:8080")
+                        model.tap(); model.typeText("test-model")
+                        XCTAssertTrue(tapFirst([app.buttons["ai.save"]], timeout: 3))
+                        XCTAssertTrue(app.buttons["ai.server.remove"].waitForExistence(timeout: 8), "The server must be kept")
+                        sleep(1); shot("10-ai-custom")
+                        XCTAssertTrue(app.staticTexts["http://192.168.1.10:8080/v1"].exists, "The address is shown as it is used")
+                    }
+                } else { XCTFail("Custom must be among the services") }
                 _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3)
                 sleep(1)
             }

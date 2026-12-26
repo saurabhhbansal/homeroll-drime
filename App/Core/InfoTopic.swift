@@ -128,8 +128,8 @@ enum InfoTopic: String, CaseIterable, Identifiable {
             Point("mappin", "Files can contain the place where they were taken. Through your Cloudflare server they always do.")]
         case .photoEditing: [
             Point("iphone", "Clean Up works on this iPhone, without a key."),
-            Point("wand.and.sparkles", "With your own key from Google or OpenAI you can also describe changes, extend a photo and reframe it."),
-            Point("photo", "The company gets the part you mark, or the whole photo if you mark nothing, and bills your account there."),
+            Point("wand.and.sparkles", "With a key from Google, OpenAI or OpenRouter, or a server of your own, you can also describe changes, extend a photo and reframe it."),
+            Point("photo", "The service gets the part you mark, or the whole photo if you mark nothing. A company bills your account there."),
             Point("key", "The key stays on this iPhone.")]
         case .autoplay: [
             Point("play.circle", "Videos and Live Photos move by themselves when you open them."),

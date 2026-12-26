@@ -10009,6 +10009,52 @@
           }
         }
       }
+    },
+    "OpenRouter passes the part of the photo you mark, or all of it if you mark nothing, on to the company that runs the model, and bills your account there. The key stays on this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "OpenRouter passes the part of the photo you mark, or all of it if you mark nothing, on to the company that runs the model, and bills your account there. The key stays on this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "OpenRouter passes the part of the photo you mark, or all of it if you mark nothing, on to the company that runs the model, and bills your account there. The key stays on this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "For a server that edits pictures in OpenAI’s format, such as LocalAI, stable-diffusion.cpp, vLLM-Omni or LiteLLM. It gets the part of the photo you mark, or all of it if you mark nothing. Outside your own network the address must begin with https. The key stays on this iPhone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "device": {
+              "ipad": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "For a server that edits pictures in OpenAI’s format, such as LocalAI, stable-diffusion.cpp, vLLM-Omni or LiteLLM. It gets the part of the photo you mark, or all of it if you mark nothing. Outside your own network the address must begin with https. The key stays on this iPad."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "For a server that edits pictures in OpenAI’s format, such as LocalAI, stable-diffusion.cpp, vLLM-Omni or LiteLLM. It gets the part of the photo you mark, or all of it if you mark nothing. Outside your own network the address must begin with https. The key stays on this iPhone."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.1"

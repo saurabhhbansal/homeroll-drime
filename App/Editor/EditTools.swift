@@ -125,23 +125,27 @@ struct EditToolPage: View {
     }
 
     /// Who does it: this iPhone, or the service with the owner's key
-    private enum Way: Hashable { case here, fast, best }
+    private enum Way: Hashable { case here, fast, best, own }
     private var way: Binding<Way> {
-        Binding(get: { ai.here ? .here : ai.quality == .fast ? .fast : .best }, set: { w in
+        Binding(get: { ai.here ? .here : !ai.service.graded ? .own : ai.quality == .fast ? .fast : .best }, set: { w in
             guard w == .here || ai.hasKey else { settings = true; return }
             ai.here = w == .here
-            if w != .here { ai.quality = w == .fast ? .fast : .best } else { describing = false; text = "" }
+            if w == .fast || w == .best { ai.quality = w == .fast ? .fast : .best } else if w == .here { describing = false; text = "" }
         })
     }
     private var quality: some View {
         Menu {
             Picker("Quality", selection: way) {
                 if CleanModel.shared != nil { row("On Device", "Private, works offline").tag(Way.here) }
-                row(AIQuality.fast.title, "Quick touch-ups with \(ai.service.company)").tag(Way.fast)
-                row(AIQuality.best.title, "Best for detailed work").tag(Way.best)
+                if ai.service.graded {
+                    row(AIQuality.fast.title, "Quick touch-ups with \(ai.service.company)").tag(Way.fast)
+                    row(AIQuality.best.title, "Best for detailed work").tag(Way.best)
+                } else {
+                    row(ai.own?.model.title ?? ai.service.title, "With \(ai.who)").tag(Way.own)
+                }
             }
         } label: {
-            HStack(spacing: 5) { Text(ai.here ? "On Device" : ai.quality.title); Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)) }
+            HStack(spacing: 5) { Text(ai.here ? "On Device" : ai.service.graded ? ai.quality.title : ai.own?.model.short ?? ai.service.title); Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)) }
                 .font(.system(size: 15, weight: .medium)).fixedSize()
         }
         .buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.small)
@@ -225,7 +229,7 @@ struct EditToolPage: View {
     }
     /// What leaves the iPhone, and to whom
     private var sent: String? {
-        let who = ai.service.company
+        let who = ai.who
         switch tool {
         case .clean:
             if ai.here { return session.marks.isEmpty || !session.asset.isLivePhoto ? nil : "The Live Photo is saved as a still photo." }

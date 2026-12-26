@@ -407,6 +407,12 @@ Sections below that say "Backup & Offline" mean these pages.
   (`PhotoEdits.patchedVersion`). If a file is missing (new iPhone) the settings do not count as ours: the finished photo is edited
   on, *Revert to Original* still works. Never delete files of saved edits: a duplicate made in Photos may use the same one.
 - Google's newest models take a real mask (`imageMetadata`, v1beta), the older ones a second, black and white picture. OpenAI gets a PNG with a hole.
+- **OpenRouter and Custom** (26 Dec 2026): `AIService.graded` = the app knows the models (Fast / High Quality); the other two have one model the owner picks (`AIOwn`, `AIModel`,
+  UserDefaults `ai.openRouter.model`, `ai.custom.address`, `ai.custom.model`, Keychain `ai.key.openRouter`, `ai.key.custom`). OpenRouter has its own format (`/api/v1/images`), the marks go along as a second
+  picture; `AIModel.openRouter` offers only models that take two pictures and know `AIRegion.common`. Custom is OpenAI's `/images/edits`. Servers disagree about the mask: OpenAI changes what is
+  see-through, LocalAI and stable-diffusion.cpp what is white, vLLM-Omni wants it as `mask_image`. `AIMask.both` is right for all of them, so its colours must never be multiplied with alpha. A server that refuses the
+  extra fields is asked once more with only what OpenAI knows (`AIJob.plain`). An answer in another shape is refused (`AIJob.strict`).
+- The owner's server: `AIAddress` allows http only in their own network; a key belongs to the address it was saved with, both go together (`setServer`), and `AIEdit.mayGo` keeps requests on that host and port.
 - Model names are in `AIService.models` (newest first, an older one behind it); they get old. `HR_TEST_AI=sample` (DEBUG): the app answers itself, nothing is sent.
 - **Not tested with a real key yet** (none was available): requests and answers follow the documentation of December 2026.
 

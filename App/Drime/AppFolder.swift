@@ -1,6 +1,6 @@
 import Foundation
 
-/// The app's own folder at the top of the Drive: the copy of the analysis, "Shared" and "AI Assistants".
+/// The app's own folder at the top of the Drive: the copy of the analysis, "Shared", "Synced Albums" and "AI Assistants".
 ///
 /// It was called "HomeRoll Drime" and is still used under that name where it exists: other devices of the owner may run an
 /// older version, which would make a second one if it were renamed. New accounts get "Fotos". A folder somebody made
@@ -12,7 +12,7 @@ enum AppFolder {
 
     /// What the app puts into it
     static func isOurs(_ content: [String]) -> Bool {
-        content.contains { $0 == "Shared" || $0 == "AI Assistants" || $0.hasPrefix("analysis-v") }
+        content.contains { $0 == "Shared" || $0 == "Synced Albums" || $0 == "AI Assistants" || $0.hasPrefix("analysis-v") }
     }
 
     enum Choice: Equatable, Sendable { case use(Int64), make(String) }

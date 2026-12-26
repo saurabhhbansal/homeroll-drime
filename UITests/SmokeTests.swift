@@ -766,7 +766,7 @@ final class SmokeTests: XCTestCase {
         // Sharing an album asks how; a new shared album opens its people page.
         // The first round on an iPhone set to German: the app stays English.
         let arguments = app.launchArguments
-        for page in ["choose", "linked", "new", "clips", "space"] {
+        for page in ["choose", "linked", "new", "clips", "space", "sync", "synced"] {
             app.terminate()
             app.launchArguments = arguments + (page == "choose" ? ["-AppleLanguages", "(de)", "-AppleLocale", "de_DE"] : [])
             app.launchEnvironment["HR_ALBUM_SHARE"] = page
@@ -787,6 +787,21 @@ final class SmokeTests: XCTestCase {
                     XCTAssertTrue(bar.label.replacingOccurrences(of: "\u{a0}", with: " ").contains(part), "\(part) in \(bar.label)")
                 }
                 sleep(1); shot("11e-drime-space")
+            case "sync":
+                // an iCloud Shared Album: everything is selected at first, what is left out …
+                XCTAssertTrue(app.navigationBars["6 Selected"].waitForExistence(timeout: 20), "the review opens with everything selected")
+                sleep(2); shot("11f-album-sync")
+                app.buttons["albumSync.photo"].firstMatch.tap()
+                XCTAssertTrue(app.navigationBars["5 Selected"].waitForExistence(timeout: 5), "a photo can be left out")
+                sleep(1); shot("11g-album-sync-some")
+                app.buttons["albumSync.go"].tap()
+                // (somebody who left photos out is told about new ones, so iOS asks for that)
+                let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+                if allow.waitForExistence(timeout: 4) { allow.tap() }
+                XCTAssertTrue(app.navigationBars["5 Selected"].waitForNonExistence(timeout: 5), "the review closes")
+            case "synced":
+                // … is remembered
+                XCTAssertTrue(app.navigationBars["5 Selected"].waitForExistence(timeout: 20), "a photo that was left out stays out")
             case "clips":
                 // the clip of a Live Photo without its photo: no video of the library, on a page of its own
                 XCTAssertTrue(app.staticTexts["Live Photo Clips"].firstMatch.waitForExistence(timeout: 15), "a clip should leave the library for its own page")

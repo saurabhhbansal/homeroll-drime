@@ -751,6 +751,24 @@ final class SmokeTests: XCTestCase {
             } else { XCTFail("Review More Photos is in a person's menu") }
         }
 
+        // Featured Photos: the page shows many more than the row, which holds 12 at most
+        for _ in 0..<3 where !app.staticTexts["collections.title"].exists { _ = tapFirst(back); sleep(1) }
+        let featured = app.buttons["section.featured"]
+        for _ in 0..<5 where !(featured.exists && onScreen(featured)) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+            sleep(1)
+        }
+        XCTAssertTrue(tapFirst([featured]), "Featured Photos opens")
+        let count = app.staticTexts["collection.count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 8))
+        let shown = { Int(count.label.prefix { $0.isNumber }) ?? 0 }
+        for _ in 0..<20 where shown() <= 12 { sleep(1) }
+        shot("10c-featured")
+        note("featured photos: \(count.label)")
+        XCTAssertGreaterThan(shown(), 12, "The page shows more than the row: \(count.label)")
+        XCTAssertTrue(tapFirst(back)); sleep(1)
+
         // A cached cloud file, never imported into PhotoKit, exercises a different code path
         // from the grid photo. A successful local edit alone cannot cover it.
         func launchViewer(_ sample: String) {

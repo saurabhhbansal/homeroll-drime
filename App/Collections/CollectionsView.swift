@@ -4,6 +4,8 @@ import MapKit
 enum CollectionRoute: Hashable {
     case assets(title: String, ids: [String])
     case category(Category)
+    /// Featured Photos: the row's and many more (`FeaturedPage`)
+    case featured
     case album(AlbumRef), person(PersonRef)
     case allAlbums, allSharedAlbums, sharedActivity, allPeople, allGroups, allTrips, allDays, allMemories, allMediaTypes, allOthers, allPinned
     case group(PeopleGroup)
@@ -292,7 +294,7 @@ struct CollectionsView: View {
         case .folders:
             section(String(localized: "Ordner"), route: .folder(FolderStore.shared.root)) { foldersRow }
         case .people: section(String(localized: "Personen"), route: model.people.isEmpty ? nil : .allPeople) { peopleRow }
-        case .featured: section(String(localized: "Empfohlene Fotos"), route: .assets(title: "Featured Photos", ids: model.featured.map(\.id))) { featuredRow }
+        case .featured: section(String(localized: "Empfohlene Fotos"), route: .featured) { featuredRow }
         case .recentDays: section(String(localized: "Letzte Tage"), route: model.days.isEmpty ? nil : .allDays) { recentDaysRow }
         case .trips: section(String(localized: "Reisen"), route: .allTrips) { tripsRow }
         case .mediaTypes: section(String(localized: "Medienarten"), route: .allMediaTypes) { CategoryRows(items: Category.mediaTypes) }

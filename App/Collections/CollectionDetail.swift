@@ -40,8 +40,14 @@ struct CollectionDetail: View {
         }
     }
 
-    /// The photos a route brings along itself: other ones are another page (Featured Photos in the sidebar)
-    private var fixed: [String] { if case .assets(_, let ids) = route { ids } else { [] } }
+    /// The photos a page starts from: other ones, and it is loaded again (a photo taken out of Featured Photos)
+    private var fixed: [String] {
+        switch route {
+        case .assets(_, let ids): ids
+        case .featured: model.featured.map(\.id)
+        default: []
+        }
+    }
 
     private var grid: some View {
         AssetGridScreen(title: renamed ?? title, subtitle: subtitle, assets: loaded ?? known ?? [], loading: loaded == nil && known == nil,
@@ -50,6 +56,9 @@ struct CollectionDetail: View {
             .task(id: fixed) {
                 switch route {
                 case .person(let p): if loaded == nil { await streamPerson(p.id) }
+                case .featured:
+                    // on the way back the page stays as it is until the new list is there
+                    await FeaturedPage.load(row: model.featured, timeline: timeline) { now in if now != loaded { loaded = now } }
                 case .trip, .day: if loaded == nil { loaded = await load() }
                 default:
                     // a page of the sidebar stays open behind the others: what came in meanwhile is added on the way back
@@ -85,6 +94,7 @@ struct CollectionDetail: View {
         switch route {
         case .trip(let t): t.assets
         case .day(let d): d.assets
+        case .featured: model.featured
         default: nil
         }
     }
@@ -113,6 +123,7 @@ struct CollectionDetail: View {
         case .album(let a): a.name
         case .person(let p): p.name.isEmpty ? String(localized: "Unbenannt") : p.name
         case .assets(let t, _): t
+        case .featured: String(localized: "Empfohlene Fotos")
         case .folderPhotos(let p): FolderStore.name(p)
         case .smart(let id): SmartAlbums.shared.album(id)?.name ?? ""
         case .group(let g): g.title(model.people)

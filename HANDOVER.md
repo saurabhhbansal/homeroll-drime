@@ -421,6 +421,8 @@ lies only in Drime is loaded for it. Simulators have no speech model: there only
   invisible after an interactive swipe (Apple forums 796805, 807715) – remove it once Apple has fixed that.
 - **Photos from small rows and grids** (Featured, Duplicates, Large Videos, search) fly from their tile through
   `PhotoTiles`; the big grids answer through `GridController`.
+- **Featured Photos**: the row holds what is left of 12 random photos. Its page (`FeaturedPage`) adds up to 200 from the whole library, other ones every
+  day (`FeaturedRules`, checked by `scripts/check-collections.swift`), without screenshots, documents and what the row leaves out as well.
 - **Sections**: the page and "Reorder" read one list (`SectionOrder`, checked by `scripts/check-collections.swift`). Drime's
   folders are a tile under Albums; the section is never shown (its switch in Reorder went on 23 Dec 2026); it can still be pinned.
 - **Recently Deleted**: `TrashStore` lists Drime's trash ahead (first page at once, then four at a time), in memory only.

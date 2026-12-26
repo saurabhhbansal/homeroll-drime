@@ -335,10 +335,21 @@ final class StressTests: XCTestCase {
     /// A photo open in the editor, nothing changed yet
     private func openEditor(_ more: [String: String] = [:], slow: TimeInterval = 30) {
         launch(more)
-        XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
+        firstPicture(slow: slow); sleep(3)
         at(0.5, 0.32).tap()
         XCTAssertTrue(app.buttons["viewer.edit"].waitForExistence(timeout: 12)); sleep(1)
         intoEditor(slow: slow)
+    }
+    /// The library shows a photo. Slow or stuck? Right after the first "Allow" on a fresh simulator it was empty for more than a minute in
+    /// 2 of 20 runs, and the second try hid it. It may take longer there, and is noted; one that stays empty fails this try.
+    private func firstPicture(slow: TimeInterval, line: UInt = #line) {
+        let picture = app.images["tile.sharp"].firstMatch, begin = Date()
+        if !picture.waitForExistence(timeout: 60), slow > 60 {
+            shot("library-empty")
+            let came = picture.waitForExistence(timeout: slow)
+            note("the library was empty for \(Int(Date().timeIntervalSince(begin))) s after the start\(came ? "" : " and stayed empty")")
+        }
+        XCTAssertTrue(picture.exists, "the library shows its photos", line: line)
     }
     /// Touches Edit until the editor is there. iOS drops a touch that begins while the main thread is blocked, as it is for seconds
     /// when a fresh simulator loads a library for the first time: one more is allowed, and noted.
@@ -831,7 +842,8 @@ final class StressTests: XCTestCase {
                 switch some(0...1) {
                 case ..<0.62: at(a.0, a.1).tap()
                 case ..<0.82: drag(a, b)
-                case ..<0.88: at(a.0, a.1).press(forDuration: 0.7)
+                // too short for a menu: with one open XCTest waits 60 s twice (menus: testLibrary and the walkthrough)
+                case ..<0.88: at(a.0, a.1).press(forDuration: 0.3)
                 case ..<0.93: at(a.0, a.1).doubleTap()
                 case ..<0.97: drag((0, 0.5), (0.8, 0.5))                                 // back
                 default: drag((0.5, 0.3), (0.5, 0.9))                                     // close a sheet or a photo

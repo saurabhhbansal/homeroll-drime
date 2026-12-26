@@ -489,6 +489,7 @@ final class SmokeTests: XCTestCase {
         app.launchEnvironment["HR_TEST_ALBUM_AUTH"] = "manual"
         app.launchEnvironment["HR_TEST_TRASH"] = "sample"
         app.launchEnvironment["HR_AGENTS_DEMO"] = "1"
+        app.launchEnvironment["HR_TEST_RESTORE"] = "1"   // what Restore Originals shows before the start
         app.launchEnvironment["HR_TEST_FACES"] = "1"     // somebody to review for a person
         app.launch()
         shot("9c-relaunched")   // the newest photos are there from the first frame (LaunchSnapshot)
@@ -547,6 +548,18 @@ final class SmokeTests: XCTestCase {
                 _ = tapFirst([app.navigationBars.buttons["BackButton"], app.navigationBars.buttons.element(boundBy: 0)], timeout: 3)
                 sleep(1)
             }
+            back()   // from AI
+            // Restore Originals: the choices, and the notice that has to be accepted
+            let restore = any["account.restore"].firstMatch
+            for _ in 0..<4 where !(restore.exists && restore.isHittable) { app.swipeUp() }
+            XCTAssertTrue(tapFirst([restore], timeout: 3))
+            XCTAssertTrue(any["restore.own"].firstMatch.waitForExistence(timeout: 5), "Restore Originals must open"); shot("10-restore")
+            let start = app.buttons["restore.start"]
+            for _ in 0..<4 where !(start.exists && start.isHittable) { app.swipeUp() }
+            XCTAssertTrue(tapFirst([start], timeout: 3))
+            XCTAssertTrue(app.alerts["Restore Originals?"].waitForExistence(timeout: 4), "It must ask first"); shot("10-restore-notice")
+            XCTAssertTrue(tapFirst([app.alerts.buttons["Cancel"]], timeout: 3))
+            back()
             if !tapFirst([app.buttons["Close"]], timeout: 3) { app.swipeDown(velocity: .fast) }
             sleep(1)
         }

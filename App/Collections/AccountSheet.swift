@@ -111,6 +111,12 @@ struct AccountSheet: View {
                     NavigationLink("About Fotos") { AboutPage() }.accessibilityIdentifier("account.about")
                 }
                 if inbox.waiting > 0 { Section { LabeledContent("Shared Items Waiting", value: inbox.waiting.formatted()) } }
+                if drime.connected || RestoreOriginals.shared.active || RestoreOriginals.isSample {
+                    Section {
+                        NavigationLink { RestorePage() } label: { LabeledContent("Restore Originals", value: RestoreOriginals.shared.active ? "In Progress" : "") }
+                            .accessibilityIdentifier("account.restore")
+                    }
+                }
                 DrimeSignInSection()
                 if drime.connected || drime.needsReconnect || email != nil { DisconnectSection { dismiss() } }
             }
@@ -199,16 +205,19 @@ private struct DisconnectSection: View {
     @Environment(AppModel.self) private var app
     @Environment(TimelineStore.self) private var timeline
     @State private var confirm = false
+    /// Originals that are not in Photos
+    @State private var missing = 0
 
     private var text: String {
-        let text = "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again."
+        var text = "Your files stay in Drime. Photos that are only in Drime disappear from this app until you connect again."
+        if missing > 0 { text = "The originals of \(missing.formatted()) photos and videos are only in Drime. Use Restore Originals first if you want them back on this device.\n\n" + text }
         guard DrimeConnection.shared.signedIn else { return text }
         return text + " This also ends the sign-in of this app on your other devices."
     }
 
     var body: some View {
         Section {
-            Button("Disconnect Drime…", role: .destructive) { confirm = true }
+            Button("Disconnect Drime…", role: .destructive) { missing = RestoreOriginals.shared.missing; confirm = true }
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("drime.disconnect")
                 .confirmationDialog("Disconnect Drime?", isPresented: $confirm, titleVisibility: .visible) {

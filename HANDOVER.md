@@ -732,3 +732,22 @@ review at most 25 people can sign in; the access token has no such limit.
 - **When**: with the app open, for as long as iOS allows after that (`LongWork`), in the short refreshes and at night, by the rules of the backup
   for Wi-Fi, charging and pause, also with the backup off.
 - **Checks**: `scripts/check-album-sync.swift` and a made-up album in the smoke test. **Not yet tried with a real Shared Album.**
+
+## 26 Dec 2026: "Restore Originals" (issue 82; `RestoreOriginals`, `RestoreRules`, `RestorePage`)
+
+- **What it is**: the way out of the app, or to a new phone. In the menu under the profile picture; a notice has to be accepted. Decided by the
+  owner: photos removed from this iPhone by default, other devices on request, Shared Albums only when they were synced and are gone from iCloud
+  (ticked by default), 10 GB stay free (5 at least), Wi-Fi and charger as in the backup, nothing is deleted in Drime.
+- **One photo's way back** is that of Save to Device (`PrivateHide.bring`). An original counts when the file from Drime had the right checksum and Photos
+  hands out the same bytes. Bursts and Apple's Hidden album can't be compared; there iOS' word counts.
+- **Small copies** can't leave one by one, because iOS asks each time. They are collected (`restore.json`) and the owner removes all that are ready with a button,
+  as often as they like, also while the restore runs (the owner's decision). They land in Apple's Recently Deleted, which no app can empty: the page says so, because only that frees the space.
+  A small copy edited in Photos stays.
+- **Hidden photos** are made hidden in the same step. A locked Hidden album is out of reach of apps, so `restore.json` remembers them: they would
+  come again with every restore, and Hide would take them out again. While it is locked they are in no album of this app (the notice says so).
+- **While it is active** (paused, too) nothing leaves Photos: Free Up Space, Optimize, Hide's removal and `StandIn.migrate` check `active`. Backup, album sync,
+  previews and analysis rest only while it `running`. Optimize Storage is turned off at the start.
+- **What is left** is read from the library each time. Too large for the space: skipped, and the restore stays open. Failed: shown as such, never as finished.
+- **Remade albums** get no ledger record: the copy in `Synced Albums` is never a backup. Their photos are backed up like new ones.
+- **Checks**: `scripts/check-restore.swift`, two steps in `HiddenSelfTest`, the page in the smoke test. **Not yet tried on a real iPhone**, nor with a
+  locked Hidden album or iCloud Photos. Try it with a few photos first.

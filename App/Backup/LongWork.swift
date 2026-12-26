@@ -168,7 +168,7 @@ final class LongWork {
         t.updateTitle(String(localized: "Paused"), subtitle: String(localized: "Goes on when you open the app"))
         if UIApplication.shared.applicationState != .active {
             note(.stopped)
-            BackupEngine.shared.cancel(); PrivateHide.stop(); AlbumSync.shared.stop()
+            BackupEngine.shared.cancel(); PrivateHide.stop(); AlbumSync.shared.stop(); RestoreOriginals.shared.stop()
             Notices.remind()
         } else if WorkStatus.current?.long == true {
             watch = Task { await follow() }   // on with the app's own Live Activity
@@ -198,7 +198,7 @@ final class LongWork {
         guard !granted, let a = activity else { return }
         let left = BackupEngine.shared.pending ?? 0
         watch?.cancel(); watch = nil
-        let state = WorkAttributes.ContentState(title: left > 0 ? String(localized: "\(left) to Back Up") : String(localized: "Paused"),
+        let state = WorkAttributes.ContentState(title: RestoreOriginals.shared.active ? String(localized: "Restore Paused") : left > 0 ? String(localized: "\(left) to Back Up") : String(localized: "Paused"),
                                                 detail: String(localized: "Open the app to continue"), symbol: "pause.circle", fraction: nil, paused: true)
         Task { await a.update(ActivityContent(state: state, staleDate: nil)) }
     }

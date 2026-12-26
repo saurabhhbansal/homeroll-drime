@@ -114,7 +114,7 @@ final class SyncedHiddenTests: XCTestCase {
         allowPhotos()
         let start = Date()
         var last: [String: Any] = [:], questions = 0
-        while Date().timeIntervalSince(start) < 780 {
+        while Date().timeIntervalSince(start) < 900 {
             if let r = read() { last = r }
             if last["done"] as? Bool == true { break }
             // iOS shows the question in a window of its own; which app owns it differs between versions

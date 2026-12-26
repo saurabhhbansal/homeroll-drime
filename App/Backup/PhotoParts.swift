@@ -196,6 +196,8 @@ enum PhotoParts {
         var about: PhotoFrame
         /// Taken from the file by Photos: the app does not know better (photos that never were on this iPhone)
         var dateInFile = false, placeInFile = false
+        /// Into Apple's Hidden album
+        var hidden = false
     }
 
     /// Makes these photos in Photos, all in one change: a burst is a burst again. Photos that iOS does not take with all their
@@ -214,7 +216,7 @@ enum PhotoParts {
             for m in photos { guard let c = choice(m, level) else { return nil }; use.append(c) }
             guard use != last else { break }
             last = use
-            let plan = zip(photos, use).map { m, types in Made(files: m.files.filter { types.contains($0.type) }, about: m.about, dateInFile: m.dateInFile, placeInFile: m.placeInFile) }
+            let plan = zip(photos, use).map { m, types in Made(files: m.files.filter { types.contains($0.type) }, about: m.about, dateInFile: m.dateInFile, placeInFile: m.placeInFile, hidden: m.hidden) }
             let box = Lids()
             do {
                 try await PHPhotoLibrary.shared().performChanges {
@@ -231,6 +233,7 @@ enum PhotoParts {
                             req.location = m.about.latitude.flatMap { la in m.about.longitude.map { CLLocation(latitude: la, longitude: $0) } }
                         }
                         req.isFavorite = m.about.favorite
+                        if m.hidden { req.isHidden = true }
                         guard let ph = req.placeholderForCreatedAsset else { continue }
                         box.lids.append(ph.localIdentifier)
                         for a in m.about.albums { albums[a, default: []].append(ph) }
@@ -271,13 +274,25 @@ enum PhotoParts {
 
     enum Fetched { case file(URL), missing, notNow }
     /// A file from Drime, with the bytes it had when it was hidden.
-    static func fetch(_ hash: String, sha: String?, name: String, in dir: URL) async -> Fetched {
+    /// `size`: a large one goes on where an earlier try stopped (`RestoreOriginals.parts`).
+    static func fetch(_ hash: String, sha: String?, name: String, in dir: URL, size: Int64? = nil) async -> Fetched {
         let ext = (name as NSString).pathExtension
         let f = dir.appendingPathComponent(UUID().uuidString + (ext.isEmpty ? "" : ".\(ext)"))
-        do { try await DrimeAPI.shared.download(hash, to: f) }
+        do { if try await !inPieces(hash, to: f, size: size) { try await DrimeAPI.shared.download(hash, to: f) } }
         catch DrimeError.http(404, _) { return .missing } catch { return .notNow }
         guard let sha else { return .file(f) }
         let got = try? await Task.detached(priority: .userInitiated) { try BackupEngine.sha256(of: f).0 }.value
         return got == sha.lowercased() ? .file(f) : .notNow
+    }
+    /// false: not in pieces, or not possible that way
+    private static func inPieces(_ hash: String, to f: URL, size: Int64?) async throws -> Bool {
+        guard let size, size >= 64 << 20 else { return false }
+        let folder = RestoreOriginals.parts, whole = folder.appendingPathComponent(hash + ".whole")
+        try? FileManager.default.removeItem(at: whole)
+        guard let file = RemoteFile.file("restore-" + hash, target: whole, folder: folder, source: { try await DrimeAPI.shared.pieceRequest(hash) }) else { return false }
+        do { _ = try await file.complete() }
+        catch DrimeError.http(200, _) { return false } catch DrimeError.http(416, _) { return false }
+        try FileManager.default.moveItem(at: whole, to: f)
+        return true
     }
 }

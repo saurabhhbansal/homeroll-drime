@@ -239,7 +239,7 @@ struct RootView: View {
             LocalPending.shared.refresh()
             BackupEngine.shared.runIfDue()
             AlbumSync.shared.kick()
-            Task { await resumeHiding() }
+            Task { await resumeHiding(); RestoreOriginals.shared.appeared() }
             DrimeConnection.shared.refresh()   // tells the share extension too
             Task { await ShareInboxSender.shared.send() }
             OfflineSync.shared.timeline = timeline
@@ -273,6 +273,7 @@ struct RootView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
+            RestoreOriginals.shared.kick()
             let engine = BackupEngine.shared
             if engine.chargingOnly, !engine.waitingForPower, phase == .active, engine.enabled, !engine.needsConsent {
                 engine.start()
@@ -292,6 +293,7 @@ struct RootView: View {
             if p == .active, !app.userID.isEmpty {
                 LibraryWatcher.shared.start(); LocalPending.shared.refresh()
                 HiddenSync.refresh(); Task { await PrivateHide.retryEdits(); await PhotoParts.tidy(); await resumeHiding() }
+                RestoreOriginals.shared.appeared()
                 AlbumSync.shared.kick()
                 BackupEngine.shared.runIfDue(); Task { await timeline.reload(); OfflineSync.shared.kick() }
             }

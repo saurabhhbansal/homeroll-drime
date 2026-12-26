@@ -97,7 +97,7 @@ enum SaveToDevice {
     }
 
     /// The record the photo is made from. A photo that never was on this iPhone gets one now.
-    private static func record(of it: CatalogItem) -> BackupRecord? {
+    static func record(of it: CatalogItem) -> BackupRecord? {
         let ledger = Ledger.shared
         switch it.source {
         case .local: return nil

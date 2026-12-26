@@ -3,7 +3,7 @@ import SwiftUI
 /// What a setting does, in a few short points. One case per ⓘ in the settings.
 enum InfoTopic: String, CaseIterable, Identifiable {
     case backup, continueInBackground, notifications, activity
-    case drimeStorage, clips, optimize, freeUp, previews
+    case drimeStorage, clips, optimize, freeUp, previews, restore
     case search, people, startOver
     case assistants, onThisPhone, ownServer, allowChanges, sharePeople, shareLocations, shareOriginals, photoEditing
     case autoplay, original, log
@@ -24,6 +24,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
         case .optimize: "Optimize iPhone Storage"
         case .freeUp: "Free Up Space"
         case .previews: "Offline Previews"
+        case .restore: "Restore Originals"
         case .search: "Search in Photos"
         case .people: "People"
         case .startOver: "Start People Over"
@@ -76,6 +77,11 @@ enum InfoTopic: String, CaseIterable, Identifiable {
         case .previews: [
             Point("wifi.slash", "Keeps small pictures of photos that are only in Drime, so you can browse without a connection."),
             Point("wand.and.sparkles", "The app loads them and keeps them small by itself.")]
+        case .restore: [
+            Point("arrow.down.circle", "Brings back every original this app moved out of Photos, if you want to leave the app or change phones."),
+            Point("checkmark.circle", "Each one is compared with Drime before its small copy goes."),
+            Point("eye.slash", "Hidden photos go into Apple’s Hidden album."),
+            Point("icloud", "Nothing is deleted in Drime.")]
         case .search: [
             Point("text.magnifyingglass", "Finds things, places, pets and text in your photos."),
             Point("lock.iphone", "Your photos are looked at on this iPhone only. A copy of the results goes to your Drime, for your other devices."),

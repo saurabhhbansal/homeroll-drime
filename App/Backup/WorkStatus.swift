@@ -6,7 +6,7 @@ import WidgetKit
 @MainActor
 enum WorkStatus {
     struct Line: Equatable {
-        enum Kind: Int { case hiding, uploading, freeing, albums, sending, checking, previews, analysis }
+        enum Kind: Int { case restoring, hiding, uploading, freeing, albums, sending, checking, previews, analysis }
         var kind: Kind
         var title: String
         var symbol: String
@@ -17,11 +17,18 @@ enum WorkStatus {
         /// Somebody is waiting for it: also shown in place of the dates while scrolling
         var important: Bool { kind.rawValue <= Kind.freeing.rawValue }
         /// What may go on after the app has been left, with a Live Activity
-        var long: Bool { kind == .hiding || kind == .uploading || kind == .albums }
+        var long: Bool { kind == .restoring || kind == .hiding || kind == .uploading || kind == .albums }
     }
 
     static var current: Line? {
         let b = BackupEngine.shared, hide = PrivateHide.Progress.shared, sync = OfflineSync.shared, vision = VisionIndexer.shared
+        let restore = RestoreOriginals.shared
+        if restore.running, restore.left > 0 {
+            let bytes = restore.state.doneBytes + restore.leftBytes
+            return Line(kind: .restoring, title: restore.left == 1 ? String(localized: "Restoring 1 Original …") : String(localized: "Restoring \(restore.left) Originals …"), symbol: "arrow.down.circle",
+                        detail: String(localized: "\(restore.state.done.formatted()) of \((restore.state.done + restore.left).formatted()) done"),
+                        fraction: bytes > 0 ? Double(restore.state.doneBytes) / Double(bytes) : 0)
+        }
         if hide.running {
             let left = max(1, hide.total - hide.done), first = hide.now.first
             // the last few: what is being done with them says more than a number that stands still
@@ -72,7 +79,7 @@ enum WorkStatus {
             g.detail = b.connected ? "" : String(localized: "Connect Drime in the app")
         } else if b.paused { g.state = .paused; g.title = String(localized: "Backup Paused") }
         else if case .failed(let why) = b.phase { g.state = .problem; g.title = String(localized: "Backup Stopped"); g.detail = why }
-        else if let l = current, l.kind == .hiding || l.kind == .uploading { g.state = .working; g.title = l.lockTitle ?? l.title }
+        else if let l = current, l.kind == .restoring || l.kind == .hiding || l.kind == .uploading { g.state = .working; g.title = l.lockTitle ?? l.title }
         else if let n = left, n > 0 {
             g.state = .waiting; g.title = String(localized: "\(n) to Back Up")
             g.detail = b.background > 0 ? String(localized: "iOS is sending them") : b.waitingForPower ? String(localized: "Waiting for the charger")

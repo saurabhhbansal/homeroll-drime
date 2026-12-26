@@ -175,6 +175,7 @@ final class FreeUp {
     func remove(_ chosen: [PHAsset], estimate: Int64 = 0) async -> Int {
         left = []
         guard !chosen.isEmpty else { phase = .done(0, 0); return 0 }
+        guard !RestoreOriginals.shared.active else { phase = .failed(String(localized: "Originals are being restored.")); left = chosen.map(\.localIdentifier); return 0 }
         phase = .checking
         removing = true
         defer { removing = false; progress = "" }
@@ -557,7 +558,7 @@ struct FreeUpPage: View {
                     if free.phase == .checking { Spacer(); LoadingIndicator(diameter: 22) }
                 }
             }
-            .disabled(free.phase == .checking || optimize.preparing)
+            .disabled(free.phase == .checking || optimize.preparing || RestoreOriginals.shared.active)
             .confirmationDialog(confirmTitle, isPresented: Binding(get: { plan != nil }, set: { if !$0 { plan = nil } }),
                                 titleVisibility: .visible) {
                 Button(String(localized: "Vom iPhone löschen"), role: .destructive) {

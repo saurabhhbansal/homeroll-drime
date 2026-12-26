@@ -2,7 +2,8 @@
 """test-report.py <xcodebuild's exit code> <test log> [crash report…] – says in plain words how a test run went, and whose fault a
 failure is. Exit 1 when something has to be done. Also written to the summary page of the run ($GITHUB_STEP_SUMMARY).
 
-  APP BUG       the app or its widget crashed, froze or kept memory. Never forgiven, even if the second try passed.
+  APP BUG       the app or its widget crashed, froze or kept memory, or one of its own checks failed (HiddenSelfTest: hiding, freeing up
+                and restoring lose no photo). Never forgiven, even if the second try passed.
   FAILED        a check failed twice in a row: it can be repeated. The app or the test is wrong; the line says which check.
   UNSTABLE      a check failed, then passed on the same build. The run goes on, but the test (or a race in the app) needs work.
   TEST MACHINE  the simulator or Xcode gave up. Nothing is known about the app.
@@ -15,7 +16,8 @@ import json, os, re, sys
 
 MACHINE = re.compile(r"requesting screenshot|Failed to (get matching snapshot|launch|terminate|initialize|synthesize)|Lost connection|"
                      r"Unable to (update|monitor)|test runner .*(exited|crashed|hung)|Timed out while (enabling|evaluating|loading)", re.I)
-APP = re.compile(r"the app is gone|so it had crashed|the app stands still|the app was frozen|stayed in memory|memory grows|crashed after")
+APP = re.compile(r"the app is gone|so it had crashed|the app stands still|the app was frozen|stayed in memory|memory grows|crashed after|"
+                 r"the app's own check failed")
 # in every stack of the main thread, whatever goes on there
 ENTRY = re.compile(r"^(main|start|__debug_main.*|static FotosApp\.\$main\(\).*|\$s5Fotos0A3AppV5\$main.*)$")
 

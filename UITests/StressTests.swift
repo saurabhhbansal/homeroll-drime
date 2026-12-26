@@ -871,8 +871,9 @@ final class StressTests: XCTestCase {
         note("hiding hundreds: \(Int(Date().timeIntervalSince(begin))) s, \(questions) questions of iOS")
         passed.forEach { note("ok \($0)") }; failed.forEach { note("FAILED \($0)") }
         shot("hiding-end")
+        // first, and in these words: test-report.py does not forgive it, even if a second try passes
+        XCTAssertTrue(failed.isEmpty, "the app's own check failed: " + failed.joined(separator: " | "))
         XCTAssertEqual(last["done"] as? Bool, true, "not finished: \(last["step"] ?? "?")")
-        XCTAssertTrue(failed.isEmpty, failed.joined(separator: "\n"))
         XCTAssertGreaterThan(passed.count, 6)
         check("hiding hundreds")
     }

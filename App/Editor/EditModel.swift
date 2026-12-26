@@ -491,15 +491,31 @@ final class EditSession {
     func toggleAuto() {
         state.auto.toggle()
         guard state.auto, autoFor == nil || autoFor?.patches != state.patches || autoFor?.keyFrame != state.keyFrame else { return }
-        let of = (patches: state.patches, keyFrame: state.keyFrame)
-        Task {
-            let v = await suggestAuto()
-            guard state.auto, state.patches == of.patches, state.keyFrame == of.keyFrame else { return }
-            let done = history.committed == state
-            autoFor = of
-            state.autoValues = v
-            if done { history.amend(state) }
+        later {
+            while self.state.auto {
+                let of = (patches: self.state.patches, keyFrame: self.state.keyFrame)
+                let v = await self.suggestAuto()
+                // cleaned, or another frame chosen meanwhile: once more, for the photo as it is now
+                guard self.state.patches == of.patches, self.state.keyFrame == of.keyFrame else { continue }
+                guard self.state.auto else { return }
+                let done = self.history.committed == self.state
+                self.autoFor = of
+                self.state.autoValues = v
+                if done { self.history.amend(self.state) }
+                return
+            }
         }
+    }
+
+    /// Settings that are still being worked out, one after the other
+    @ObservationIgnored private var pending: Task<Void, Never>?
+    private func later(_ work: @escaping @MainActor () async -> Void) {
+        let before = pending
+        pending = Task { await before?.value; await work() }
+    }
+    /// Before anything is saved: what was just touched (Auto, Paste) belongs to it, even if Done followed at once.
+    private func settled() async {
+        while let p = pending { await p.value; if pending == p { pending = nil } }
     }
 
     /// false = nothing to correct in this photo
@@ -513,11 +529,11 @@ final class EditSession {
     }
 
     func paste(_ clip: EditState) {
-        Task {
-            let auto = clip.auto ? await suggestAuto() : [:]
-            var s = state
+        later {
+            let auto = clip.auto ? await self.suggestAuto() : [:]
+            var s = self.state
             EditClipboard.apply(clip, to: &s, autoValues: auto)
-            state = s
+            self.state = s
         }
     }
 
@@ -826,6 +842,7 @@ final class EditSession {
         saving = true; defer { saving = false }
         let time = BackgroundTime.begin("save edit")        // the app may be left while it writes
         defer { time.end() }
+        await settled()
         guard let input = photoInput else { return try await saveCopy() }
         guard let a = MediaSource.shared.phAsset(asset.id) else { throw LocalServer.Failure.notFound }
         if state.isIdentity {
@@ -850,6 +867,7 @@ final class EditSession {
     /// „Als Duplikat sichern“ – neue, eigenständige Datei; das Original bleibt unverändert.
     func saveAsDuplicate() async throws -> Asset {
         saving = true; defer { saving = false }
+        await settled()
         return try await saveCopy()
     }
 
@@ -944,6 +962,7 @@ final class EditSession {
     func saveFrame() async throws {
         guard let video, let img = await video.frame(full: true) else { throw EditError.render }
         saving = true; defer { saving = false }
+        await settled()
         var s = state; s.video = nil
         let look = s, r = renderer
         guard let jpeg = await EditWork.run({ r.jpeg(r.apply(img, look), originalData: Data()) }) else { throw EditError.render }

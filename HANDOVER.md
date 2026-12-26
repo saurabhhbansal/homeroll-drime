@@ -82,7 +82,7 @@ Without the models the app still builds; People / sentence search stay off.
   / `=====END` and a `=====summary`) and `tests` in four parts (`WorkTests`, `SyncedHiddenTests`, `StressTests`: the app used fast, interrupted and at
   random). The app writes memory, hangs and living objects to `/tmp/hr-stress.json` (`App/Testing/StressReport.swift`, debug + simulator only; `Alive`
   counts a class). `HR_TEST_HIDDEN_MANY=300` hides hundreds of freed photos. Random numbers, the number of actions and the photos' order are fixed.
-- **What a failure means** is on the summary page of the run (`scripts/test-report.py`): `APP BUG` (crash, freeze, memory; never forgiven), `FAILED` (twice in a
+- **What a failure means** is on the summary page of the run (`scripts/test-report.py`): `APP BUG` (crash, freeze, memory, or a failed check of `HiddenSelfTest`, i.e. a photo could be lost; never forgiven), `FAILED` (twice in a
   row, so it can be repeated), `UNSTABLE` (failed, then passed on the same build: a warning, to be looked into), `TEST MACHINE` (simulator or Xcode gave up).
   A report `ExcUserFault_…` without the app's code in it is no crash: iOS notes it about its own XPC code when a widget of an unsigned build starts.
 - **Not run again**: files that have passed once (`scripts/tested-already.sh`, by git tree: a merge to main), changes of texts only, and runs overtaken by a newer push.

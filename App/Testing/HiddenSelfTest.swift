@@ -164,6 +164,7 @@ enum HiddenSelfTest {
             await noAnswer()
             hdr()
             await hdrLive()
+            await autoThenDone()
             await missingInDrime()
             await unreachable()
             await interrupted()
@@ -335,6 +336,29 @@ enum HiddenSelfTest {
         expect(CGImageSourceCreateWithURL(url as CFURL, nil).map(HDRPhoto.hasGainMap) == true, "it is an HDR photo")
         let again = await PhotoEdits.input(now)
         expect(again?.state == s, "opens with its settings")
+    }
+
+    /// Done touched right after Auto: the photo is saved with the correction, which is still being worked out then.
+    static func autoThenDone() async {
+        begin("Auto, then Done at once")
+        let d = day(), k = count
+        let dull = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 900)).image { c in
+            for i in 0..<12 {
+                UIColor(white: 0.16 + 0.02 * CGFloat(i), alpha: 1).setFill()
+                c.fill(CGRect(x: i * 100, y: 0, width: 100, height: 900))
+            }
+        }.jpegData(compressionQuality: 0.95)!
+        guard let lid = await make([[(.photo, dull, "AUTO_\(k).JPG")]], date: d).first else { expect(false, "a photo is made"); return }
+        await index.linkCopies()
+        guard let item = index.item(id(lid)) else { expect(false, "the app knows the photo"); return }
+        let session = EditSession(asset: item.asset)
+        await session.load(show: false)
+        expect(session.error == nil && !session.savesCopy, "opened in the editor")
+        session.toggleAuto()
+        expect(session.state.auto && session.state.autoValues.isEmpty, "the correction is not there yet")
+        do { _ = try await session.save() } catch { expect(false, "saved: \((error as NSError).domain) \((error as NSError).code)"); return }
+        guard let now = asset(lid), let again = await PhotoEdits.input(now) else { expect(false, "still there"); return }
+        expect(again.state?.auto == true && again.state?.autoValues.isEmpty == false, "saved with the correction")
     }
 
     /// One check that never ends holds up nobody, and what was proven once is not asked about one by one again

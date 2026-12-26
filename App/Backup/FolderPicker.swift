@@ -111,9 +111,9 @@ struct FolderPicker: View {
     private func allowSpaces() async {
         busy = true; defer { busy = false }
         do {
-            _ = try await DrimeConnection.shared.signIn(workspaces: true)
+            _ = try await DrimeConnection.shared.signIn()
             maySee = DrimeAPI.shared.mayReadWorkspaces
-            if maySee { await loadSpaces() } else { error = String(localized: "Drime did not allow the app to see your workspaces.") }
+            if maySee { await loadSpaces() } else { error = String(localized: "Drime didn’t let the app see your workspaces. Your backup goes on as before.") }
         } catch DrimeSignIn.Failure.cancelled {
         } catch { self.error = error.localizedDescription }
     }

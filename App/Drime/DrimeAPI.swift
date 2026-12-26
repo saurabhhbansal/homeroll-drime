@@ -459,7 +459,7 @@ final class DrimeAPI: @unchecked Sendable {
     var workspaces: [Int64] { get { lock.withLock { _workspaces } } set { lock.withLock { _workspaces = newValue.isEmpty ? [0] : newValue } } }
     private var _workspaces: [Int64] = [0]
 
-    /// Whether this sign-in may list them: not asked for at every sign-in, only by who wants to choose one
+    /// Whether this sign-in may list them (sign-ins of earlier versions may not; access tokens may)
     var mayReadWorkspaces: Bool { oauth.scope.map { DrimeOAuth.missing([DrimeOAuth.workspaces], in: $0).isEmpty } ?? true }
     /// Without the personal one
     func myWorkspaces() async throws -> [DrimeWorkspace] {

@@ -28,14 +28,18 @@ enum DrimeOAuth {
 
     /// Without these there is no backup.
     static let needed = ["files.write", "folders.write"]
-    /// Shared albums (inviting people). The app works without it.
-    static let optional = ["sharing.write", storage]
+    /// Shared albums (inviting people), the storage, the workspaces. The app works without them.
+    static let optional = ["sharing.write", storage, workspaces]
     /// How much of the Drime storage is used (`user/space-usage`)
     static let storage = "analytics.read"
-    /// The list of workspaces, for a backup folder in one of them. Only asked for by who wants that: until it is ticked for this
-    /// application at Drime (Developers → Permissions), asking for it ends the sign-in.
+    /// The list of workspaces, for a backup folder in one of them
     static let workspaces = "workspaces.read"
     static var scopes: [String] { needed + optional }
+    /// What to ask for, one after the other, as long as Drime answers `invalid_scope`: a permission that is not ticked for this
+    /// application at Drime (Developers → Permissions) must not keep anybody from signing in.
+    static var attempts: [[String]] {
+        [[], [workspaces], [storage], [workspaces, storage]].map { without in scopes.filter { !without.contains($0) } }
+    }
 
     /// What is missing of `wanted`. A `.write` scope brings its `.read`.
     static func missing(_ wanted: [String], in granted: String) -> [String] {

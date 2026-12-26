@@ -79,11 +79,9 @@ final class DrimeConnection {
     /// The whole sign-in. What this iPhone knows (ledger, previews, analysis, people) is never touched: with the same
     /// account it stays true, with another one nothing is connected.
     /// Returns whether an access token was replaced, which can now be deleted in Drime.
-    /// `workspaces`: to see them, too. Who allowed that once is asked for it again with every later sign-in.
-    func signIn(workspaces: Bool = false) async throws -> Bool {
+    func signIn() async throws -> Bool {
         let api = DrimeAPI.shared
-        let had = api.oauth.scope.map { DrimeOAuth.missing([DrimeOAuth.workspaces], in: $0).isEmpty } ?? false
-        var tokens = try await DrimeSignIn().run(workspaces: workspaces || had, must: workspaces)
+        var tokens = try await DrimeSignIn().run()
         do {
             let missing = DrimeOAuth.missing(DrimeOAuth.needed, in: tokens.scope)
             guard missing.isEmpty else { throw Problem.missing(missing) }

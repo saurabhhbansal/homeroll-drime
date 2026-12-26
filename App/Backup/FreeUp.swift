@@ -486,6 +486,7 @@ final class FreeUp {
                             durationMs: a.mediaType == .video ? Int(a.duration * 1000) : nil, favorite: a.isFavorite,
                             latitude: loc?.latitude, longitude: loc?.longitude, filename: r.name,
                             live: a.mediaSubtypes.contains(.photoLive), screenshot: a.mediaSubtypes.contains(.photoScreenshot),
+                            screenRecording: a.mediaSubtypes.contains(.videoScreenRecording),
                             albums: albums)
     }
 

@@ -154,7 +154,9 @@ extension HiddenSelfTest {
         let x = ledger.extra(i)
         d["app: hidden"] = "\(it.asset.isHidden) \(x.hidden == true) \(index.hiddenIDs.contains(i)) \(ledger.isHidden(r)) \(PrivateHide.knownIDs(of: it).contains { ledger.extra($0).hidden == true })"
         d["app: library"] = index.months.filter { $0.value.contains(i) }.keys.sorted().joined(separator: " ")
-        d["app: categories"] = it.tags.sorted().joined(separator: " ") + " | " + index.tagged.filter { $0.value.contains(i) }.keys.sorted().joined(separator: " ")
+        // ("ProRes" and "Imports" come from looking into the files, whenever that is done)
+        let later = Set([FileMarkRules.proRes, FileMarkRules.imported].map { PhotoIndex.tagPrefix + $0 })
+        d["app: categories"] = it.tags.filter { !later.contains($0) }.sorted().joined(separator: " ") + " | " + index.tagged.filter { $0.value.contains(i) && !later.contains($0.key) }.keys.sorted().joined(separator: " ")
         d["app: people and search"] = "\(VisionIndexer.library().contains(i))"
         d["app: albums"] = Albums.list(containing: i).map { "\($0.title) \(Albums.members($0).filter { $0 == i }.count) \($0.count)" }.sorted().joined(separator: ", ")
         d["app: favorite, caption"] = "\(it.asset.isFavorite) \(x.favorite.map { "\($0)" } ?? "Photos") \(x.caption ?? "")"

@@ -58,7 +58,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>So only you can open “Hidden” and “Recently Deleted”.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>So an AI assistant on your own computer can reach this app while you have switched that on.</string>
+	<string>So this app can use your own AI server, and an AI assistant on your own computer can reach this app while you have switched that on.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>So edited photos and photos from Drime can be saved to this iPhone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

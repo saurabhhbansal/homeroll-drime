@@ -3,13 +3,33 @@ import Foundation
 /// Editing with an AI service and the owner's own key: which part of the photo is sent, the request, the answer.
 /// Foundation only: runs in scripts/check-ai.swift. The key goes to the service it belongs to and nowhere else.
 enum AIService: String, CaseIterable, Identifiable, Sendable {
-    case google, openAI
+    case google, openAI, openRouter
+    /// Any server that speaks OpenAI's format for editing pictures: the owner types its address
+    case custom
     var id: String { rawValue }
-    var title: String { self == .google ? "Google Gemini" : "OpenAI" }
-    var company: String { self == .google ? "Google" : "OpenAI" }
-    var host: String { self == .google ? "generativelanguage.googleapis.com" : "api.openai.com" }
+    var title: String {
+        switch self { case .google: "Google Gemini"; case .openAI: "OpenAI"; case .openRouter: "OpenRouter"; case .custom: "Custom" }
+    }
+    var company: String {
+        switch self { case .google: "Google"; case .openAI: "OpenAI"; case .openRouter: "OpenRouter"; case .custom: "The server" }
+    }
+    /// nil: only the owner knows (`AIOwn.base`)
+    var host: String? {
+        switch self { case .google: "generativelanguage.googleapis.com"; case .openAI: "api.openai.com"; case .openRouter: "openrouter.ai"; case .custom: nil }
+    }
     /// Where the owner makes a key
-    var keyPage: URL { URL(string: self == .google ? "https://aistudio.google.com/apikey" : "https://platform.openai.com/api-keys")! }
+    var keyPage: URL? {
+        switch self {
+        case .google: URL(string: "https://aistudio.google.com/apikey")
+        case .openAI: URL(string: "https://platform.openai.com/api-keys")
+        case .openRouter: URL(string: "https://openrouter.ai/settings/keys")
+        case .custom: nil
+        }
+    }
+    /// The app knows the models and offers Fast and High Quality. Otherwise the owner picks one model.
+    var graded: Bool { self == .google || self == .openAI }
+    /// The marks go along as a second, black and white picture that the words explain
+    var maskIsPicture: Bool { self == .google || self == .openRouter }
 
     /// Newest first; the others step in when it is overloaded or this key may not use it.
     func models(_ q: AIQuality) -> [String] {
@@ -18,12 +38,13 @@ enum AIService: String, CaseIterable, Identifiable, Sendable {
         case (.google, .best): ["gemini-nano-banana-3", "gemini-3-pro-image", "gemini-nano-banana-2.1"]
         case (.openAI, .fast): ["gpt-image-2.6-flare"]
         case (.openAI, .best): ["gpt-image-2.6-sunburst", "gpt-image-2.6-flare"]
+        case (.openRouter, _), (.custom, _): []
         }
     }
     /// Google's newest one is told how long to think, and keeps to a mask by itself.
     static func thinks(_ model: String) -> Bool { model == "gemini-nano-banana-3" }
     func headers(_ key: String) -> [String: String] {
-        self == .google ? ["x-goog-api-key": key] : ["Authorization": "Bearer " + key]
+        key.isEmpty ? [:] : self == .google ? ["x-goog-api-key": key] : ["Authorization": "Bearer " + key]
     }
     /// A key as it is pasted: no spaces or line breaks around it, nothing that could not stand in a header
     static func clean(_ key: String) -> String? {
@@ -36,6 +57,92 @@ enum AIQuality: String, CaseIterable, Identifiable, Sendable {
     case fast, best
     var id: String { rawValue }
     var title: String { self == .fast ? "Fast" : "High Quality" }
+}
+
+/// The model the owner picked, and for a server of their own its address.
+struct AIOwn: Equatable, Sendable {
+    var model: AIModel
+    var base: URL?
+}
+
+/// Kept in UserDefaults: new fields must be Optional.
+struct AIModel: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var name: String?
+    /// The sizes it knows ("1K", "2K", …), nil = not told
+    var sizes: [String]?
+    var title: String {
+        let n = name ?? id
+        // "Google: Nano Banana 3"
+        return n.range(of: ": ").map { String(n[$0.upperBound...]) } ?? n
+    }
+
+    /// For a button
+    var short: String { title.count > 22 ? title.prefix(21).trimmingCharacters(in: .whitespaces) + "…" : title }
+
+    static let suggested = AIModel(id: "google/gemini-nano-banana-3", name: "Google: Nano Banana 3", sizes: ["1K", "2K", "4K"])
+
+    private static func list(_ data: Data) -> [[String: Any]] {
+        ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["data"] as? [[String: Any]] ?? []
+    }
+    /// What OpenRouter offers, only what can do the work here: takes the photo and the marks, knows the shapes that are asked
+    /// for, and gives back pixels. A model that takes pictures only as an example of a style is no help.
+    static func openRouter(_ data: Data) -> [AIModel] {
+        list(data).compactMap { m in
+            guard let id = m["id"] as? String, let can = m["supported_parameters"] as? [String: Any], !id.contains("-styles") else { return nil }
+            func values(_ k: String) -> [String]? { (can[k] as? [String: Any])?["values"] as? [String] }
+            guard ((can["input_references"] as? [String: Any])?["max"] as? Int ?? 0) >= 2, values("output_format") != ["svg"],
+                  let shapes = values("aspect_ratio"), Set(AIRegion.common.map(\.name)).isSubset(of: shapes) else { return nil }
+            return AIModel(id: id, name: m["name"] as? String, sizes: values("resolution"))
+        }
+    }
+    /// What any other server says it has
+    static func plain(_ data: Data) -> [AIModel] {
+        var seen = Set<String>()
+        return list(data).compactMap { $0["id"] as? String }.filter { !$0.isEmpty && seen.insert($0).inserted }.map { AIModel(id: $0) }
+    }
+}
+
+/// The address of the owner's server, as typed.
+enum AIAddress {
+    /// nil: not an address, or one where key and photo would travel openly through the internet
+    static func parse(_ typed: String) -> URL? {
+        var t = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.count <= 500, t.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) else { return nil }
+        if !t.contains("://") {
+            guard let host = URLComponents(string: "http://" + t)?.host else { return nil }
+            t = (isLocal(host) ? "http://" : "https://") + t
+        }
+        guard var c = URLComponents(string: t), let host = c.host, !host.isEmpty, c.user == nil, c.password == nil, c.query == nil, c.fragment == nil else { return nil }
+        c.scheme = c.scheme?.lowercased()
+        var path = c.path
+        while path.hasSuffix("/") { path.removeLast() }
+        // copied from an example, with the last part still on it
+        for end in ["/images/edits", "/images/generations", "/chat/completions", "/models"] where path.hasSuffix(end) { path.removeLast(end.count) }
+        c.path = path.isEmpty ? "/v1" : path
+        guard let u = c.url, allows(u) else { return nil }
+        return u
+    }
+    /// Without https only in the owner's own network
+    static func allows(_ u: URL) -> Bool {
+        guard let host = u.host, !host.isEmpty else { return false }
+        return u.scheme == "https" || u.scheme == "http" && isLocal(host)
+    }
+    /// A name without a dot, Bonjour, and the addresses that are not on the internet (100.64…: a private network like Tailscale)
+    static func isLocal(_ host: String) -> Bool {
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if h.contains(":") {
+            return h == "::1" || h.hasPrefix("fe8") || h.hasPrefix("fe9") || h.hasPrefix("fea") || h.hasPrefix("feb") || h.hasPrefix("fc") || h.hasPrefix("fd")
+        }
+        let parts = h.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 1 { return h.first?.isLetter == true }       // "134744072" is an address too, and not a local one
+        if parts.count == 4, parts.allSatisfy({ !$0.isEmpty && $0.count <= 3 && $0.allSatisfy { $0.isASCII && $0.isNumber } && (Int($0) ?? 256) < 256 && ($0 == "0" || !$0.hasPrefix("0")) }) {
+            let n = parts.map { Int($0)! }
+            return n[0] == 10 || n[0] == 127 || n[0] == 192 && n[1] == 168 || n[0] == 172 && (16...31).contains(n[1])
+                || n[0] == 169 && n[1] == 254 || n[0] == 100 && (64...127).contains(n[1])
+        }
+        return h.hasSuffix(".local") && h.count > 6
+    }
 }
 
 struct AICall: Equatable, Sendable {
@@ -71,6 +178,8 @@ struct AIRegion: Equatable, Sendable {
 
     /// Shapes both services offer, widest first
     static let shapes: [(name: String, w: Double, h: Double)] = [("3:2", 3, 2), ("1:1", 1, 1), ("2:3", 2, 3)]
+    /// What nearly every model at OpenRouter knows
+    static let common: [(name: String, w: Double, h: Double)] = [("16:9", 16, 9), ("3:2", 3, 2), ("4:3", 4, 3), ("1:1", 1, 1), ("3:4", 3, 4), ("2:3", 2, 3), ("9:16", 9, 16)]
     private static let whole: [(name: String, w: Double, h: Double)] =
         [("21:9", 21, 9), ("16:9", 16, 9), ("3:2", 3, 2), ("4:3", 4, 3), ("5:4", 5, 4), ("1:1", 1, 1), ("4:5", 4, 5), ("3:4", 3, 4), ("2:3", 2, 3), ("9:16", 9, 16)]
 
@@ -97,20 +206,20 @@ struct AIRegion: Equatable, Sendable {
                 best = (CGRect(x: x, y: y, width: a, height: b), s.name)
             }
             if let b = best {
-                let long = Double(max(b.rect.width, b.rect.height)), step = long <= 1700 ? 1.0 : 1.5
+                let long = Double(max(b.rect.width, b.rect.height)), step = long <= 1700 || service == .custom ? 1.0 : 1.5     // a server at home has less to work with
                 let short = 1024 * step, far = b.name == "1:1" ? short : 1536 * step
                 return AIRegion(rect: b.rect, width: Int(b.name == "2:3" ? short : far), height: Int(b.name == "3:2" ? short : far), ratio: b.name)
             }
         }
-        if service == .openAI {
+        if service == .openAI || service == .custom {
             // any shape up to 3:1, edges divisible by 16, at least 655,360 and here at most about 3.6 million pixels
             let a = max(W, H / 3), b = max(H, W / 3)
-            let area = min(3_600_000, max(1_100_000, a * b)), k = (area / (a * b)).squareRoot()
+            let area = service == .custom ? 1_100_000 : min(3_600_000, max(1_100_000, a * b)), k = (area / (a * b)).squareRoot()
             func edge(_ v: Double) -> Int { min(3840, max(16, Int((v * k / 16).rounded()) * 16)) }
             return AIRegion(rect: CGRect(x: (W - a) / 2, y: (H - b) / 2, width: a, height: b), width: edge(a), height: edge(b), ratio: "")
         }
         // the shape that adds the least
-        let fit = whole.map { s -> (rect: CGRect, name: String) in
+        let fit = (service == .openRouter ? common : whole).map { s -> (rect: CGRect, name: String) in
             let k = max(W / s.w, H / s.h), a = s.w * k, b = s.h * k
             return (CGRect(x: (W - a) / 2, y: (H - b) / 2, width: a, height: b), s.name)
         }.min { $0.rect.width * $0.rect.height < $1.rect.width * $1.rect.height }!
@@ -120,6 +229,12 @@ struct AIRegion: Equatable, Sendable {
 }
 
 enum AIEdit {
+    /// How the marked part is called: every service is told of it in its own way
+    private static func area(_ service: AIService, _ model: String) -> String {
+        if service == .custom || service == .google && AIService.thinks(model) { return "the masked area" }
+        return service.maskIsPicture ? "the area that is white in the second image, a mask of the same size" : "the transparent area of the mask"
+    }
+
     /// What the service is asked for. `text` is what the owner typed (nil or empty = take the marked part away).
     static func prompt(_ text: String?, marked: Bool, for service: AIService, model: String = "") -> String {
         let wish = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -127,8 +242,8 @@ enum AIEdit {
         guard marked else {
             return "Edit this photo: \(wish)\nChange only what this asks for and leave everything else exactly as it is. \(keep) Return only the edited photo."
         }
-        let area = AIService.thinks(model) ? "the masked area" : service == .google ? "the area that is white in the second image, a mask of the same size" : "the transparent area of the mask"
-        let first = service == .google && !AIService.thinks(model) ? "The first image is a photo. " : ""
+        let area = area(service, model)
+        let first = service.maskIsPicture && !(service == .google && AIService.thinks(model)) ? "The first image is a photo. " : ""
         if wish.isEmpty {
             return "\(first)Remove everything inside \(area), and continue the surroundings there so that it looks as if nothing had ever been there. Do not put anything new in its place. Leave everything outside that area exactly as it is. \(keep) Return only the edited photo."
         }
@@ -137,15 +252,17 @@ enum AIEdit {
 
     /// Extend and Reframe: the photo lies on a larger canvas, what is around it has to be made up.
     static func surroundings(for service: AIService, model: String = "") -> String {
-        let area = AIService.thinks(model) ? "the masked area" : service == .google ? "the area that is white in the second image, a mask of the same size" : "the transparent area of the mask"
-        let first = service == .google && !AIService.thinks(model) ? "The first image is a photo on a larger gray canvas. " : "The image is a photo on a larger gray canvas. "
+        let area = area(service, model)
+        let first = service.maskIsPicture && !(service == .google && AIService.thinks(model)) ? "The first image is a photo on a larger gray canvas. " : "The image is a photo on a larger gray canvas. "
         return "\(first)Fill \(area) by continuing the scene of the photo naturally beyond its edges, as if the camera had seen more of it. Nothing gray may be left. Keep the photo itself exactly where and as it is: the same framing, size, perspective, light, colors, sharpness and grain, and every person looking exactly the same. Do not add new people, text, borders or watermarks. Return only the finished photo."
     }
 
     /// photo and mask show the same region in the same size. Google: photo JPEG, mask white on black. OpenAI: both PNG, mask
-    /// see-through where the photo may change.
+    /// see-through where the photo may change. OpenRouter: like Google. A server of the owner's: like OpenAI, but the mask is also
+    /// white where the photo may change (`AIMask.both`): some look at the one, some at the other.
+    /// plain: only what OpenAI itself knows, for servers that refuse the rest.
     static func call(_ service: AIService, model: String, quality: AIQuality, key: String, photo: Data, mask: Data?, prompt: String, region: AIRegion,
-                     boundary: String = "fotos-" + UUID().uuidString) throws -> AICall {
+                     own: AIOwn? = nil, plain: Bool = false, boundary: String = "fotos-" + UUID().uuidString) throws -> AICall {
         var headers = service.headers(key)
         switch service {
         case .google:
@@ -166,7 +283,7 @@ enum AIEdit {
                 let body: [String: Any] = ["contents": [["parts": parts]],
                                            "generationConfig": ["responseModalities": ["TEXT", "IMAGE"], "thinkingConfig": ["thinkingLevel": quality == .best ? "HIGH" : "MINIMAL"], "imageConfig": shape]]
                 headers["Content-Type"] = "application/json"
-                return AICall(url: URL(string: "https://\(service.host)/v1beta/models/\(model):generateContent")!, headers: headers,
+                return AICall(url: URL(string: "https://\(service.host!)/v1beta/models/\(model):generateContent")!, headers: headers,
                               body: try JSONSerialization.data(withJSONObject: body))
             }
             var parts: [[String: Any]] = [["text": prompt], part(photo)]
@@ -176,9 +293,20 @@ enum AIEdit {
             let body: [String: Any] = ["contents": [["parts": parts]],
                                        "generationConfig": ["responseModalities": ["TEXT", "IMAGE"], "imageConfig": ["aspectRatio": region.ratio, "imageSize": size]]]
             headers["Content-Type"] = "application/json"
-            return AICall(url: URL(string: "https://\(service.host)/v1/models/\(model):generateContent")!, headers: headers,
+            return AICall(url: URL(string: "https://\(service.host!)/v1/models/\(model):generateContent")!, headers: headers,
                           body: try JSONSerialization.data(withJSONObject: body))
-        case .openAI:
+        case .openRouter:
+            func image(_ d: Data) -> [String: Any] {
+                ["type": "image_url", "image_url": ["url": "data:image/" + (d.starts(with: [0x89, 0x50]) ? "png" : "jpeg") + ";base64," + d.base64EncodedString()]]
+            }
+            var body: [String: Any] = ["model": model, "prompt": prompt, "input_references": [image(photo)] + (mask.map { [image($0)] } ?? []), "aspect_ratio": region.ratio]
+            // only a size the model knows: others are refused
+            if let sizes = own?.model.sizes, let size = (max(region.width, region.height) > 1536 ? ["2K", "1K"] : ["1K", "2K"]).first(where: sizes.contains) { body["resolution"] = size }
+            headers["Content-Type"] = "application/json"
+            return AICall(url: URL(string: "https://\(service.host!)/api/v1/images")!, headers: headers, body: try JSONSerialization.data(withJSONObject: body))
+        case .openAI, .custom:
+            let base = service == .openAI ? URL(string: "https://\(service.host!)/v1")! : own?.base
+            guard let base else { throw AIFailure(kind: .key, text: "Add the address of your server first.") }
             var d = Data()
             func field(_ name: String, _ value: String) {
                 d.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
@@ -190,15 +318,40 @@ enum AIEdit {
             field("model", model); field("prompt", prompt); field("size", "\(region.width)x\(region.height)"); field("output_format", "png")
             file("image[]", "photo.png", photo)
             if let mask { file("mask", "mask.png", mask) }
+            if service == .custom, !plain {
+                field("response_format", "b64_json")                            // LocalAI would send a link
+                if let mask { file("mask_image", "mask.png", mask) }            // its name at vLLM-Omni
+            }
             d.append(Data("--\(boundary)--\r\n".utf8))
             headers["Content-Type"] = "multipart/form-data; boundary=" + boundary
-            return AICall(url: URL(string: "https://\(service.host)/v1/images/edits")!, headers: headers, body: d)
+            return AICall(url: base.appendingPathComponent("images/edits"), headers: headers, body: d)
         }
     }
 
-    /// Asks for the model's description: free, and tells whether the key works.
-    static func test(_ service: AIService, quality: AIQuality, key: String) -> AICall {
-        AICall(method: "GET", url: URL(string: "https://\(service.host)/v1/models/\(service.models(quality)[0])")!, headers: service.headers(key))
+    /// Asks for the model's description (OpenRouter: the key's, a server of the owner's: its models): free, and tells whether the key works.
+    static func test(_ service: AIService, quality: AIQuality, key: String, base: URL? = nil) -> AICall {
+        let url: URL? = switch service {
+        case .google, .openAI: URL(string: "https://\(service.host!)/v1/models/\(service.models(quality)[0])")
+        case .openRouter: URL(string: "https://openrouter.ai/api/v1/key")
+        case .custom: base?.appendingPathComponent("models")
+        }
+        return AICall(method: "GET", url: url ?? URL(string: "about:blank")!, headers: service.headers(key))
+    }
+    /// Everybody may read this list, no key needed.
+    static let openRouterModels = AICall(method: "GET", url: URL(string: "https://openrouter.ai/api/v1/images/models")!, headers: [:])
+
+    /// Where a request may go: to the services by their names, and to the owner's server, there never openly through the internet.
+    static func mayGo(_ service: AIService, _ url: URL, base: URL?) -> Bool {
+        guard let host = service.host else {
+            guard let base, AIAddress.allows(url) else { return false }
+            return url.scheme == base.scheme && url.host == base.host && url.port == base.port
+        }
+        return url.scheme == "https" && url.host == host
+    }
+
+    /// Whether a server that said no may say yes to exactly what OpenAI knows.
+    static func triesPlain(_ service: AIService, status: Int, kind: AIFailure.Kind) -> Bool {
+        service == .custom && kind == .other && (status == 400 || status == 422)
     }
 
     enum Step: Equatable { case again(after: Double), other, stop }
@@ -225,7 +378,7 @@ enum AIEdit {
             }
             let reason = (o["promptFeedback"] as? [String: Any])?["blockReason"] as? String ?? first?["finishReason"] as? String ?? ""
             if !["", "STOP", "MAX_TOKENS", "NO_IMAGE", "IMAGE_OTHER", "OTHER", "BLOCK_REASON_UNSPECIFIED"].contains(reason) { throw declined(service) }
-        case .openAI:
+        case .openAI, .openRouter, .custom:
             if let s = (o["data"] as? [[String: Any]])?.first?["b64_json"] as? String, let d = Data(base64Encoded: s), !d.isEmpty { return d }
         }
         throw AIFailure(kind: .other, text: "\(service.company) sent no picture back. Try again, or mark a little more.")
@@ -238,13 +391,14 @@ enum AIEdit {
     /// nil = the service said yes. The service's own words are shown only where they help, and never with a key in them.
     static func failure(_ service: AIService, status: Int, _ data: Data) -> AIFailure? {
         guard !(200..<300).contains(status) else { return nil }
-        let e = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["error"] as? [String: Any]
-        let said = e?["message"] as? String ?? "", code = (e?["code"] as? String ?? "") + " " + (e?["type"] as? String ?? "")
+        let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], e = o?["error"] as? [String: Any]
+        let said = e?["message"] as? String ?? o?["error"] as? String ?? o?["detail"] as? String ?? o?["message"] as? String ?? "", code = (e?["code"] as? String ?? "") + " " + (e?["type"] as? String ?? "")
         let reasons = (e?["details"] as? [[String: Any]] ?? []).compactMap { $0["reason"] as? String }
         let who = service.company
         if status == 401 || reasons.contains("API_KEY_INVALID") || said.contains("API key not valid") || code.contains("invalid_api_key") {
             return AIFailure(kind: .key, text: "\(who) doesn’t accept this key.")
         }
+        if service == .custom { return own(status, harmless(said)) }
         if code.contains("moderation") || code.contains("content_policy") { return declined(service) }
         if code.contains("insufficient_quota") || code.contains("billing") || status == 402 {
             return AIFailure(kind: .limit, text: "Your \(who) account has no credit left for this. Add some there and try again.")
@@ -258,6 +412,24 @@ enum AIEdit {
             return AIFailure(kind: .refused, text: "\(who) doesn’t let this key edit pictures." + (words.isEmpty ? "" : " “\(words)”"))
         }
         return AIFailure(kind: .other, text: "\(who) couldn’t do this (\(status))." + (words.isEmpty ? "" : " “\(words)”"))
+    }
+
+    /// A server of the owner's: no account to speak of, and what it says is the best hint there is.
+    private static func own(_ status: Int, _ words: String) -> AIFailure {
+        let quote = words.isEmpty ? "" : " “\(words)”"
+        switch status {
+        case 402, 429: return AIFailure(kind: .limit, text: "The server doesn’t take more right now (\(status))." + quote)
+        case 403: return AIFailure(kind: .refused, text: "The server doesn’t allow this." + quote)
+        case 404, 405, 501: return AIFailure(kind: .refused, text: "The server can’t edit pictures at this address, or doesn’t know this model." + quote)
+        case 502, 503, 504: return AIFailure(kind: .busy, text: "The server isn’t ready (\(status)). Try again in a moment." + quote)
+        default: return AIFailure(kind: .other, text: "The server couldn’t do this (\(status))." + quote)
+        }
+    }
+
+    /// Whether what came back has the shape that was asked for. Anything else would be laid over the photo distorted.
+    static func fits(width: Int, height: Int, _ r: AIRegion) -> Bool {
+        guard width > 0, height > 0, r.width > 0, r.height > 0 else { return false }
+        return abs(Double(width) / Double(height) / (Double(r.width) / Double(r.height)) - 1) < 0.05
     }
 
     /// One short line; long words without a break could be a key

@@ -4,7 +4,7 @@ on:
     branches: ["**"]
     tags: ["v*"]
     # what cannot change the app (a tag always builds)
-    paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**"]
+    paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**", "!codemagic.yaml", "!scripts/compile.sh", "!.github/workflows/compile.yml"]
   workflow_dispatch:
 
 permissions:

@@ -1,0 +1,53 @@
+name: Does it compile
+# Minutes on two Macs instead of an hour and a half on five: before code that was pushed with [skip ci] goes into a combined test.
+# By hand, for any branch: gh workflow run compile.yml -f branch=<branch>  (or "Run workflow" on the Actions page)
+# A pushed branch does not need it: its simulator tests start with the same build.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch or commit to compile (empty = the one chosen above)
+        default: ""
+  push:
+    paths: [".github/workflows/compile.yml"]     # tries itself when it was changed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compile-${{ inputs.branch || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    name: compile (${{ matrix.for }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - for: simulator      # as in smoke.yml
+            mac: macos-26
+            xcode: /Applications/Xcode_26.4.1.app/Contents/Developer
+          - for: iphone         # as in build.yml: what iOS 27 brings is only in Xcode 27
+            mac: xcode-27
+            xcode: ""
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 20
+    steps:
+      # the script comes from here, the code from the branch: that may be older than the script
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: cp scripts/compile.sh "$RUNNER_TEMP/"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.branch }}
+      - run: git log -1 --format='%h %s' && brew install -q xcodegen
+      - name: Compile the app and its tests
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: |
+          [ -z "$XCODE" ] || export DEVELOPER_DIR="$XCODE"
+          "$RUNNER_TEMP/compile.sh" ${{ matrix.for }}

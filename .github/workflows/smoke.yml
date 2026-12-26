@@ -8,7 +8,7 @@ on:
   push:
     branches: ["**"]
     # what cannot change the app; worker/test/fixture is compared with what the app writes
-    paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**", "worker/test/fixture/**"]
+    paths: ["**", "!**.md", "!docs/**", "!LICENSE", "!worker/**", "!codemagic.yaml", "!scripts/compile.sh", "!.github/workflows/compile.yml", "worker/test/fixture/**"]
   workflow_dispatch:
 
 permissions:
@@ -67,6 +67,7 @@ jobs:
           swiftc -parse-as-library App/Core/LogText.swift scripts/check-log.swift -o /tmp/check-log && /tmp/check-log
           swiftc -parse-as-library App/Core/AppVersion.swift scripts/check-version.swift -o /tmp/check-version && /tmp/check-version
           swiftc App/Drime/CatalogRules.swift scripts/check-catalog.swift -o /tmp/check-catalog && /tmp/check-catalog
+          swiftc -parse-as-library App/Drime/FileMarkRules.swift scripts/check-file-marks.swift -o /tmp/check-file-marks && /tmp/check-file-marks
           swiftc App/Drime/OAuthCore.swift App/Login/OAuthLoopback.swift Shared/ShareInbox.swift scripts/check-oauth.swift -o /tmp/check-oauth && /tmp/check-oauth
           swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift -o /tmp/check-editor && /tmp/check-editor
           swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/MagicBrush.swift scripts/check-ai.swift -o /tmp/check-ai && /tmp/check-ai
@@ -90,7 +91,7 @@ jobs:
           /tmp/check-spatial
           swiftc -parse-as-library App/Drime/AppFolder.swift scripts/check-app-folder.swift -o /tmp/check-app-folder && /tmp/check-app-folder
           swiftc -parse-as-library App/Drime/BackupLocation.swift scripts/check-location.swift -o /tmp/check-location && /tmp/check-location
-          swiftc App/Collections/SectionOrder.swift App/Collections/FeaturedRules.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
+          swiftc App/Collections/SectionOrder.swift App/Collections/FeaturedRules.swift App/Library/LeftOutRules.swift scripts/check-collections.swift -o /tmp/check-collections && /tmp/check-collections
           swiftc -parse-as-library App/MCP/{AgentModels,AgentApply,AgentDuplicates,AgentCatalog,AgentConsent,AgentExport,AgentFiles,AgentTools,Cloudflare,MCPJSON,MCPCore}.swift scripts/check-mcp.swift -o /tmp/check-mcp && /tmp/check-mcp
           # the Worker's tests read files made by this exporter (worker/test/fixture): are they still what it writes?
           /tmp/check-mcp export /tmp/fixture
@@ -243,7 +244,7 @@ jobs:
           xcrun simctl addmedia "$UDID" media/few/*
       - name: Walk through the app
         # Keep time for screenshot upload even if a simulator service hangs.
-        timeout-minutes: 42
+        timeout-minutes: 45
         run: |
           rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share
           rm -f /tmp/hr-walkthrough-finished
@@ -308,8 +309,9 @@ jobs:
           result=0
           walk() {
             result=0
+            # With version 1.1 it takes 21 to 28 minutes, depending on the Mac: 22 were not enough any more
             xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "platform=iOS Simulator,id=$UDID" \
-              -test-timeouts-enabled YES -default-test-execution-time-allowance 1320 \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 1980 \
               -only-testing:FotosUITests/SmokeTests >simulator.log 2>&1 || result=$?
           }
           walk

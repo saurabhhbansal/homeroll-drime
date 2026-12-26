@@ -234,12 +234,27 @@ struct AlbumScreen: View {
             } else {
                 Button("Add Photos", systemImage: "plus") { picker = true }
                 Button("Rename Album", systemImage: "pencil") { newName = name; renaming = true }
+                ExcludeToggle(id: ref.id, app: app)
             }
         }
         SharedAlbumMenu(id: ref.id, step: $sharing)
         if !readOnly {
             Section { Button("Delete Album", systemImage: "trash", role: .destructive) { confirmDelete = true } }
         }
+    }
+}
+
+/// In the menus of the own albums: its photos stay out of All Photos (`LeftOut`). Shared albums are never in it.
+private struct ExcludeToggle: View {
+    let id: String
+    let app: AppModel
+    var body: some View {
+        Toggle("Exclude from All Photos", systemImage: "rectangle.stack.badge.minus", isOn: Binding(get: { ExcludedAlbums.shared.ids.contains(id) }, set: { on in
+            Haptics.light()
+            ExcludedAlbums.shared.set(id, on)
+            app.toast(on ? "Excluded from All Photos" : "Back in All Photos")
+        }))
+        .accessibilityIdentifier("album.exclude")
     }
 }
 
@@ -315,6 +330,7 @@ private struct AlbumContextMenu: ViewModifier {
                         withAnimation(.snappy) { folders.move(album.id, to: nil) }
                     }
                 }
+                ExcludeToggle(id: album.id, app: app)
                 Button(String(localized: "Album löschen"), systemImage: "trash", role: .destructive) { confirmDelete = true }
                 Divider()
                 Button(pinned ? String(localized: "Nicht mehr anpinnen") : String(localized: "Anpinnen"), systemImage: pinned ? "pin.slash" : "pin") {

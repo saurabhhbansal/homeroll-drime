@@ -58,7 +58,7 @@ struct AgentPage: View {
 
     private var editing: some View {
         Section {
-            NavigationLink { AIEditingPage() } label: { LabeledContent("Service", value: ai.hasKey ? ai.service.title : "No Key") }
+            NavigationLink { AIEditingPage() } label: { LabeledContent("Service", value: ai.hasKey ? ai.service.title : ai.service == .custom ? "Not Set Up" : "No Key") }
                 .accessibilityIdentifier("account.ai")
         } header: {
             HStack(spacing: 2) { Text("Photo Editing"); InfoButton(topic: .photoEditing) }.textCase(nil)

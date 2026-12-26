@@ -33,7 +33,7 @@ Requirements that were stated explicitly:
   simple list of changes in `Resources/whats-new.json`: **every version gets an entry before its release** (up to four things, only what people notice, no fixes; `check-whats-new.py` fails
   without it). The full list goes into the release's notes.
 - **Versions** (from 1.0): `MARKETING_VERSION` and, for a beta, its number in `FOTOS_BETA` (project.yml; empty = finished version). The build number
-  only ever goes up (1.0 is build 9; before it the names went up to 2.1.0 beta 8). Tags: `v1.0`, `v1.1-beta.2`. Finished versions are normal
+  only ever goes up (1.0 is build 9, 1.1 build 10; before it the names went up to 2.1.0 beta 8). Tags: `v1.0`, `v1.1-beta.2`. Finished versions are normal
   releases, betas pre-releases. What's New has both: entries of betas carry `"beta": true` and are only shown in betas; the finished version
   sums them up in an entry of its own.
 - **Update notice** (`UpdateCheck`, rules in `AppVersion.swift`, `scripts/check-version.swift`): asks GitHub's list of releases at the start and after
@@ -77,6 +77,9 @@ Without the models the app still builds; People / sentence search stay off.
 ## CI (GitHub Actions, macOS 26 runners, Xcode 26.4.1)
 
 - **Build IPA** (`build.yml`): every push; artifact; attaches to `v*` releases.
+- **Does it compile** (`compile.yml`, `scripts/compile.sh`): only builds the app and its test code, once as the simulator tests do and once with
+  Xcode 27 for a real iPhone; minutes instead of a whole test run. By hand for any branch (`branch`), meant for code pushed with `[skip ci]`
+  before it joins a combined test. Runs no check and no test. `codemagic.yaml` is the same on Codemagic, by hand only (250 free minutes a month).
 - **Simulator tests** (`smoke.yml`): one build, then five Macs at the same time: `checks` (rules and pictures without a simulator), `walkthrough`
   (`UITests/SmokeTests.swift`: seeds photos incl. a receipt and face photos, walks the app, prints screenshots as base64 between `=====BEGIN name`
   / `=====END` and a `=====summary`) and `tests` in four parts (`WorkTests`, `SyncedHiddenTests`, `StressTests`: the app used fast, interrupted and at
@@ -407,6 +410,12 @@ Sections below that say "Backup & Offline" mean these pages.
   (`PhotoEdits.patchedVersion`). If a file is missing (new iPhone) the settings do not count as ours: the finished photo is edited
   on, *Revert to Original* still works. Never delete files of saved edits: a duplicate made in Photos may use the same one.
 - Google's newest models take a real mask (`imageMetadata`, v1beta), the older ones a second, black and white picture. OpenAI gets a PNG with a hole.
+- **OpenRouter and Custom** (26 Dec 2026): `AIService.graded` = the app knows the models (Fast / High Quality); the other two have one model the owner picks (`AIOwn`, `AIModel`,
+  UserDefaults `ai.openRouter.model`, `ai.custom.address`, `ai.custom.model`, Keychain `ai.key.openRouter`, `ai.key.custom`). OpenRouter has its own format (`/api/v1/images`), the marks go along as a second
+  picture; `AIModel.openRouter` offers only models that take two pictures and know `AIRegion.common`. Custom is OpenAI's `/images/edits`. Servers disagree about the mask: OpenAI changes what is
+  see-through, LocalAI and stable-diffusion.cpp what is white, vLLM-Omni wants it as `mask_image`. `AIMask.both` is right for all of them, so its colours must never be multiplied with alpha. Tried on a real stable-diffusion.cpp server (SD 1.5): with it the marks change, with OpenAI's mask everything but the marks. A server that refuses the
+  extra fields is asked once more with only what OpenAI knows (`AIJob.plain`). An answer in another shape is refused (`AIJob.strict`).
+- The owner's server: `AIAddress` allows http only in their own network; a key belongs to the address it was saved with, both go together (`setServer`), and `AIEdit.mayGo` keeps requests on that host and port.
 - Model names are in `AIService.models` (newest first, an older one behind it); they get old. `HR_TEST_AI=sample` (DEBUG): the app answers itself, nothing is sent.
 - **Not tested with a real key yet** (none was available): requests and answers follow the documentation of December 2026.
 
@@ -827,3 +836,28 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Merge** reads every file again, gives the kept copy the albums, captions, favorite and place of the others, then `Actions.delete`: iOS asks, Recently Deleted keeps them.
   A file in Drime that the kept copy needs stays. A copy with versions of its own in Drime is not offered.
 - **Checks**: `scripts/check-catalog.swift`, `UITests/DuplicatesTests.swift` (`HR_TEST_DUPLICATES=1` adds two copies). Not seen on a real iPhone yet.
+
+## 26 Dec 2026: Exclude an album from All Photos (`LeftOut`, `ExcludedAlbums`)
+
+- A tick in the menu of every own album ("…" and holding it). Its photos leave the Library tab (All, Months, Years, its filters and the item count) and what
+  the app picks by itself: memories (not those somebody made), "On This Day" notifications, Featured, Recent Days, widgets. They stay in their albums, search,
+  Favorites, People, Map, Trips, categories, the photo picker and the backup. Nothing is hidden or moved, Apple's Photos still shows them.
+- **One excluded album is enough**, whatever other albums a photo is in. The members are those of the album's page (`Albums.members`), freed ones included; a deleted album
+  leaves nothing out. The Android app follows the same rules.
+- **How**: `PhotoIndex.leftOut`, found with every build and right after a tap (`findLeftOut`). `TimelineStore` still loads everything (`buckets`, `allLoaded`); the Library uses
+  `shownBuckets`, `shownLoaded`, `gridCells`, `days`. **A new screen of the Library has to use those**, everything else `allLoaded`.
+- **Kept** in UserDefaults on this device: `album.excluded` (album IDs) and `album.excluded.months` (numbers for the first frame). Not passed on to other devices: album IDs differ there.
+- **Checks**: `scripts/check-collections.swift`, `UITests/ExcludedAlbumTests.swift` (`HR_TEST_EXCLUDED=1` makes an album of three photos). Not seen on a real iPhone yet.
+
+## 26 Dec 2026: Screen Recordings was always empty (issue 96)
+
+- Photos tells for videos on the iPhone (`.videoScreenRecording`); freed ones keep it in their snapshot (`screenRecording`); those freed
+  earlier and those only in Drime are known by iOS' file names (`CatalogRules.isScreenRecording`). Tags are made anew with every build of
+  the index, so recordings already backed up appear at the first start.
+- **ProRes and Imports** (`FileMarks`, `FileMarkRules`): Apple gives apps neither a subtype nor a smart album, so each file is looked into
+  once: the codec of a video, the camera's maker of a photo or video. On the iPhone without downloads, otherwise a few kilobytes from Drime on
+  Wi-Fi with the app open, one a second. The answers are in `file-marks.json`.
+- **Imports means "not shot with an iPhone or iPad"** (the owner's rule), not Apple's own list: another maker's camera or phone, or a file that names
+  no camera (WhatsApp, the web, scans). Screenshots and screen recordings stay out. A photo from another iPhone is not recognised, and an
+  iPhone photo that lost its camera data on the way counts.
+- **Checks**: `scripts/check-file-marks.swift`, on files Apple's own writers make. Not yet seen with a real ProRes video.

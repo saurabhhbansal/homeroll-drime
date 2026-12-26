@@ -693,7 +693,7 @@ final class EditSession {
 
     /// Removes what is marked, on this iPhone or with the AI service; with a wish the service changes it, or the whole photo.
     func clean(_ wish: String, here: Bool) async throws {
-        let ai = AIEditor.shared, service = ai.service, quality = ai.quality
+        let ai = AIEditor.shared, service = ai.service, quality = ai.quality, own = ai.own
         guard !cleaning, !(marks.isEmpty && (wish.isEmpty || here)) else { return }
         cleaning = true; cleanRun += 1
         let run = cleanRun
@@ -717,10 +717,10 @@ final class EditSession {
                 photo = AIPicture.laid([patch], on: now)
             }
         } else {
-            guard let key = ai.key else { throw AIFailure(kind: .key, text: "Add your key first.") }
+            guard let key = ai.key else { throw AIFailure(kind: .key, text: ai.missing) }
             let full = try await fullPicture(s).image
-            let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s, d), strokes: strokes, text: wish, service: service, quality: quality, key: key, context: r.context) } }.get()
-            let picture = try await AIClient.picture(service, job)
+            let job = try await EditWork.run { Result { try AIPicture.job(r.patched(full, s, d), strokes: strokes, text: wish, service: service, quality: quality, key: key, own: own, context: r.context) } }.get()
+            let picture = try await AIClient.picture(service, job, base: own?.base)
             try Task.checkCancellation()
             let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
             made.insert(patch.id); new = [patch]
@@ -743,8 +743,8 @@ final class EditSession {
         guard !cleaning else { return }
         let size = photoSize
         guard draft.cropSpace(size).beyond(draft.cropFrame(size)).contains(where: { $0 > 0.5 }) else { state = draft; return }
-        let ai = AIEditor.shared, service = ai.service, quality = ai.quality
-        guard let key = ai.key else { throw AIFailure(kind: .key, text: "Add your key first.") }
+        let ai = AIEditor.shared, service = ai.service, quality = ai.quality, own = ai.own
+        guard let key = ai.key else { throw AIFailure(kind: .key, text: ai.missing) }
         cleaning = true; cleanRun += 1
         let run = cleanRun
         defer { if run == cleanRun { cleaning = false } }
@@ -752,9 +752,9 @@ final class EditSession {
         defer { time.end() }
         let s = state, r = renderer, d = disparity, canvas = AICanvas(draft)
         let full = try await fullPicture(s).image
-        let job = try await EditWork.run { Result { try AIPicture.job(s.isExtended ? r.patched(full, s, d) : r.portrait(r.patched(full, s), s, d), canvas: canvas, service: service, quality: quality, key: key, context: r.context) } }.get()
+        let job = try await EditWork.run { Result { try AIPicture.job(s.isExtended ? r.patched(full, s, d) : r.portrait(r.patched(full, s), s, d), canvas: canvas, service: service, quality: quality, key: key, own: own, context: r.context) } }.get()
         try Task.checkCancellation()
-        let picture = try await AIClient.picture(service, job)
+        let picture = try await AIClient.picture(service, job, base: own?.base)
         try Task.checkCancellation()
         let patch = try await EditWork.run { Result { try AIPicture.patch(picture, job, context: r.context) } }.get()
         made.insert(patch.id)

@@ -56,7 +56,7 @@ targets:
         NSFaceIDUsageDescription: "So only you can open “Hidden” and “Recently Deleted”."
         NSContactsUsageDescription: "So you can name people in your photos from your contacts, also by their contact photos. This happens only on your iPhone."
         NSSpeechRecognitionUsageDescription: "So spoken words in your videos can be shown as captions. This happens only on your iPhone."
-        NSLocalNetworkUsageDescription: "So an AI assistant on your own computer can reach this app while you have switched that on."
+        NSLocalNetworkUsageDescription: "So this app can use your own AI server, and an AI assistant on your own computer can reach this app while you have switched that on."
         CFBundleURLTypes:
           - CFBundleURLName: org.homeroll.drime
             CFBundleURLSchemes: [fotos, homeroll]   # the second: links and widgets of older versions

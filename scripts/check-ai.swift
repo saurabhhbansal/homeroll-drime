@@ -21,7 +21,7 @@ enum CheckAI {
     }
 
     static func main() throws {
-        regions(); try calls(); answers(); try marks(); steps(); brush()
+        regions(); try calls(); answers(); try own(); addresses(); models(); try marks(); steps(); brush()
         #if RENDER
         try Pictures.run()
         #endif
@@ -54,12 +54,15 @@ enum CheckAI {
     static func shape(_ r: AIRegion, _ s: AIService) {
         let is_ = Double(r.width) / Double(r.height), want = Double(r.rect.width / r.rect.height)
         if min(r.width, r.height) > 100 { check(abs(is_ / want - 1) < 0.03, "same shape \(r)") }
-        if s == .openAI {
+        if s == .custom {
+            check(r.width % 16 == 0 && r.height % 16 == 0 && r.width * r.height <= 1_600_000 && r.width * r.height > 200_000, "not too much for a computer at home \(r)")
+        } else if s == .openAI {
             check(r.width % 16 == 0 && r.height % 16 == 0 && max(r.width, r.height) <= 3840, "OpenAI's sizes \(r)")
             check((655_360...8_294_400).contains(r.width * r.height) && is_ <= 3.05 && is_ >= 1 / 3.05, "OpenAI's limits \(r)")
         } else {
             let v = r.ratio.split(separator: ":").compactMap { Double($0) }
             check(v.count == 2 && abs(v[0] / v[1] / want - 1) < 0.01, "Google's shape \(r)")
+            if s == .openRouter { check(AIRegion.common.contains { $0.name == r.ratio }, "a shape every offered model knows \(r)") }
         }
     }
 
@@ -90,7 +93,7 @@ enum CheckAI {
         let wc = (try JSONSerialization.jsonObject(with: nw.body!) as! [String: Any])["generationConfig"] as! [String: Any]
         check((wc["thinkingConfig"] as! [String: String]) == ["thinkingLevel": "MINIMAL"] && (wc["imageConfig"] as! [String: String])["aspectRatio"] == region.ratio, "the whole photo keeps its shape")
         check(AIEdit.prompt(nil, marked: true, for: .google, model: "gemini-nano-banana-3").contains("the masked area") && AIEdit.surroundings(for: .google, model: "gemini-nano-banana-3").contains("the masked area"), "its words for the mask")
-        for s in AIService.allCases { for q in AIQuality.allCases { check(!s.models(q).isEmpty && Set(s.models(q)).count == s.models(q).count, "models") } }
+        for s in AIService.allCases { for q in AIQuality.allCases { check(s.models(q).isEmpty != s.graded && Set(s.models(q)).count == s.models(q).count, "models") } }
 
         let a = try AIEdit.call(.openAI, model: AIService.openAI.models(.best)[0], quality: .best, key: key, photo: png, mask: png, prompt: "x", region: region, boundary: "B")
         let text = String(decoding: a.body!, as: UTF8.self)
@@ -100,7 +103,7 @@ enum CheckAI {
         check(text.contains("name=\"image[]\"; filename=\"photo.png\"") && text.contains("name=\"mask\"; filename=\"mask.png\"") && !text.contains(key), "files")
         let none = try AIEdit.call(.openAI, model: AIService.openAI.models(.fast)[0], quality: .fast, key: key, photo: png, mask: nil, prompt: "x", region: region)
         check(!String(decoding: none.body!, as: UTF8.self).contains("mask"), "no mask")
-        for s in AIService.allCases { for q in AIQuality.allCases {
+        for s in AIService.allCases where s.graded { for q in AIQuality.allCases {
             let t = AIEdit.test(s, quality: q, key: key)
             check(t.method == "GET" && t.body == nil && t.url.host == s.host && !t.url.absoluteString.contains(key), "key test")
         } }
@@ -109,6 +112,88 @@ enum CheckAI {
             check(AIEdit.prompt(nil, marked: true, for: s).contains("Remove") && AIEdit.prompt("  ", marked: true, for: s).contains("Remove"), "clean up")
             check(AIEdit.prompt(" a red door ", marked: true, for: s).contains("like this: a red door\n"), "change a part")
             check(AIEdit.prompt("more blue sky", marked: false, for: s).contains("more blue sky") && !AIEdit.prompt("x", marked: false, for: s).contains("mask"), "change the photo")
+        }
+    }
+
+    /// OpenRouter, and a server of the owner's
+    static func own() throws {
+        let key = "not-a-real-key-0123456789", jpeg = Data([0xFF, 0xD8, 1, 2]), png = Data([0x89, 0x50, 3, 4])
+        let region = AIRegion.plan(photo: CGSize(width: 4032, height: 3024), marked: CGRect(x: 10, y: 10, width: 50, height: 50), for: .openRouter)
+        func routed(_ sizes: [String]?, mask: Data?) throws -> (AICall, [String: Any]) {
+            let m = AIModel(id: "a/b", sizes: sizes)
+            let c = try AIEdit.call(.openRouter, model: m.id, quality: .fast, key: key, photo: jpeg, mask: mask, prompt: "p", region: region, own: AIOwn(model: m))
+            return (c, try JSONSerialization.jsonObject(with: c.body!) as! [String: Any])
+        }
+        let (c, o) = try routed(["1K", "2K"], mask: png)
+        check(c.url.absoluteString == "https://openrouter.ai/api/v1/images" && c.headers["Authorization"] == "Bearer " + key, "OpenRouter's address")
+        let refs = o["input_references"] as! [[String: Any]]
+        check(refs.count == 2 && refs.allSatisfy { $0["type"] as? String == "image_url" }, "photo and marks")
+        check((refs[0]["image_url"] as! [String: String])["url"] == "data:image/jpeg;base64," + jpeg.base64EncodedString() && (refs[1]["image_url"] as! [String: String])["url"] == "data:image/png;base64," + png.base64EncodedString(), "the photo first")
+        check(o["model"] as? String == "a/b" && o["prompt"] as? String == "p" && o["aspect_ratio"] as? String == region.ratio && o["resolution"] as? String == "1K", "shape and size")
+        check(!String(decoding: c.body!, as: UTF8.self).contains(key), "no key in the body")
+        let (_, two) = try routed(["2K", "4K"], mask: nil)
+        check(two["resolution"] as? String == "2K" && (two["input_references"] as! [Any]).count == 1, "only a size it knows")
+        let unknown = try routed(nil, mask: nil).1, small = try routed(["512"], mask: nil).1
+        check(unknown["resolution"] == nil && small["resolution"] == nil, "no size where none is known")
+        check(AIEdit.prompt(nil, marked: true, for: .openRouter, model: "google/gemini-nano-banana-3").contains("white in the second image") && AIEdit.surroundings(for: .openRouter).contains("white in the second image"), "the marks are explained")
+        check(AIEdit.test(.openRouter, quality: .fast, key: key).url.absoluteString == "https://openrouter.ai/api/v1/key" && AIEdit.openRouterModels.headers.isEmpty, "the list needs no key")
+
+        let base = AIAddress.parse("192.168.1.10:8080")!, mine = AIOwn(model: AIModel(id: "m"), base: base)
+        func call(_ plain: Bool, key: String, mask: Data? = png) throws -> (AICall, String) {
+            let c = try AIEdit.call(.custom, model: "m", quality: .fast, key: key, photo: png, mask: mask, prompt: "x", region: region, own: mine, plain: plain, boundary: "B")
+            return (c, String(decoding: c.body!, as: UTF8.self))
+        }
+        let (full, text) = try call(false, key: key)
+        check(full.url.absoluteString == "http://192.168.1.10:8080/v1/images/edits" && full.headers["Authorization"] == "Bearer " + key, "the owner's address")
+        check(text.contains("name=\"mask\"; filename") && text.contains("name=\"mask_image\"; filename") && text.contains("name=\"response_format\"\r\n\r\nb64_json\r\n") && !text.contains(key), "all names of the mask")
+        let (_, less) = try call(true, key: key)
+        check(less.contains("name=\"mask\"; filename") && !less.contains("mask_image") && !less.contains("response_format"), "only what OpenAI knows")
+        let keyless = try call(false, key: ""), bare = try call(false, key: "", mask: nil)
+        check(keyless.0.headers["Authorization"] == nil, "no key, no header")
+        check(!bare.1.contains("mask"), "no mask")
+        do { _ = try AIEdit.call(.custom, model: "m", quality: .fast, key: "", photo: png, mask: nil, prompt: "x", region: region); check(false, "no address") } catch {}
+        check(AIEdit.test(.custom, quality: .fast, key: "", base: base).url.absoluteString == "http://192.168.1.10:8080/v1/models", "asks for its models")
+        // the key goes nowhere else
+        check(AIEdit.mayGo(.custom, full.url, base: base) && !AIEdit.mayGo(.custom, full.url, base: nil) && !AIEdit.mayGo(.custom, URL(string: "http://192.168.1.11:8080/v1/images/edits")!, base: base)
+              && !AIEdit.mayGo(.custom, URL(string: "http://192.168.1.10:81/v1")!, base: base) && !AIEdit.mayGo(.custom, URL(string: "http://example.com/v1")!, base: URL(string: "http://example.com/v1")!), "only the saved server")
+        check(AIEdit.mayGo(.openRouter, c.url, base: nil) && !AIEdit.mayGo(.openAI, c.url, base: nil) && !AIEdit.mayGo(.openRouter, URL(string: "http://openrouter.ai/x")!, base: nil), "each service its own host")
+
+        func said(_ status: Int, _ json: String) -> AIFailure { AIEdit.failure(.custom, status: status, Data(json.utf8))! }
+        check(said(500, #"{"error":"out of memory"}"#).text.contains("out of memory") && said(422, #"{"detail":"Field 'image' is required"}"#).text.contains("Field"), "the server's own words")
+        check(said(401, "").kind == .key && said(404, "").kind == .refused && said(503, "").kind == .busy, "kinds")
+        check(AIEdit.triesPlain(.custom, status: 400, kind: said(400, "{}").kind) && !AIEdit.triesPlain(.openAI, status: 400, kind: .other) && !AIEdit.triesPlain(.custom, status: 500, kind: .other), "asked once more, plainly")
+        let sq = AIRegion(rect: .zero, width: 1536, height: 1024, ratio: "3:2")
+        check(AIEdit.fits(width: 1264, height: 848, sq) && AIEdit.fits(width: 768, height: 512, sq) && !AIEdit.fits(width: 1024, height: 1024, sq) && !AIEdit.fits(width: 0, height: 0, sq), "the same shape in any size")
+    }
+
+    static func addresses() {
+        func at(_ s: String) -> String? { AIAddress.parse(s)?.absoluteString }
+        check(at("192.168.1.10:8080") == "http://192.168.1.10:8080/v1" && at(" https://api.deepinfra.com/v1/ ") == "https://api.deepinfra.com/v1", "as typed")
+        check(at("api.example.com") == "https://api.example.com/v1" && at("mac.local:1234/v1/images/edits") == "http://mac.local:1234/v1" && at("nas:8080") == "http://nas:8080/v1", "what is missing is added")
+        check(at("https://example.com/openai/v1/models") == "https://example.com/openai/v1" && at("HTTP://10.0.0.2") == "http://10.0.0.2/v1", "paths")
+        for bad in ["", "  ", "http://example.com/v1", "http://8.8.8.8", "http://134744072", "http://0x08080808", "http://192.168.1.10.example.com", "http://192.168.1.999", "http://010.8.8.8", "ftp://nas", "https://me:pw@example.com",
+                    "https://example.com/v1?key=1", "https://example.com/#a", "http://", "two words", "http://172.32.0.1", "http://100.128.0.1", "http://.local"] {
+            check(at(bad) == nil, "not allowed: \(bad)")
+        }
+        for ok in ["http://172.16.0.1", "http://100.100.1.1", "http://[fd00::1]:80", "http://localhost:4000", "http://127.0.0.1"] { check(at(ok) != nil, "own network: \(ok)") }
+    }
+
+    static func models() {
+        let all = AIRegion.common.map { "\"\($0.name)\"" }.joined(separator: ",")
+        func one(_ id: String, refs: Int, shapes: String, more: String = "") -> String {
+            #"{"id":"\#(id)","name":"Maker: Name","supported_parameters":{"input_references":{"type":"range","min":0,"max":\#(refs)},"aspect_ratio":{"type":"enum","values":[\#(shapes)]}\#(more)}}"#
+        }
+        let list = "{\"data\":[" + [one("a/good", refs: 5, shapes: all, more: #","resolution":{"type":"enum","values":["1K","2K"]}"#), one("a/one-picture", refs: 1, shapes: all), one("a/few-shapes", refs: 5, shapes: "\"1:1\""),
+                                     one("a/v4-styles", refs: 5, shapes: all), one("a/drawing", refs: 5, shapes: all, more: #","output_format":{"type":"enum","values":["svg"]}"#), #"{"id":"a/nothing"}"#].joined(separator: ",") + "]}"
+        let found = AIModel.openRouter(Data(list.utf8))
+        check(found.map(\.id) == ["a/good"] && found[0].sizes == ["1K", "2K"] && found[0].title == "Name", "only models that can do it \(found)")
+        check(AIModel.plain(Data(#"{"data":[{"id":"x"},{"id":"x"},{"id":""},{"no":1},{"id":"y"}]}"#.utf8)).map(\.id) == ["x", "y"], "a server's list")
+        check(AIModel.plain(Data("nonsense".utf8)).isEmpty && AIModel.openRouter(Data()).isEmpty, "no list")
+        check(try! JSONDecoder().decode(AIModel.self, from: Data(#"{"id":"x"}"#.utf8)) == AIModel(id: "x"), "older settings")
+        if let f = ProcessInfo.processInfo.environment["OPENROUTER_LIST"], let d = FileManager.default.contents(atPath: f) {
+            let now = AIModel.openRouter(d)
+            print("OpenRouter offers", now.count, "that fit"); now.forEach { print("  ", $0.id, $0.sizes ?? []) }
+            check(now.contains { $0.id == AIModel.suggested.id }, "the suggested one is there")
         }
     }
 
@@ -133,6 +218,9 @@ enum CheckAI {
         let org = kind(.openAI, 403, #"{"error":{"message":"Your organization must be verified. Go to https://platform.openai.com/settings/organization/general and key sk-verysecret","code":null}}"#)
         check(org.0 == .refused && org.2.contains("must be verified") && org.2.contains("https://platform") && !org.2.contains("secret"), "not allowed \(org.2)")
         check(kind(.openAI, 503, "").0 == .busy, "busy")
+        check(kind(.openRouter, 200, #"{"data":[{"b64_json":"\#(b)","media_type":"image/png"}]}"#).1 == pic && kind(.custom, 200, #"{"data":[{"b64_json":"\#(b)"}]}"#).1 == pic, "the others' pictures")
+        check(kind(.openRouter, 401, #"{"error":{"message":"No cookie auth credentials found","code":401}}"#).0 == .key && kind(.openRouter, 402, #"{"error":{"message":"x","code":402}}"#).0 == .limit, "OpenRouter's words")
+        check(kind(.custom, 200, #"{"data":[{"url":"http://x/y.png"}]}"#).0 == .other, "a link is no picture")
         check(!AIEdit.harmless("x " + String(repeating: "a", count: 60)).contains("aaa") && AIEdit.harmless(String(repeating: "word ", count: 100)).count <= 201, "short and harmless")
     }
 
@@ -246,7 +334,7 @@ enum Pictures {
             .composited(over: fill(0.2, 0.3, 0.7, CGRect(x: 2400, y: 0, width: 1600, height: 3000))).composited(over: fill(0.5, 0.5, 0.5, e))
         let mark = CleanStroke(points: [CGPoint(x: 0.27, y: 0.25), CGPoint(x: 0.33, y: 0.25)], width: 0.08)
         for service in AIService.allCases {
-            let job = try AIPicture.job(photo, strokes: [mark], text: nil, service: service, quality: .fast, key: "not-a-real-key-0123456789", context: c)
+            let job = try AIPicture.job(photo, strokes: [mark], text: nil, service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c)
             let files = sent(try job.call(job.models.last!), service)
             check(files.count == 2, "photo and mask")
             let p = CIImage(data: files[0])!, m = CIImage(data: files[1])!
@@ -258,7 +346,8 @@ enum Pictures {
             let (x, y) = inPart(0.3, 0.25)
             check(like(at(p, x, y), 0.8, 0.1, 0.1) && like(at(p, x, 0.02), 0.5, 0.5, 0.5), "the marked part is in the middle of what is sent")
             let mid = at(m, x, y), out = at(m, 0.02, 0.02)
-            check(service == .google ? mid.r > 0.95 && out.r < 0.05 : mid.a < 0.05 && out.a > 0.95, "mask \(service) \(mid) \(out)")
+            check(service.maskIsPicture ? mid.r > 0.95 && out.r < 0.05 : mid.a < 0.05 && out.a > 0.95, "mask \(service) \(mid) \(out)")
+            if service == .custom { both(files[1], free: (x, y), kept: (0.02, 0.02)) }
 
             // the service gives back a green thing, everything a little darker, and one wrong corner
             let k = 0.93, full = p.extent
@@ -279,9 +368,9 @@ enum Pictures {
             check(small.extent == CGRect(x: 0, y: 0, width: 1000, height: 750) && like(at(small, 0.3, 0.25), 0.1, 0.7, 0.2, 0.08) && like(at(small, 0.4, 0.4), 0.5, 0.5, 0.5, 0.02), "preview")
 
             // the whole photo
-            let all = try AIPicture.job(photo, strokes: [], text: "warmer", service: service, quality: .fast, key: "not-a-real-key-0123456789", context: c)
+            let all = try AIPicture.job(photo, strokes: [], text: "warmer", service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c)
             check(sent(try all.call(all.models.last!), service).count == 1, "no mask")
-            let whole = try AIPicture.patch(c.pngRepresentation(of: fill(0.9, 0.6, 0.2, CGRect(x: 0, y: 0, width: 1200, height: 896)), format: .RGBA8, colorSpace: sRGB)!, all, context: c)
+            let whole = try AIPicture.patch(c.pngRepresentation(of: fill(0.9, 0.6, 0.2, CGRect(x: 0, y: 0, width: 1200, height: 900)), format: .RGBA8, colorSpace: sRGB)!, all, context: c)
             let new = AIPicture.laid([patch, whole], on: photo)
             check(new.extent == e && like(at(new, 0.01, 0.01), 0.9, 0.6, 0.2) && like(at(new, 0.99, 0.99), 0.9, 0.6, 0.2) && at(new, 0.999, 0.5).a > 0.99, "all of it")
             AIPatchStore.delete([patch.id, whole.id])
@@ -333,15 +422,16 @@ enum Pictures {
             var tilted = EditState(); tilted.straighten = 12; tilted.perspH = 0.5
             for (s, name) in [(wide, "extend"), (tilted, "reframe")] {
                 let canvas = AICanvas(s), size = canvas.size(e.size)
-                let job = try AIPicture.job(photo, canvas: canvas, service: service, quality: .fast, key: "not-a-real-key-0123456789", context: c)
+                let job = try AIPicture.job(photo, canvas: canvas, service: service, quality: .fast, key: "not-a-real-key-0123456789", own: mine(service), context: c)
                 let files = sent(try job.call(job.models.last!), service)
                 check(files.count == 2, "photo and mask")
                 let p = CIImage(data: files[0])!, m = CIImage(data: files[1])!
                 check(p.extent == m.extent && p.extent.size == CGSize(width: job.region.width, height: job.region.height), "same size")
                 let mid = at(m, 0.5, 0.5)
-                check(service == .google ? mid.r < 0.05 : mid.a > 0.95, "\(name): the photo stays \(mid)")
+                check(service.maskIsPicture ? mid.r < 0.05 : mid.a > 0.95, "\(name): the photo stays \(mid)")
                 let r = job.region.rect, side = at(m, (20 - r.minX) / r.width, (size.height / 2 - r.minY) / r.height)
-                if name == "extend" { check(service == .google ? side.r > 0.95 : side.a < 0.05, "what is beside it is free \(side)") }
+                if name == "extend" { check(service.maskIsPicture ? side.r > 0.95 : side.a < 0.05, "what is beside it is free \(side)") }
+                if service == .custom, name == "extend" { both(files[1], free: ((20 - r.minX) / r.width, 0.5), kept: (0.5, 0.5)) }
                 let patch = try AIPicture.patch(c.pngRepresentation(of: fill(0.1, 0.7, 0.2, p.extent), format: .RGBA8, colorSpace: sRGB)!, job, context: c)
                 let done = AIPicture.laid([patch], on: photo)
                 var after = EditState(); after.patches = [patch]
@@ -369,6 +459,22 @@ enum Pictures {
         check(!AIPatchStore.has([AIPatch(id: "../library.sqlite", area: .zero, strokes: [])]), "only its own names")
     }
 
+    static func mine(_ s: AIService) -> AIOwn? { s.graded ? nil : AIOwn(model: .suggested, base: s == .custom ? URL(string: "http://127.0.0.1:1/v1")! : nil) }
+
+    /// As the file has it, nothing multiplied: the free part is white although it is see-through, the kept part black and solid.
+    static func both(_ png: Data, free: (Double, Double), kept: (Double, Double)) {
+        let cg = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithData(png as CFData, nil)!, 0, nil)!
+        check(cg.alphaInfo == .last && cg.bitsPerPixel == 32, "straight alpha \(cg.alphaInfo.rawValue)")
+        let d = cg.dataProvider!.data! as Data
+        func px(_ p: (Double, Double)) -> [UInt8] {
+            let i = Int(p.1 * Double(cg.height - 1)) * cg.bytesPerRow + Int(p.0 * Double(cg.width - 1)) * 4
+            return Array(d[i..<i + 4])
+        }
+        let f = px(free), k = px(kept)
+        check(f[0] > 245 && f[1] > 245 && f[2] > 245 && f[3] < 10, "free: white and see-through \(f)")
+        check(k[0] < 10 && k[1] < 10 && k[2] < 10 && k[3] > 245, "kept: black and solid \(k)")
+    }
+
     /// The pictures inside a request
     static func sent(_ call: AICall, _ s: AIService) -> [Data] {
         if s == .google {
@@ -376,10 +482,16 @@ enum Pictures {
             let parts = (o["contents"] as! [[String: Any]])[0]["parts"] as! [[String: Any]]
             return parts.compactMap { ($0["inline_data"] as? [String: String])?["data"] }.compactMap { Data(base64Encoded: $0) }
         }
+        if s == .openRouter {
+            let o = try! JSONSerialization.jsonObject(with: call.body!) as! [String: Any]
+            return (o["input_references"] as! [[String: Any]]).compactMap { ($0["image_url"] as? [String: String])?["url"]?.split(separator: ",").last }.compactMap { Data(base64Encoded: String($0)) }
+        }
         var out: [Data] = [], rest = call.body![...]
         while let a = rest.range(of: Data("Content-Type: image/png\r\n\r\n".utf8)), let b = rest.range(of: Data("\r\n--fotos-".utf8), in: a.upperBound..<rest.endIndex) {
             out.append(Data(rest[a.upperBound..<b.lowerBound])); rest = rest[b.upperBound...]
         }
+        // the owner's server gets the mask under two names
+        if s == .custom, out.count == 3 { check(out[1] == out[2], "the same mask"); out.removeLast() }
         return out
     }
 }

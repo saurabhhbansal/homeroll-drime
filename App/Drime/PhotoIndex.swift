@@ -363,6 +363,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         if s.contains(.videoTimelapse) { t.append("Zeitraffer") }
         if s.contains(.videoHighFrameRate) { t.append("Slo-Mo") }
         if s.contains(.videoCinematic) { t.append("Kino") }
+        if s.contains(.videoScreenRecording) { t.append("Bildschirmaufnahmen") }
         if a.burstIdentifier != nil { t.append("Serien") }
         let lid = a.localIdentifier
         if selfies.contains(lid) { t.append("Selfies") }
@@ -809,6 +810,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                               durationMs: s.durationMs, livePhotoVideoId: s.live && r.liveEntryHash != nil ? "live-\(r.assetID)" : nil,
                               city: nil, country: nil, isHidden: (flags?.hidden ?? false) || hidden.contains(r.assetID))
             var t: [String] = s.screenshot ? [tagPrefix + "Bildschirmfotos"] : []
+            if s.isVideo, s.screenRecording == true || CatalogRules.isScreenRecording(s.filename) { t.append(tagPrefix + "Bildschirmaufnahmen") }
             if s.live && r.liveEntryHash != nil { t.append(tagPrefix + "Live Photos") }
             add(CatalogItem(asset: asset, source: .freed(r.localID), token: token(modified: r.modified), taken: s.date,
                             offset: s.offset, width: s.width, height: s.height, latitude: s.latitude, longitude: s.longitude,
@@ -863,6 +865,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             var t: [String] = []
             if liveVideo != nil { t.append(tagPrefix + "Live Photos") }
             if c.name.lowercased().hasPrefix("screenshot") || c.name.hasPrefix("Bildschirmfoto") { t.append(tagPrefix + "Bildschirmfotos") }
+            if c.isVideo, CatalogRules.isScreenRecording(c.name) { t.append(tagPrefix + "Bildschirmaufnahmen") }
             let item = CatalogItem(asset: asset, source: .cloud(c.entryID), token: "~c\(c.entryID)", taken: taken, offset: offset,
                             width: 0, height: 0, latitude: nil, longitude: nil, filename: c.name, size: c.size, mime: c.mime,
                             entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t)

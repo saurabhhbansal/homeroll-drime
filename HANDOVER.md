@@ -729,3 +729,10 @@ review at most 25 people can sign in; the access token has no such limit.
 - **When**: with the app open, for as long as iOS allows after that (`LongWork`), in the short refreshes and at night, by the rules of the backup
   for Wi-Fi, charging and pause, also with the backup off.
 - **Checks**: `scripts/check-album-sync.swift` and a made-up album in the smoke test. **Not yet tried with a real Shared Album.**
+
+## 26 Dec 2026: Screen Recordings was always empty (issue 96)
+
+- Photos tells for videos on the iPhone (`.videoScreenRecording`); freed ones keep it in their snapshot (`screenRecording`); those freed
+  earlier and those only in Drime are known by iOS' file names (`CatalogRules.isScreenRecording`). Tags are made anew with every build of
+  the index, so recordings already backed up appear at the first start.
+- **Still never filled: ProRes and Imports.** Apple gives apps neither a subtype nor a smart album for them.

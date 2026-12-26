@@ -50,6 +50,13 @@ enum CatalogRules {
     /// Apple's name of an edited rendition ("IMG_E1234")
     static func isEdited(_ name: String) -> Bool { plainStem(name) != stem(name) }
 
+    /// iOS' names for a screen recording: "ScreenRecording_12-26-2026 10-15-30_1.MP4", before that "RPReplay_Final1700000000.MP4".
+    /// For videos that are no longer on the iPhone; Photos itself tells for the others.
+    static func isScreenRecording(_ name: String) -> Bool {
+        let n = name.lowercased()
+        return ["rpreplay", "screenrecording", "screen recording", "bildschirmaufnahme"].contains { n.hasPrefix($0) }
+    }
+
     // MARK: Time
 
     /// UTC offsets that are not whole hours (India, Nepal, Iran, central Australia, …), in seconds

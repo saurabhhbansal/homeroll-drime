@@ -1560,7 +1560,7 @@ enum Provenance {
         let app: String?
         if n.contains("-wa") || n.hasPrefix("whatsapp") { app = "WhatsApp" }
         else if n.hasPrefix("screenshot") || n.hasPrefix("bildschirmfoto") || n.hasPrefix("simulator screenshot") { return String(localized: "Bildschirmfoto") }
-        else if n.hasPrefix("rpreplay") || n.hasPrefix("screenrecording") || n.hasPrefix("bildschirmaufnahme") { return String(localized: "Bildschirmaufnahme") }
+        else if CatalogRules.isScreenRecording(n) { return String(localized: "Bildschirmaufnahme") }
         else if n.hasPrefix("fb_img") || n.hasPrefix("fb_vid") { app = "Facebook" }
         else if n.hasPrefix("received_") { app = "Messenger" }
         else if n.hasPrefix("snapchat-") { app = "Snapchat" }

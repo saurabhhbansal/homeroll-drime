@@ -250,3 +250,71 @@ enum CatalogRules {
         return c
     }
 }
+
+/// Which photos and videos in Photos are the same file more than once (`Duplicates`). Only exact copies: pictures that just look
+/// alike (a series, another size) can each be worth keeping.
+enum DuplicateRules {
+    /// What is known about an item without opening its files
+    struct Look: Sendable {
+        var id: String
+        var video: Bool
+        var width: Int, height: Int
+        var durationMs: Int?
+        var taken: Date
+        /// SHA-256 of the original, when the backup has read it
+        var sha: String?
+    }
+
+    /// Items worth a closer look: the same shape and length, and known to be the same file or taken in the same second.
+    static func suspects(_ all: [Look]) -> [[String]] {
+        struct Shape: Hashable { let video: Bool, width: Int, height: Int, ms: Int }
+        enum Sign: Hashable { case sha(Shape, String), second(Shape, Int) }
+        var first: [Sign: Int] = [:]
+        var parent = Array(all.indices)
+        func root(_ x: Int) -> Int { var r = x; while parent[r] != r { parent[r] = parent[parent[r]]; r = parent[r] }; return r }
+        for (i, l) in all.enumerated() where l.width > 0 && l.height > 0 {
+            let shape = Shape(video: l.video, width: l.width, height: l.height, ms: l.durationMs ?? 0)
+            var signs = [Sign.second(shape, Int(l.taken.timeIntervalSince1970.rounded(.down)))]
+            if let s = l.sha { signs.append(.sha(shape, s)) }
+            for s in signs {
+                if let j = first[s] { parent[root(i)] = root(j) } else { first[s] = i }
+            }
+        }
+        return Dictionary(grouping: all.indices, by: root).values.filter { $0.count > 1 }.map { $0.map { all[$0].id }.sorted() }.sorted { $0[0] < $1[0] }
+    }
+
+    /// One of several exact copies
+    struct Copy: Sendable {
+        var id: String
+        var taken: Date
+        var backedUp = false
+        var favorite = false
+        var caption = false
+        var albums = 0
+        /// Other versions of the photo in Drime that belong to this copy: they would go with it
+        var versions: Set<Int64> = []
+    }
+
+    /// The copy to keep, and those that can go. A copy with versions in Drime that the kept one does not have stays as well.
+    static func choose(_ copies: [Copy]) -> (keep: String, go: [String])? {
+        func rank(_ c: Copy) -> [Int] { [c.versions.count, c.backedUp ? 1 : 0, c.favorite ? 1 : 0, c.caption ? 1 : 0, c.albums] }
+        let sorted = copies.sorted { a, b in
+            let x = rank(a), y = rank(b)
+            if x != y { return y.lexicographicallyPrecedes(x) }
+            return (a.taken, a.id) < (b.taken, b.id)
+        }
+        guard let keep = sorted.first else { return nil }
+        let go = sorted.dropFirst().filter { $0.versions.isSubset(of: keep.versions) }.map(\.id)
+        return go.isEmpty ? nil : (keep.id, go)
+    }
+
+    /// The captions of all copies in one: nothing that was written is lost, nothing is said twice.
+    static func caption(_ keep: String?, _ others: [String?]) -> String? {
+        var out: [String] = []
+        for c in [keep] + others {
+            guard let c = c?.trimmingCharacters(in: .whitespacesAndNewlines), !c.isEmpty, !out.contains(c) else { continue }
+            out.append(c)
+        }
+        return out.isEmpty ? nil : out.joined(separator: "\n")
+    }
+}

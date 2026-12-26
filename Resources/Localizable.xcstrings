@@ -2938,16 +2938,6 @@
         }
       }
     },
-    "Das beste Foto bleibt, die anderen kommen in „Zuletzt gelöscht“ (30 Tage wiederherstellbar).": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The best photo stays, the others go to “Recently Deleted” (recoverable for 30 days)."
-          }
-        }
-      }
-    },
     "Das ist nicht %@": {
       "localizations": {
         "en": {

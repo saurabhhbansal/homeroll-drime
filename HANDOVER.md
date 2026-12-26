@@ -796,3 +796,12 @@ review at most 25 people can sign in; the access token has no such limit.
   The next build corrects the rest (`version`). Everything else still waits for fresh data.
 - **Open**: why the second build is slow at times (seen on overloaded Macs). The log line "index built" now ends with the seconds it took.
 - **Check**: `WorkTests.testPhotosWhileTheLibraryIsReadAgain` (`HR_SLOW_INDEX`: the second build takes two minutes).
+
+## 26 Dec 2026: Duplicates (`Duplicates`, `DuplicateRules` in `CatalogRules.swift`)
+
+- The page was always empty: `ImmichClient.duplicates()` returned `[]` since the app has no Immich server.
+- **What counts**: photos and videos in Photos that are the same file to the last byte, by the backup's SHA-256 or by reading them (only those of the same shape,
+  second and sizes). Not pictures that only look alike: Merge deletes, and a series is no duplicate. The app's own "Duplicate" writes a new file, so it is not one either.
+- **Merge** reads every file again, gives the kept copy the albums, captions, favorite and place of the others, then `Actions.delete`: iOS asks, Recently Deleted keeps them.
+  A file in Drime that the kept copy needs stays. A copy with versions of its own in Drime is not offered.
+- **Checks**: `scripts/check-catalog.swift`, `UITests/DuplicatesTests.swift` (`HR_TEST_DUPLICATES=1` adds two copies). Not seen on a real iPhone yet.

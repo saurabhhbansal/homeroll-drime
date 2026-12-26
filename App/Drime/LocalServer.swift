@@ -141,8 +141,12 @@ final class LocalServer {
             }
             if p.last == "suggestions", q["type"] == "country" { return try json(groups(\.asset.country).map { $0.name }) }
             return try json([])
+        case "duplicates":
+            return try json(await Duplicates.find().map { g -> [String: Any] in
+                ["duplicateId": g.keep, "suggestedKeepAssetIds": [g.keep], "assets": ([g.keep] + g.go).compactMap { index.item($0) }.map { dto($0) }]
+            })
         default:
-            // duplicates, shared-links, partners, activities, faces …
+            // shared-links, partners, activities, faces …
             return try json([])
         }
     }
@@ -189,8 +193,10 @@ final class LocalServer {
             let album = try await Albums.create(name, assets: (f["assetIds"] as? [String]) ?? [])
             return try json(album.json)
         case "duplicates/resolve":
-            let ids = ((f["groups"] as? [[String: Any]]) ?? []).flatMap { $0["trashAssetIds"] as? [String] ?? [] }
-            try await Actions.delete(ids)
+            for g in f["groups"] as? [[String: Any]] ?? [] {
+                guard let keep = (g["keepAssetIds"] as? [String])?.first else { throw Failure.notFound }
+                try await Duplicates.merge(keep, g["trashAssetIds"] as? [String] ?? [])
+            }
             return ok
         case "trash/restore/assets", "trash/restore", "trash/empty": throw Failure.unsupported
         case "people":

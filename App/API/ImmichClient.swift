@@ -279,7 +279,7 @@ final class ImmichClient: @unchecked Sendable {
         return UploadResult(id: id, status: "created")
     }
 
-    func duplicates() async throws -> [DuplicateGroupDTO] { [] }
+    func duplicates() async throws -> [DuplicateGroupDTO] { try await request("duplicates") }
     func resolveDuplicate(_ g: DuplicateGroupDTO, keep: [String]) async throws {
         let trash = g.assets.map(\.id).filter { !keep.contains($0) }
         try await raw("duplicates/resolve", method: "POST",

@@ -128,7 +128,7 @@ struct AssetGridScreen: View {
 
     private func detail(_ list: [Asset]) -> String {
         if loading && list.isEmpty && total == nil { return "" }
-        return (subtitle.isEmpty ? "" : subtitle + " · ") + itemCount(list)
+        return ([album?.status, subtitle].compactMap { $0 }.filter { !$0.isEmpty } + [itemCount(list)]).joined(separator: " · ")
     }
 
     private func itemCount(_ list: [Asset]) -> String { CollectionText.count((filter == .all ? total : nil) ?? list.count) }
@@ -137,7 +137,7 @@ struct AssetGridScreen: View {
         ContentUnavailableView {
             Label(title, systemImage: "photo.on.rectangle")
         } description: {
-            Text(album == nil ? String(localized: "Keine Fotos oder Videos") : String(localized: "Dieses Album ist leer."))
+            Text(album?.status ?? (album == nil ? String(localized: "Keine Fotos oder Videos") : String(localized: "Dieses Album ist leer.")))
         } actions: {
             if let add = album?.add {
                 Button(String(localized: "Fotos hinzufügen"), action: add).buttonStyle(.glassProminent)
@@ -165,7 +165,7 @@ struct AssetGridScreen: View {
             // the title is in the header; it moves into the bar when the header is gone
             VStack(spacing: 0) {
                 Text(title).font(.headline).lineLimit(1)
-                if !list.isEmpty { Text(itemCount(list)).font(.system(size: 12)).foregroundStyle(.secondary) }
+                if !list.isEmpty { Text(album?.status ?? itemCount(list)).font(.system(size: 12)).foregroundStyle(.secondary) }
             }
             .opacity(titleShown ? 1 : 0).accessibilityHidden(!titleShown)
         }
@@ -327,6 +327,8 @@ struct AlbumGridActions {
     /// these photos may be taken out (nil: any)
     var canRemove: (([String]) -> Bool)? = nil
     var add: (() -> Void)? = nil
+    /// what is going on with the album, in front of the number of items
+    var status: String? = nil
 }
 
 /// Key photo with title, count and dates (or just the title). Lives inside the grid's scroll view and grows when pulled.

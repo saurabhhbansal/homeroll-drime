@@ -121,6 +121,9 @@ Swift 5 language mode. `simctl privacy grant` doesn't give full photo access on 
   so the timeline, counts, backup, analysis, Free Up and badges never see them; `MediaSource` keeps their PHAssets
   and allows the network for them. LocalServer: `albums?shared=true`, `albums/<id>`, `albumIds` search; every write
   to them throws `Failure.readOnly`. Viewer/menus: share, info, "Save to Library" (a copy becomes the owner's own).
+  **Adding photos** (`AlbumPosts`, 26 Dec 2026): PhotoKit has no way without a page of Apple's, so Apple's picker is followed by Apple's sheet
+  "Add to Shared Album" with the album chosen. iOS uploads, also with the app closed, and reports no progress: the line "Adding 3 of 8 …" compares
+  the album's count with the one before (`AlbumPostRules`) and goes after 15 minutes at the latest. Not tried with a real iCloud Shared Album yet.
 
 ## Open items (next steps)
 

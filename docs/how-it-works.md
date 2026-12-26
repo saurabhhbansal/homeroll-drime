@@ -17,7 +17,7 @@ The details behind the [README](../README.md). The app's own folder in Drime is 
 
 Open **Collections → Recently Deleted** to restore individual files in Drime Trash. Recover iPhone copies separately in Apple Photos. The app cannot read the iPhone’s Recently Deleted album.
 
-Shared Albums can be shared with other Drime users (view, or add and remove photos); iCloud Shared Albums are view-only. Server sharing links are unavailable.
+Shared Albums can be shared with other Drime users (view, or add and remove photos); photos can be added to iCloud Shared Albums through Apple's own sheet, nothing else can be changed there. Server sharing links are unavailable.
 
 ## Sharing, tabs and editing
 

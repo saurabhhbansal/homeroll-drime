@@ -269,6 +269,9 @@ final class BackupEngine {
                 LongWork.shared.outOfTime()
                 BackupEngine.shared.cancel()
             }
+            // still at it after a moment (a short check needs no more than those seconds)
+            let longer = Task { try await Task.sleep(for: .seconds(3)); LongWork.shared.carryOn() }
+            defer { longer.cancel() }
             await run()
             while rerun, !Task.isCancelled { rerun = false; await run() }
             if asked, !Task.isCancelled, UIApplication.shared.applicationState == .active {

@@ -272,7 +272,8 @@ struct RootView: View {
         .onChange(of: app.tab) { app.endSelection() }
         .onChange(of: app.side) { app.endSelection() }
         .onChange(of: perfScreen, initial: true) { _, s in PerfLog.setScreen(s) }
-        .onChange(of: phase) { _, p in
+        .onChange(of: phase) { old, p in
+            if old == .active { LongWork.shared.carryOn() }   // being left: iOS takes it only now
             // before iOS takes the picture for the app switcher; stays until the app is in front again
             if p == .active { PrivacyShield.hide() } else if app.privateUnlocked { PrivacyShield.show() }
             // erst nachladen, wenn das Konto feststeht (beim Start erledigt das .task)

@@ -67,6 +67,7 @@ extension CollectionRoute {
         switch self {
         case .assets(let title, _): "assets." + title
         case .category(let c): "category." + c.rawValue
+        case .featured: "featured"
         case .album(let a): "album." + a.id
         case .person(let p): "person." + p.id
         case .albumFolder(let id): "albumFolder." + id

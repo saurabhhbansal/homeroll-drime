@@ -60,7 +60,7 @@ enum PinItem: Hashable {
             case .sharedAlbums: return .allSharedAlbums
             case .folders: return .folder(FolderStore.shared.root)
             case .trips: return .allTrips
-            case .featured: return .assets(title: String(localized: "Empfohlene Fotos"), ids: model.featured.map(\.id))
+            case .featured: return .featured
             case .mediaTypes: return .allMediaTypes
             case .others: return .allOthers
             default: return .allMemories

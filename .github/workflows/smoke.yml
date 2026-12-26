@@ -244,7 +244,7 @@ jobs:
           xcrun simctl addmedia "$UDID" media/few/*
       - name: Walk through the app
         # Keep time for screenshot upload even if a simulator service hangs.
-        timeout-minutes: 42
+        timeout-minutes: 45
         run: |
           rm -rf /tmp/hr-shots /tmp/hr-analysis.json /tmp/hr-share
           rm -f /tmp/hr-walkthrough-finished
@@ -309,8 +309,9 @@ jobs:
           result=0
           walk() {
             result=0
+            # With version 1.1 it takes 21 to 28 minutes, depending on the Mac: 22 were not enough any more
             xcodebuild test-without-building -xctestrun "$XCTESTRUN" -destination "platform=iOS Simulator,id=$UDID" \
-              -test-timeouts-enabled YES -default-test-execution-time-allowance 1320 \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 1980 \
               -only-testing:FotosUITests/SmokeTests >simulator.log 2>&1 || result=$?
           }
           walk

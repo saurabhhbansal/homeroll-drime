@@ -34,6 +34,14 @@ import Foundation
         check(R.union(a, b) == [L(id: 1, path: "A"), L(id: 2, path: "B2"), L(id: 3, path: "C")], "no folder is ever lost")
         check(R.incomplete(a, known: b.filter { $0.id > 0 }) && !R.incomplete(a, known: [a[0]]), "written only when something is missing")
 
+        let team = L(id: 9, path: "Camera uploads/iPhone", workspace: 5, workspaceName: "Family")
+        check(R.choice(id: 9, names: ["Camera uploads", "iPhone"], workspace: (5, "Family")) == .folder(team), "a device folder in another workspace")
+        check(R.choice(id: 1, names: ["Camera uploads"], workspace: (5, "Family")) == .nowhere, "not all devices of a workspace")
+        check(team.title == "Family / Camera uploads / iPhone" && a[0].title == "A", "title")
+        check(R.shown(["Camera uploads", "iPhone"], workspace: "Family") == "Family/Camera uploads/iPhone", "told apart from the personal one")
+        check(R.workspaces(chosen: team, known: [team, a[0]]) == [5, 0] && R.workspaces(chosen: nil, known: [team]) == [0, 5]
+              && R.workspaces(chosen: a[0], known: a) == [0] && R.workspaces(chosen: nil, known: []) == [0], "workspaces")
+
         let f = LocationFile(version: 1, folders: a)
         check(LocationFile.read(try JSONEncoder().encode(f)) == f, "file")
         check(LocationFile.read(Data(#"{"folders":[{"id":5,"path":"X","new":1}],"later":true}"#.utf8))?.folders == [L(id: 5, path: "X")], "a later version's file")

@@ -85,6 +85,26 @@ do {
             }
         }
 
+        // ---- read-only: other workspaces (a backup folder can be in one) ----
+        do {
+            let spaces = try await api.myWorkspaces()
+            print("INFO workspaces besides the personal one: \(spaces.count)")
+            for (n, w) in spaces.prefix(3).enumerated() {
+                let top = try await api.children(of: nil, workspace: w.id)
+                check("workspace \(n + 1) lists its top", top.allSatisfy { $0.workspaceId == w.id }, "\(top.count) entries, \(top.filter(\.isFolder).count) folders")
+                if let f = top.first(where: \.isFolder) {
+                    let e = try await api.entry(f.id, workspace: w.id)
+                    check("workspace \(n + 1) folder by ID", e.isFolder && e.workspaceId == w.id)
+                    _ = try await api.children(of: f)
+                    check("workspace \(n + 1) folder opened", true)
+                }
+                api.workspaces = [w.id, 0]
+                let none = try await api.existing(sha256: sha(Data("no such file \(Date())".utf8)))
+                check("workspace \(n + 1) search by content", none == nil)
+                api.workspaces = [0]
+            }
+        } catch { check("workspaces", false, "\(error)".prefix(80).description) }
+
         // ---- write test in a temporary folder ----
         let folder = try await api.createFolder("HomeRoll Drime live check \(Int(Date().timeIntervalSince1970))", in: nil)
         check("create temp folder", folder.isFolder)

@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 final class DrimeSignIn {
     enum Failure: LocalizedError {
-        case cancelled, declined, timeout, interrupted, page(String)
+        case cancelled, declined, timeout, interrupted, workspaces, page(String)
         var errorDescription: String? {
             switch self {
             case .cancelled: nil
@@ -13,13 +13,21 @@ final class DrimeSignIn {
                 String(localized: "Drime did not connect this app. If you did not decline it yourself, the app has probably reached the number of people Drime allows before it has reviewed the app – connect with an access token instead.")
             case .timeout: String(localized: "The sign-in took too long. Please try again.")
             case .interrupted: String(localized: "The sign-in was interrupted. Please try again.")
+            case .workspaces: String(localized: "Drime doesn’t let this app see your workspaces yet. Your backup goes on as before.")
             case .page(let e): String(localized: "Drime could not complete the sign-in (\(e)). Try again later or connect with an access token.")
             }
         }
     }
 
     /// The new tokens (nothing is stored yet), or why not.
-    func run() async throws -> OAuthTokens {
+    /// `workspaces`: also ask for the list of them. Without `must` the sign-in goes on when Drime refuses that.
+    func run(workspaces: Bool = false, must: Bool = false) async throws -> OAuthTokens {
+        if workspaces {
+            for scopes in [DrimeOAuth.scopes, DrimeOAuth.scopes.filter { $0 != DrimeOAuth.storage }] {
+                do { return try await run(scopes + [DrimeOAuth.workspaces]) } catch Failure.page("invalid_scope") {}
+            }
+            if must { throw Failure.workspaces }
+        }
         do { return try await run(DrimeOAuth.scopes) }
         // not ticked for this application at Drime: the sign-in must work all the same, only without the storage
         catch Failure.page("invalid_scope") { return try await run(DrimeOAuth.scopes.filter { $0 != DrimeOAuth.storage }) }

@@ -32,6 +32,9 @@ enum DrimeOAuth {
     static let optional = ["sharing.write", storage]
     /// How much of the Drime storage is used (`user/space-usage`)
     static let storage = "analytics.read"
+    /// The list of workspaces, for a backup folder in one of them. Only asked for by who wants that: until it is ticked for this
+    /// application at Drime (Developers → Permissions), asking for it ends the sign-in.
+    static let workspaces = "workspaces.read"
     static var scopes: [String] { needed + optional }
 
     /// What is missing of `wanted`. A `.write` scope brings its `.read`.

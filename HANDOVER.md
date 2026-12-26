@@ -711,5 +711,8 @@ review at most 25 people can sign in; the access token has no such limit.
   backup into a folder with year folders goes on by month.
 - **Listing**: "Camera uploads" and every folder ever used, any depth and layout. The list is also in Drime (`drime-photos-folders.json`) for other devices and
   reinstalls. A device with an older version lists "Camera uploads" only. The hidden list stays in "Camera uploads". `CloudItem.folder` is a path from the top of the Drive for files elsewhere.
-- **Not seen**: backups in a team workspace of Drime (its app can do that); this app uses the personal one.
+- **Workspaces**: the folder can be in another workspace (`BackupLocation.workspace`). `DrimeAPI.workspaces` holds the personal one and all with a backup folder; the search by
+  content and the trash go through each (Free Up Space relies on that). Without a choice everything stays in the personal one. The list needs the scope `workspaces.read`, asked for
+  only from the picker, because it has to be ticked for the app at Drime first (Developers → Permissions); until then Drime answers `invalid_scope` and the picker says so. Access tokens can
+  read it already. Other members see what is in a workspace; the picker asks. In Recently Deleted, only files from backup folders show from there. The hidden list, analysis and shared albums stay personal.
 - Tests: `scripts/check-location.swift`, `HiddenSelfTest.otherFolder`.

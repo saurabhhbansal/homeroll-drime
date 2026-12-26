@@ -58,7 +58,7 @@ final class ShareModel {
         for _ in 0..<2 {
             guard let base = URL(string: a.server) else { return .failed }
             if ShareInbox.waits(expires: a.expires, now: Date()) { return .refused }
-            let r = await Uploader(base: base, token: a.token, folder: a.folder ?? "Camera uploads/iPhone/Shared").upload(file, name: name)
+            let r = await Uploader(base: base, token: a.token, folder: a.folder ?? "Camera uploads/iPhone/Shared", workspace: a.workspace ?? 0).upload(file, name: name)
             guard r == .refused else { return r }
             guard a.expires != nil else { return .failed }
             guard let new = AppGroup.loadAccess(), new.token != a.token else { return .refused }
@@ -72,7 +72,7 @@ final class ShareModel {
         let a = AppGroup.loadAccess() ?? first
         let created = ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
         return ShareInbox.put(file, name: safeFilename(name), created: Int64(created.timeIntervalSince1970 * 1000), account: a.account,
-                              folder: a.folder ?? "Camera uploads/iPhone/Shared", in: dir)
+                              folder: a.folder ?? "Camera uploads/iPhone/Shared", workspace: a.workspace, in: dir)
     }
 
     /// Datei aus der fremden App holen (Video vor Bild, damit Live-/Bewegtbilder als Video ankommen).
@@ -108,7 +108,7 @@ final class ShareModel {
 struct Uploader {
     /// `refused`: Drime does not take the token (any more)
     enum Result { case created, duplicate, refused, failed }
-    let base: URL, token: String, folder: String
+    let base: URL, token: String, folder: String, workspace: Int64
 
     func upload(_ file: URL, name: String) async -> Result {
         guard let sum = try? sha256(file) else { return .failed }
@@ -117,13 +117,13 @@ struct Uploader {
         check.httpMethod = "POST"
         check.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         check.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        check.httpBody = try? JSONSerialization.data(withJSONObject: ["fileHash": sum, "workspaceId": 0])
+        check.httpBody = try? JSONSerialization.data(withJSONObject: ["fileHash": sum, "workspaceId": workspace])
         if let (d, r) = try? await session.data(for: check) {
             if (r as? HTTPURLResponse)?.statusCode == 401 { return .refused }
             if (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["exists"] as? Bool == true { return .duplicate }
         }
         let created = ((try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date())
-        let fields = ["workspaceId": "0", "relativePath": "/\(folder)/\(safeFilename(name))", "fileHash": sum,
+        let fields = ["workspaceId": String(workspace), "relativePath": "/\(folder)/\(safeFilename(name))", "fileHash": sum,
                       "lastModified": String(Int64(created.timeIntervalSince1970 * 1000))]
         let boundary = "fotos-\(UUID().uuidString)"
         let body = FileManager.default.temporaryDirectory.appendingPathComponent("upload-\(UUID().uuidString)")

@@ -16,6 +16,7 @@ final class DrimeConnection {
 
     /// Once at launch, before anything talks to Drime.
     static func install() {
+        _ = BackupPlace.shared   // tells `DrimeAPI` which workspaces the backup is in
         _ = shared   // knows how it stood, so that a sign-in ending later is noticed as news
         let oauth = DrimeAPI.shared.oauth
         oauth.hold = {
@@ -78,9 +79,11 @@ final class DrimeConnection {
     /// The whole sign-in. What this iPhone knows (ledger, previews, analysis, people) is never touched: with the same
     /// account it stays true, with another one nothing is connected.
     /// Returns whether an access token was replaced, which can now be deleted in Drime.
-    func signIn() async throws -> Bool {
+    /// `workspaces`: to see them, too. Who allowed that once is asked for it again with every later sign-in.
+    func signIn(workspaces: Bool = false) async throws -> Bool {
         let api = DrimeAPI.shared
-        var tokens = try await DrimeSignIn().run()
+        let had = api.oauth.scope.map { DrimeOAuth.missing([DrimeOAuth.workspaces], in: $0).isEmpty } ?? false
+        var tokens = try await DrimeSignIn().run(workspaces: workspaces || had, must: workspaces)
         do {
             let missing = DrimeOAuth.missing(DrimeOAuth.needed, in: tokens.scope)
             guard missing.isEmpty else { throw Problem.missing(missing) }

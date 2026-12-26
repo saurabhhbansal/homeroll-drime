@@ -113,6 +113,8 @@ struct CloudItem: Codable, Sendable, Hashable {
     var thumbnail: String?
     /// Drime knows the capture time; false: `captured` is only the file's date. nil in listings of earlier versions.
     var dated: Bool? = nil
+    /// The workspace in Drime; nil: the personal one
+    var workspace: Int64? = nil
     /// `captured` can be trusted as the capture time.
     var hasCaptureTime: Bool { captured != nil && (dated ?? (captured != modified)) }
     var isVideo: Bool { mime?.hasPrefix("video/") == true || ["mov", "mp4", "m4v", "3gp", "avi", "mkv", "webm"].contains(ext) }

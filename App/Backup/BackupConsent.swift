@@ -17,7 +17,7 @@ struct BackupConsentView: View {
                 Text(String(localized: "Back up your photos to Drime?")).font(.title2.bold()).multilineTextAlignment(.center)
                 VStack(spacing: 8) {
                     Text("Originals go to this folder in your Drime:").foregroundStyle(.secondary)
-                    Text(verbatim: place.path.replacingOccurrences(of: "/", with: " / ")).font(.headline)
+                    Text(verbatim: place.title).font(.headline)
                     if connected {
                         Button("Choose Another Folder…") { choosing = true }.font(.subheadline).accessibilityIdentifier("consent.folder")
                     }

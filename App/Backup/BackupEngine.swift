@@ -792,7 +792,7 @@ final class BackupEngine {
         let mime = type?.preferredMIMEType ?? "application/octet-stream"
         let taken = a.creationDate ?? Date()
         let up = DrimeAPI.Upload(file: file, name: filename, size: size, mime: mime, parentID: folder.entry.id, sha256: sha,
-                                 lastModified: Int64(taken.timeIntervalSince1970 * 1000))
+                                 lastModified: Int64(taken.timeIntervalSince1970 * 1000), workspace: folder.entry.workspaceId ?? 0)
         let lid = a.localIdentifier
         let entry: DrimeEntry
         if size >= DrimeAPI.multipartCutoff {
@@ -808,7 +808,7 @@ final class BackupEngine {
         if !part {
             Ledger.shared.addCloud(CloudItem(entryID: entry.id, hash: entry.hash, name: entry.name, size: size, fileHash: sha,
                                              parentID: folder.entry.id, folder: folder.path, mime: mime, captured: taken,
-                                             modified: taken, thumbnail: nil))
+                                             modified: taken, thumbnail: nil, workspace: folder.entry.workspaceId == 0 ? nil : folder.entry.workspaceId))
         }
         if part, type?.conforms(to: .image) != true, type?.conforms(to: .movie) != true {
             return Sent(entry: entry, sha256: sha, size: size, isNew: true, verified: false, contentID: cid)
@@ -918,7 +918,8 @@ final class BackupEngine {
         background = max(0, background - 1)
         if meta.kind == "part" { PhotoParts.arrived([meta.sha256: (e.id, e.hash)]); return }   // of a photo being hidden: never listed
         Ledger.shared.addCloud(CloudItem(entryID: e.id, hash: e.hash, name: e.name, size: meta.size, fileHash: meta.sha256,
-                                         parentID: e.parentId, folder: meta.folder, mime: e.mime, captured: nil, modified: nil, thumbnail: nil))
+                                         parentID: e.parentId, folder: meta.folder, mime: e.mime, captured: nil, modified: nil, thumbnail: nil,
+                                         workspace: meta.storage?.workspace.flatMap { $0 == 0 ? nil : $0 } ?? e.workspaceId.flatMap { $0 == 0 ? nil : $0 }))
         guard meta.kind == "main", Ledger.shared.record(local: meta.localID) == nil,
               let a = PHAsset.fetchAssets(withLocalIdentifiers: [meta.localID], options: PhotoIndex.fetchOptions(hidden: true)).firstObject
         else { return }
@@ -1208,7 +1209,7 @@ final class DrimeLayout {
     private func openBase() async throws {
         guard let l = BackupPlace.shared.chosen else { base = nil; missing = false; checked = nil; return }
         if let c = checked, c.id == l.id, Date().timeIntervalSince(c.at) < 600 { return }
-        let found = try await locate(l.id)
+        let found = try await locate(l.id, in: l)
         guard BackupPlace.shared.chosen?.id == l.id else { return }   // changed again meanwhile
         base = found?.folder; missing = found == nil
         if missing { checked = nil } else { checked = (id: l.id, at: Date()) }
@@ -1216,10 +1217,11 @@ final class DrimeLayout {
     }
 
     /// A folder by its ID, as it is in Drime now. nil: deleted, or in a folder that was (the trash still knows its ID).
-    func locate(_ id: Int64) async throws -> (folder: Folder, names: [String])? {
-        let api = DrimeAPI.shared
+    /// `place`: a folder in the same workspace
+    func locate(_ id: Int64, in place: BackupLocation?) async throws -> (folder: Folder, names: [String])? {
+        let api = DrimeAPI.shared, space = place?.workspace ?? 0
         func entry(_ id: Int64) async throws -> DrimeEntry? {
-            do { return try await api.entry(id) } catch DrimeError.http(let c, _) where c == 404 || c == 403 { return nil }
+            do { return try await api.entry(id, workspace: space) } catch DrimeError.http(let c, _) where c == 404 || c == 403 { return nil }
         }
         guard let leaf = try await entry(id), leaf.isFolder else { return nil }
         var e = leaf, names = [leaf.name]
@@ -1229,9 +1231,9 @@ final class DrimeLayout {
                 guard let x = try await entry(p) else { return nil }
                 parent = x
             }
-            let there = try await api.children(of: parent, type: "folder", query: parent == nil ? e.name : nil)
+            let there = try await api.children(of: parent, type: "folder", query: parent == nil ? e.name : nil, workspace: space)
             guard there.contains(where: { $0.id == e.id }) else { return nil }
-            guard let parent else { return (Folder(entry: leaf, path: LocationRules.shown(names)), names) }
+            guard let parent else { return (Folder(entry: leaf, path: LocationRules.shown(names, workspace: place?.workspaceName)), names) }
             names.insert(parent.name, at: 0)
             e = parent
         }
@@ -1298,7 +1300,7 @@ final class DrimeLayout {
             return Folder(entry: try await folder(parts, below: root), path: item.folder)
         }
         if let f = byID[p] { return f }
-        let f = try await locate(p)?.folder
+        let f = try await locate(p, in: item.workspace.flatMap { w in BackupPlace.shared.known.first { $0.workspace == w } })?.folder
         byID[p] = f
         return f
     }
@@ -1362,17 +1364,21 @@ final class DrimeLayout {
                     out.append(CloudItem(entryID: e.id, hash: e.hash, name: e.name, size: e.fileSize ?? 0, fileHash: e.fileHash,
                                          parentID: e.parentId, folder: dir.path, mime: e.mime,
                                          captured: date(e.capturedAt) ?? modified, modified: modified ?? date(e.createdAt),
-                                         thumbnail: e.thumbnailURL, dated: date(e.capturedAt) != nil))
+                                         thumbnail: e.thumbnailURL, dated: date(e.capturedAt) != nil,
+                                         workspace: e.workspaceId == 0 ? nil : e.workspaceId))
                 }
             }
         }
         try await walk(Folder(entry: root, path: ""))
         // (if one can't be read now, the listing fails: with less than all folders photos would vanish from the app)
         for l in try await BackupPlace.shared.gather(lists, in: root) where !seen.contains(l.id) {
-            if let there = try await locate(l.id) { try await walk(there.folder) }
+            if let there = try await locate(l.id, in: l) { try await walk(there.folder) }
         }
         return out
     }
+
+    /// A folder of the backup, as of the last listing
+    func knows(_ folder: Int64?) -> Bool { folder.map { byID[$0] != nil } ?? false }
 
     /// Another folder was chosen: what was found so far stays in use until `prepare` has found the new one.
     func placeChanged() { checked = nil }

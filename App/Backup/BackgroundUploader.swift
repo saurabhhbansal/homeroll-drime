@@ -242,7 +242,7 @@ final class BackgroundUploader: NSObject, URLSessionDataDelegate, @unchecked Sen
         let body = URL(fileURLWithPath: meta.body)
         guard let old = meta.storage, FileManager.default.fileExists(atPath: body.path) else { return false }
         let u = DrimeAPI.Upload(file: body, name: old.name, size: meta.size, mime: old.mime, parentID: old.parentID,
-                                sha256: meta.sha256, lastModified: old.lastModified)
+                                sha256: meta.sha256, lastModified: old.lastModified, workspace: old.workspace ?? 0)
         guard let (req, ref) = try? await DrimeAPI.shared.presignedUpload(u) else { return false }
         var next = meta
         next.storage = ref; next.tries = (meta.tries ?? 0) + 1

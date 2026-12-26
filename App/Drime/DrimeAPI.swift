@@ -20,6 +20,8 @@ struct DrimeEntry: Identifiable, Codable, Sendable, Hashable {
     let clientLastModified: Int64?
     let createdAt: String?
     let thumbnailURL: String?
+    /// nil or 0: the personal one
+    var workspaceId: Int64?
 
     var isFolder: Bool { type == "folder" }
 
@@ -27,14 +29,15 @@ struct DrimeEntry: Identifiable, Codable, Sendable, Hashable {
         case id, name, type, hash, mime
         case parentId = "parent_id", fileSize = "file_size", fileHash = "file_hash"
         case capturedAt = "captured_at", clientLastModified = "client_last_modified"
-        case createdAt = "created_at", thumbnailURL = "thumbnail_url"
+        case createdAt = "created_at", thumbnailURL = "thumbnail_url", workspaceId = "workspace_id"
     }
 
     init(id: Int64, name: String, type: String, hash: String, parentId: Int64?, fileSize: Int64?, fileHash: String?,
-         mime: String?, capturedAt: String?, clientLastModified: Int64?, createdAt: String?, thumbnailURL: String?) {
+         mime: String?, capturedAt: String?, clientLastModified: Int64?, createdAt: String?, thumbnailURL: String?, workspaceId: Int64? = nil) {
         self.id = id; self.name = name; self.type = type; self.hash = hash; self.parentId = parentId
         self.fileSize = fileSize; self.fileHash = fileHash; self.mime = mime; self.capturedAt = capturedAt
         self.clientLastModified = clientLastModified; self.createdAt = createdAt; self.thumbnailURL = thumbnailURL
+        self.workspaceId = workspaceId
     }
 
     init(from decoder: Decoder) throws {
@@ -52,6 +55,7 @@ struct DrimeEntry: Identifiable, Codable, Sendable, Hashable {
         clientLastModified = c.flexInt(.clientLastModified)
         createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
         thumbnailURL = try? c.decodeIfPresent(String.self, forKey: .thumbnailURL)
+        workspaceId = c.flexInt(.workspaceId)
     }
 }
 
@@ -63,6 +67,12 @@ private extension KeyedDecodingContainer {
         if let s = try? decodeIfPresent(String.self, forKey: key) { return Int64(s) }
         return nil
     }
+}
+
+/// A workspace this account is a member of
+struct DrimeWorkspace: Codable, Hashable, Sendable, Identifiable {
+    let id: Int64
+    let name: String
 }
 
 struct DrimeAccount: Codable, Sendable, Equatable {
@@ -159,7 +169,7 @@ enum DrimeOAuthStore {
     static func remove(_ i: Item = .tokens) { SecItemDelete(base(i) as CFDictionary) }
 }
 
-/// Drime Cloud REST API (https://docs.drime.cloud). Personal workspace 0 only.
+/// Drime Cloud REST API (https://docs.drime.cloud). The personal workspace (0) unless a call names another.
 final class DrimeAPI: @unchecked Sendable {
     static let shared = DrimeAPI()
     static let base: URL = {
@@ -442,6 +452,28 @@ final class DrimeAPI: @unchecked Sendable {
         return try await json("user/space-usage", query: ["workspaceId": "0"])
     }
 
+    // MARK: Workspaces
+
+    /// Where files of the backup are looked for: the personal workspace and those with a backup folder (`BackupPlace`).
+    /// The one that backups go to now comes first.
+    var workspaces: [Int64] { get { lock.withLock { _workspaces } } set { lock.withLock { _workspaces = newValue.isEmpty ? [0] : newValue } } }
+    private var _workspaces: [Int64] = [0]
+
+    /// Whether this sign-in may list them: not asked for at every sign-in, only by who wants to choose one
+    var mayReadWorkspaces: Bool { oauth.scope.map { DrimeOAuth.missing([DrimeOAuth.workspaces], in: $0).isEmpty } ?? true }
+    /// Without the personal one
+    func myWorkspaces() async throws -> [DrimeWorkspace] {
+        guard mayReadWorkspaces else { throw DrimeError.http(403, "") }
+        struct R: Decodable { let workspaces: [DrimeWorkspace] }
+        let r: R = try await json("me/workspaces")
+        return r.workspaces.filter { $0.id > 0 }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    /// This account is no longer in the workspace, or the workspace is gone
+    static func closed(_ e: Error) -> Bool {
+        if case DrimeError.http(let c, _) = e { return c == 403 || c == 404 }
+        return false
+    }
+
     // MARK: Folders and listings
 
     private struct Page: Decodable {
@@ -450,49 +482,61 @@ final class DrimeAPI: @unchecked Sendable {
         enum CodingKeys: String, CodingKey { case data; case lastPage = "last_page" }
     }
 
-    /// Direct children of a folder (nil = root), all pages, 1 000 per request.
-    func children(of folder: DrimeEntry?, type: String? = nil, query: String? = nil) async throws -> [DrimeEntry] {
+    /// Direct children of a folder (nil = top of `workspace`), all pages, 1 000 per request.
+    func children(of folder: DrimeEntry?, type: String? = nil, query: String? = nil, workspace: Int64? = nil) async throws -> [DrimeEntry] {
+        let space = workspace ?? folder?.workspaceId ?? 0
         var out: [Int64: DrimeEntry] = [:]
         var page = 1
         while true {
             try Task.checkCancellation()
-            var q = ["workspaceId": "0", "perPage": "1000", "page": String(page)]
+            var q = ["workspaceId": String(space), "perPage": "1000", "page": String(page)]
             if let folder { q["folderId"] = folder.hash }
             if let type { q["type"] = type }
             if let query { q["query"] = query }
             let p: Page = try await json("drive/file-entries", query: q)
-            for e in p.data where e.parentId == folder?.id { out[e.id] = e }
+            for var e in p.data where e.parentId == folder?.id { e.workspaceId = e.workspaceId ?? space; out[e.id] = e }
             if page >= (p.lastPage ?? 1) || p.data.isEmpty { break }
             page += 1
         }
         return out.values.sorted { $0.id < $1.id }
     }
 
-    func createFolder(_ name: String, in parent: DrimeEntry?) async throws -> DrimeEntry {
+    func createFolder(_ name: String, in parent: DrimeEntry?, workspace: Int64? = nil) async throws -> DrimeEntry {
+        let space = workspace ?? parent?.workspaceId ?? 0
         struct R: Decodable { let folder: DrimeEntry }
-        var body: [String: Any] = ["name": name, "workspaceId": 0]
+        var body: [String: Any] = ["name": name, "workspaceId": space]
         body["parentId"] = parent.map { $0.id as Any } ?? NSNull()
-        let r: R = try await json("folders", method: "POST", body: body)
-        return r.folder
+        let r: R = try await json("folders", query: space == 0 ? [:] : ["workspaceId": String(space)], method: "POST", body: body)
+        var f = r.folder
+        f.workspaceId = f.workspaceId ?? space
+        return f
     }
 
     /// Existing folder with this name, else a new one. Root lookups search by name (the root listing is the whole Drive).
-    func folder(named name: String, in parent: DrimeEntry?) async throws -> DrimeEntry {
-        let found = try await children(of: parent, type: "folder", query: parent == nil ? name : nil)
+    func folder(named name: String, in parent: DrimeEntry?, workspace: Int64? = nil) async throws -> DrimeEntry {
+        let found = try await children(of: parent, type: "folder", query: parent == nil ? name : nil, workspace: workspace)
             .filter { $0.isFolder && $0.name == name }
         if let f = found.first { return f }
-        return try await createFolder(name, in: parent)
+        return try await createFolder(name, in: parent, workspace: workspace)
     }
 
     // MARK: Dedupe and integrity
 
-    /// File with this SHA-256 anywhere in the personal workspace (Drime's official clients send the hash on upload).
+    /// File with this SHA-256 anywhere in `workspaces` (Drime's official clients send the hash on upload).
     func existing(sha256: String) async throws -> DrimeEntry? {
+        for w in workspaces {
+            do { if let e = try await existing(sha256: sha256, in: w) { return e } } catch where w != 0 && Self.closed(error) {}
+        }
+        return nil
+    }
+    private func existing(sha256: String, in workspace: Int64) async throws -> DrimeEntry? {
         struct R: Decodable { let exists: Bool; let entry: DrimeEntry? }
-        let r: R = try await json("file-entries/hash/check", method: "POST", body: ["fileHash": sha256, "workspaceId": 0])
-        guard r.exists, let e = r.entry else { return nil }
+        let r: R = try await json("file-entries/hash/check", method: "POST", body: ["fileHash": sha256, "workspaceId": workspace])
+        guard r.exists, var e = r.entry else { return nil }
+        e.workspaceId = e.workspaceId ?? workspace
         // a copy in a shared album is no backup: it goes away with the album
-        if let isSharedCopy, try await isSharedCopy(e) { return nil }
+        // (those lie in the personal workspace)
+        if e.workspaceId == 0, let isSharedCopy, try await isSharedCopy(e) { return nil }
         return e
     }
 
@@ -539,10 +583,12 @@ final class DrimeAPI: @unchecked Sendable {
         let _: [String: AnyDecodable] = try await json("file-entries/\(entryID)/metadata", method: "POST", body: body)
     }
 
-    func entry(_ id: Int64) async throws -> DrimeEntry {
+    func entry(_ id: Int64, workspace: Int64 = 0) async throws -> DrimeEntry {
         struct R: Decodable { let fileEntry: DrimeEntry }
-        let r: R = try await json("file-entries/\(id)/model")
-        return r.fileEntry
+        let r: R = try await json("file-entries/\(id)/model", query: workspace == 0 ? [:] : ["workspaceId": String(workspace)])
+        var e = r.fileEntry
+        e.workspaceId = e.workspaceId ?? workspace
+        return e
     }
 
     /// Moves entries to the Drime trash (restorable there).
@@ -564,16 +610,23 @@ final class DrimeAPI: @unchecked Sendable {
         let _: Response? = try? await json("file-entries/delete", method: "POST", body: ["entryIds": sure, "deleteForever": true], retries: 0)
     }
 
-    /// The personal trash spans the entire workspace, including files outside Camera uploads.
+    /// The trash of all `workspaces`. It spans an entire workspace, including files outside Camera uploads.
     /// `all`: every file, not only photos and videos.
     func trashedMedia(all: Bool = false) async throws -> [DrimeEntry] {
+        var out: [DrimeEntry] = []
+        for w in workspaces {
+            do { out += try await trashedMedia(all: all, in: w) } catch where w != 0 && Self.closed(error) {}
+        }
+        return out
+    }
+    private func trashedMedia(all: Bool, in workspace: Int64) async throws -> [DrimeEntry] {
         var result: [DrimeEntry] = []
         var seen = Set<Int64>()
         var page = 1
         while true {
             try Task.checkCancellation()
             let p: Page = try await json("drive/file-entries", query: [
-                "workspaceId": "0", "deletedOnly": "true", "perPage": "250", "page": String(page)
+                "workspaceId": String(workspace), "deletedOnly": "true", "perPage": "250", "page": String(page)
             ])
             for e in p.data where !e.isFolder && seen.insert(e.id).inserted {
                 if all || e.type == "image" || e.type == "video" || e.mime?.hasPrefix("image/") == true || e.mime?.hasPrefix("video/") == true {
@@ -609,7 +662,7 @@ final class DrimeAPI: @unchecked Sendable {
             throw DrimeError.invalidResponse
         }
         let trash = try await trashedMedia()
-        let hashes = Dictionary(uniqueKeysWithValues: trash.map { ($0.id, $0.hash) })
+        let hashes = Dictionary(trash.map { ($0.id, $0.hash) }, uniquingKeysWith: { a, _ in a })
         // renewing a sign-in's token does not change which account it is; that is checked right after
         let credential = try await currentToken()
         try Task.checkCancellation()
@@ -672,6 +725,7 @@ final class DrimeAPI: @unchecked Sendable {
         let parentID: Int64
         let sha256: String
         let lastModified: Int64
+        var workspace: Int64 = 0
     }
 
     /// Single-request upload (< 5 MB): the multipart/form-data body is written to `body` so iOS can send it from a
@@ -682,7 +736,7 @@ final class DrimeAPI: @unchecked Sendable {
         let out = try FileHandle(forWritingTo: body)
         defer { try? out.close() }
         var head = ""
-        for (k, v) in [("workspaceId", "0"), ("parentId", String(u.parentID)), ("lastModified", String(u.lastModified)),
+        for (k, v) in [("workspaceId", String(u.workspace)), ("parentId", String(u.parentID)), ("lastModified", String(u.lastModified)),
                        ("fileHash", u.sha256)] {
             head += "--\(boundary)\r\nContent-Disposition: form-data; name=\"\(k)\"\r\n\r\n\(v)\r\n"
         }
@@ -711,6 +765,7 @@ final class DrimeAPI: @unchecked Sendable {
         var mime: String
         var parentID: Int64
         var lastModified: Int64
+        var workspace: Int64? = nil
     }
 
     /// Single file (< 5 MB) straight to Drime's storage: the request holds no token, only an address that is good for
@@ -719,7 +774,7 @@ final class DrimeAPI: @unchecked Sendable {
         struct Signed: Decodable { let url: URL; let key: String }
         let s: Signed = try await json("s3/simple/presign", method: "POST", body: [
             "filename": u.name, "mime": u.mime, "size": u.size, "extension": Self.ext(u.name),
-            "parentId": u.parentID, "workspaceId": 0])
+            "parentId": u.parentID, "workspaceId": u.workspace])
         guard s.url.scheme == "https", !s.key.isEmpty else { throw DrimeError.invalidResponse }
         var r = URLRequest(url: s.url)
         r.httpMethod = "PUT"
@@ -728,7 +783,7 @@ final class DrimeAPI: @unchecked Sendable {
         r.allowsCellularAccess = allowsCellular
         r.allowsExpensiveNetworkAccess = allowsCellular
         r.allowsConstrainedNetworkAccess = false
-        return (r, StorageRef(key: s.key, name: u.name, mime: u.mime, parentID: u.parentID, lastModified: u.lastModified))
+        return (r, StorageRef(key: s.key, name: u.name, mime: u.mime, parentID: u.parentID, lastModified: u.lastModified, workspace: u.workspace))
     }
 
     /// Makes the file in Drime's storage an entry in its folder.
@@ -737,7 +792,7 @@ final class DrimeAPI: @unchecked Sendable {
         let r: R = try await json("s3/entries", method: "POST", body: [
             "filename": String(s.key.split(separator: "/").last ?? ""), "size": size,
             "clientName": s.name, "clientMime": s.mime, "clientExtension": Self.ext(s.name),
-            "workspaceId": 0, "parentId": s.parentID, "lastModified": s.lastModified, "fileHash": sha256])
+            "workspaceId": s.workspace ?? 0, "parentId": s.parentID, "lastModified": s.lastModified, "fileHash": sha256])
         return r.fileEntry
     }
 
@@ -761,7 +816,7 @@ final class DrimeAPI: @unchecked Sendable {
         let ext = (u.name as NSString).pathExtension.lowercased()
         let created: Created = try await json("s3/multipart/create", method: "POST", body: [
             "filename": u.name, "mime": u.mime, "size": u.size, "extension": ext.isEmpty ? "bin" : ext,
-            "parentId": u.parentID, "relativePath": u.name, "workspaceId": 0])
+            "parentId": u.parentID, "relativePath": u.name, "workspaceId": u.workspace])
         let ref: [String: Any] = ["key": created.key, "uploadId": created.uploadId]
         do {
             // 8 MiB parts, at most 10 000; three in flight like Drime's own clients.
@@ -816,7 +871,7 @@ final class DrimeAPI: @unchecked Sendable {
             let r: R = try await json("s3/entries", method: "POST", body: [
                 "filename": String(created.key.split(separator: "/").last ?? ""), "size": u.size,
                 "clientName": u.name, "clientMime": u.mime, "clientExtension": ext.isEmpty ? "bin" : ext,
-                "workspaceId": 0, "parentId": u.parentID, "lastModified": u.lastModified, "fileHash": u.sha256])
+                "workspaceId": u.workspace, "parentId": u.parentID, "lastModified": u.lastModified, "fileHash": u.sha256])
             return r.fileEntry
         } catch {
             let abort = ref

@@ -108,10 +108,10 @@ enum WidgetFeeder {
         let account = DrimeAccountStore.account?.id
         if let u = c.baseURL, let t = c.token {
             AppGroup.saveAccess(.init(server: u.absoluteString, token: t, folder: folder,
-                                      expires: api.signedIn ? (api.oauth.expires ?? .distantPast).timeIntervalSince1970 : nil, account: account))
+                                      expires: api.signedIn ? (api.oauth.expires ?? .distantPast).timeIntervalSince1970 : nil, account: account, workspace: BackupPlace.shared.workspace))
         } else if api.needsReconnect {
             // no token: what is shared now waits in the inbox until the user signed in again
-            AppGroup.saveAccess(.init(server: DrimeAPI.base.absoluteString, token: "", folder: folder, expires: 0, account: account))
+            AppGroup.saveAccess(.init(server: DrimeAPI.base.absoluteString, token: "", folder: folder, expires: 0, account: account, workspace: BackupPlace.shared.workspace))
         }
         else { AppGroup.saveAccess(nil) }
     }

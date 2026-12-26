@@ -15,7 +15,9 @@ final class BackupPlace {
         let d = UserDefaults.standard
         state = d.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(LocationState.self, from: $0) } ?? LocationState()
         folders = d.string(forKey: Self.foldersKey).flatMap { BackupFolders(rawValue: $0) } ?? .album
+        tell()
     }
+    private func tell() { DrimeAPI.shared.workspaces = Rules.workspaces(chosen: chosen, known: known) }
 
     /// The IDs mean nothing in another account
     private var current: Bool {
@@ -26,7 +28,11 @@ final class BackupPlace {
     var chosen: BackupLocation? { current ? state.chosen : nil }
     var known: [BackupLocation] { current ? state.known ?? [] : [] }
 
-    /// As it is called in Drime
+    var title: String { chosen?.title ?? path.replacingOccurrences(of: "/", with: " / ") }
+    /// 0: the personal one
+    var workspace: Int64 { chosen?.workspace ?? 0 }
+
+    /// As it is called in Drime, in its workspace
     var path: String {
         if let c = chosen { return c.path }
         let device = BackupEngine.shared.deviceFolder
@@ -71,7 +77,7 @@ final class BackupPlace {
     func moved(_ id: Int64, to path: String) {
         change {
             if $0.chosen?.id == id { $0.chosen?.path = path }
-            $0.known = Rules.union($0.known ?? [], [BackupLocation(id: id, path: path)])
+            $0.known = $0.known?.map { l in var l = l; if l.id == id { l.path = path }; return l }
         }
         WidgetFeeder.syncAccess()
     }
@@ -83,6 +89,7 @@ final class BackupPlace {
         guard s != state else { return }
         state = s
         if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: Self.key) }
+        tell()
     }
 
     #if DEBUG
@@ -90,7 +97,7 @@ final class BackupPlace {
     func forget() {
         state = LocationState(); folders = .album
         UserDefaults.standard.removeObject(forKey: Self.key); UserDefaults.standard.removeObject(forKey: Self.foldersKey)
-        DrimeLayout.shared.placeChanged()
+        DrimeLayout.shared.placeChanged(); tell()
     }
     #endif
 

@@ -1029,6 +1029,8 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["drime.token"].exists, "The access token stays as the second way")
         shot("17-backup")
         XCTAssertTrue(tapFirst([app.buttons["backup.folder"]], timeout: 5), "The backup folder can be chosen")
+        XCTAssertTrue(app.descendants(matching: .any)["folders.workspace"].firstMatch.waitForExistence(timeout: 8), "The workspace comes first")
+        shot("17-workspace")
         XCTAssertTrue(tapFirst([app.buttons["folder.Family Photos"]], timeout: 8))
         XCTAssertTrue(app.buttons["folders.use"].waitForExistence(timeout: 5))
         shot("17-folders")

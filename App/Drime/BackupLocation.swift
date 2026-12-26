@@ -7,6 +7,12 @@ struct BackupLocation: Codable, Equatable, Hashable, Sendable {
     var id: Int64
     /// From the top of the Drive ("My Photos/iPhone"), as last seen
     var path: String
+    /// nil: the personal workspace
+    var workspace: Int64?
+    var workspaceName: String?
+
+    /// For people: with the workspace in front
+    var title: String { ([workspaceName].compactMap { $0 } + path.split(separator: "/").map(String.init)).joined(separator: " / ") }
 }
 
 /// How new files are filed below the backup folder. Files that are there already stay where they are.
@@ -60,8 +66,18 @@ enum LocationRules {
     }
 
     /// The path as the listing has it: below "Camera uploads" without that name, elsewhere from the top of the Drive.
-    static func shown(_ names: [String]) -> String {
-        (names.first == standard ? Array(names.dropFirst()) : names).joined(separator: "/")
+    /// In another workspace with its name in front.
+    static func shown(_ names: [String], workspace: String? = nil) -> String {
+        if let workspace { return ([workspace] + names).joined(separator: "/") }
+        return (names.first == standard ? Array(names.dropFirst()) : names).joined(separator: "/")
+    }
+
+    /// Where files are looked for: always the personal workspace, first the one backups go to now.
+    static func workspaces(chosen: BackupLocation?, known: [BackupLocation]) -> [Int64] {
+        var out: [Int64] = chosen.map { [$0.workspace ?? 0] } ?? []
+        let all: [Int64] = [0] + known.map { $0.workspace ?? 0 }
+        for w in all where !out.contains(w) { out.append(w) }
+        return out
     }
 
     static func isYear(_ n: String) -> Bool {
@@ -105,8 +121,11 @@ enum LocationRules {
         /// The top of the Drive and "Camera uploads" itself hold more than one device's photos
         case nowhere
     }
-    static func choice(id: Int64, names: [String]) -> Choice {
+    static func choice(id: Int64, names: [String], workspace: (id: Int64, name: String)? = nil) -> Choice {
         if names.isEmpty || names == [standard] { return .nowhere }
+        if let workspace {
+            return .folder(BackupLocation(id: id, path: names.joined(separator: "/"), workspace: workspace.id, workspaceName: workspace.name))
+        }
         if names.count == 2, names[0] == standard { return .device(names[1]) }
         return .folder(BackupLocation(id: id, path: names.joined(separator: "/")))
     }

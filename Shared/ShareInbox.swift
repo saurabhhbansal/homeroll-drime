@@ -14,6 +14,8 @@ enum ShareInbox {
         var account: Int64?
         /// "Camera uploads/<iPhone>/Shared"
         var folder: String
+        /// nil: the personal one
+        var workspace: Int64? = nil
     }
 
     /// Is the token (it ends at `expires`, seconds since 1970; nil = never) too old to start an upload with?
@@ -22,9 +24,9 @@ enum ShareInbox {
     static func file(_ i: Item, in dir: URL) -> URL { dir.appendingPathComponent(i.id + ".data") }
 
     /// Takes the file over. false: it is still where it was.
-    static func put(_ source: URL, name: String, created: Int64, account: Int64?, folder: String, in dir: URL) -> Bool {
+    static func put(_ source: URL, name: String, created: Int64, account: Int64?, folder: String, workspace: Int64? = nil, in dir: URL) -> Bool {
         let fm = FileManager.default
-        let i = Item(id: UUID().uuidString, name: name, created: created, account: account, folder: folder)
+        let i = Item(id: UUID().uuidString, name: name, created: created, account: account, folder: folder, workspace: workspace)
         let target = file(i, in: dir)
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)

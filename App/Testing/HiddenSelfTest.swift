@@ -178,6 +178,7 @@ enum HiddenSelfTest {
             try await deleteAndRecover()
             try await twoPhones()
             try await afterReinstall()
+            try await restoreOriginals()
             try await otherFolder()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
         write(done: true)
@@ -704,6 +705,77 @@ enum HiddenSelfTest {
             PHAssetResourceManager.default().requestData(for: res, options: nil) { box.data.append($0) } completionHandler: { _ in c.resume() }
         }
         return box.data
+    }
+
+    /// Everything back into Photos: freed and hidden photos of this iPhone, other devices only when chosen, and nothing twice
+    static func restoreOriginals() async throws {
+        begin("Restore Originals")
+        let restore = RestoreOriginals.shared
+        restore.wifiOnly = false; restore.chargingOnly = false; restore.keepGB = RestoreRules.keepChoices[0]
+        let old = drime.add("Old iPhone", Data(), mime: "", in: camera(), folder: true).id
+        count += 1
+        let other = PhotoIndex.cloudID(drime.add("OLD_1.JPG", picture(count), mime: "image/jpeg", in: old).id)
+        let a = await photo(), b = await photo(), h = await photo()
+        try await list()
+        let ids = [a, b].map(id), hid = id(h)
+        await backUp([a, b])
+        var before: [Data] = []
+        for l in [a, b] { before.append(await original(l)); if let x = asset(l) { _ = await FreeUp.shared.prepare(x, storePreviews: false) } }
+        let freed = await FreeUp.shared.remove([a, b].compactMap(asset))
+        _ = await hide([hid])
+        await active(); await index.linkCopies()
+        let copies = ids.compactMap { ledger.record(asset: $0)?.standIn }
+        expect(freed == 2 && copies.count == 2 && !inPhotos(h), "two freed, one hidden")
+        let page = await restore.overview()
+        expect(page.count >= 3 && page.count == restore.missing && page.hidden >= 1, "what comes back: \(page.count), \(page.hidden) hidden")
+        expect(page.devices.contains { $0.name == "Old iPhone" && $0.count == 1 }, "the other device can be chosen: \(page.devices.count)")
+        let files = kept
+        /// Until it has come to an end, one way or another
+        func wait(_ seconds: Int = 90) async {
+            for _ in 0..<(seconds * 4) where restore.running || (restore.active && !restore.state.paused && restore.tooLarge == 0) { try? await Task.sleep(for: .milliseconds(250)) }
+            await active(); await index.linkCopies()
+        }
+
+        restore.start(devices: [], albums: [])
+        expect(restore.active && !OptimizeStorage.shared.auto, "started: \(restore.waitsFor ?? "runs")")
+        restore.pause()
+        for _ in 0..<80 where restore.running { try? await Task.sleep(for: .milliseconds(250)) }
+        expect(restore.active && !restore.running, "paused")
+        let more = await photo()
+        let none = await PrivateHide.finishPending()
+        expect(none.removed == 0 && inPhotos(more), "nothing leaves Photos while it is paused")
+        restore.resume()
+        await wait()
+        expect(restore.state.finished != nil && !restore.active, "came to its end: \(restore.state.done) back, \(restore.state.problems.count) problems, \(restore.tooLarge) too large, \(restore.waitsFor ?? "-")")
+        for (k, i) in ids.enumerated() {
+            let lid = index.item(i)?.localID ?? ""
+            let same = await original(lid) == before[k]
+            expect(inPhotos(lid) && shown(i) && same && !before[k].isEmpty, "the very same original")
+        }
+        expect(copies.allSatisfy { inPhotos($0) && restore.state.copies.contains($0) } && (restore.state.copyBytes ?? 0) > 0, "the small copies are collected, nobody was asked")
+        decline()
+        await restore.removeCopies()
+        await active()
+        expect(copies.allSatisfy(restore.state.copies.contains), "not allowed: they stay on the list")
+        answer = "Delete"; write()
+        await restore.removeCopies()
+        await active(); await index.linkCopies()
+        expect(!copies.contains(where: inPhotos) && restore.state.copies.isEmpty && restore.state.copyBytes == 0, "removed with the button")
+        expect(ids.allSatisfy { shown($0) && index.item($0)?.localID.map(inPhotos) == true }, "the originals stay")
+        expect(hidden(hid) && !shown(hid), "the hidden one is still hidden here")
+        expect(restore.concealed(ledger.record(asset: hid)?.entryID ?? index.item(hid)?.entryID), "and went into Apple's Hidden album")
+        expect(!shown(other) || index.item(other)?.isLocal == false, "the other device's photo was not asked for")
+        expect(files == kept, "nothing was deleted or uploaded in Drime")
+        let again = await finishPending()
+        expect(again.removed == 0, "Hide does not take it out again: \(again)")
+        let rest = await restore.overview()
+        expect(rest.count == restore.state.problems.count, "nothing comes twice: \(rest.count) left, \(restore.state.problems.count) problems")
+
+        begin("Restore Originals, another device")
+        restore.start(devices: ["Old iPhone"], albums: [])
+        await wait()
+        expect(index.item(other)?.isLocal == true, "its photo is in Photos")
+        expect(files == kept, "nothing was deleted or uploaded in Drime")
     }
 
     /// The owner's case: photos freed long ago, hidden, and the app started again before they had left Photos. More than

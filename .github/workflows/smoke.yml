@@ -76,10 +76,13 @@ jobs:
           python3 scripts/ipad-words.py --check
           python3 scripts/check-whats-new.py
           swiftc App/Sharing/SharedManifest.swift scripts/check-sharing.swift -o /tmp/check-sharing && /tmp/check-sharing
+          swiftc -parse-as-library App/Sharing/AlbumSyncRules.swift scripts/check-album-sync.swift -o /tmp/check-album-sync && /tmp/check-album-sync
       - name: Check backup and preview rules
         run: |
           swiftc App/Backup/BackupRules.swift App/Core/PreviewPolicy.swift scripts/check-backup.swift -o /tmp/check-backup
           /tmp/check-backup
+          swiftc -parse-as-library App/Sharing/AlbumPostRules.swift scripts/check-album-post.swift -o /tmp/check-album-post && /tmp/check-album-post
+          swiftc -parse-as-library App/Backup/RestoreRules.swift scripts/check-restore.swift -o /tmp/check-restore && /tmp/check-restore
           swiftc -parse-as-library App/Core/LogText.swift scripts/check-log.swift -o /tmp/check-log && /tmp/check-log
           swiftc -parse-as-library App/Core/AppVersion.swift scripts/check-version.swift -o /tmp/check-version && /tmp/check-version
           swiftc App/Drime/CatalogRules.swift scripts/check-catalog.swift -o /tmp/check-catalog && /tmp/check-catalog

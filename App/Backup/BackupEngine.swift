@@ -95,7 +95,7 @@ final class BackupEngine {
         UIDevice.current.isBatteryMonitoringEnabled = true
         let plugged = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
         // hiding many photos: iOS asks for them only while the app is in front
-        let on = (running && plugged || PrivateHide.Progress.shared.running || FreeUp.shared.removing) && UIApplication.shared.applicationState == .active
+        let on = (running && plugged || PrivateHide.Progress.shared.running || FreeUp.shared.removing || RestoreOriginals.shared.running) && UIApplication.shared.applicationState == .active
         if UIApplication.shared.isIdleTimerDisabled != on { UIApplication.shared.isIdleTimerDisabled = on }
     }
 
@@ -125,13 +125,15 @@ final class BackupEngine {
         let end = TaskEnd(t)
         if connected, !paused { Task { await ShareInboxSender.shared.send() } }
         t.expirationHandler = { Task { @MainActor in
-            if !LongWork.inFrontOrGranted { BackupEngine.shared.cancel() }
+            if !LongWork.inFrontOrGranted { BackupEngine.shared.cancel(); AlbumSync.shared.stop() }
             end.now(false)
         } }
         let began = Date(), before = awayTotal
         Task {
             let agents = Task { await AgentCenter.refresh(seconds: 22) }   // changes AI assistants left in Drime
-            if !paused, !running, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+            let low = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let albums = Task { if !low { await AlbumSync.shared.wake(seconds: 22) } }   // new photos in synced shared albums
+            if enabled, !paused, !running, !ProcessInfo.processInfo.isLowPowerModeEnabled {
                 hurried = true
                 defer { hurried = false }
                 start()
@@ -141,6 +143,7 @@ final class BackupEngine {
                 if !LongWork.inFrontOrGranted { cancel() }
             }
             await agents.value
+            await albums.value
             BackgroundHistory.shared.add(.refresh, saved: awayTotal - before + handedOff, seconds: Int(Date().timeIntervalSince(began)))
             WorkStatus.publish()
             end.now(true)
@@ -163,30 +166,33 @@ final class BackupEngine {
         LongWork.night = true
         let began = Date(), before = awayTotal
         let work = Task {
-            if !paused, !ProcessInfo.processInfo.isLowPowerModeEnabled {
+            if !ProcessInfo.processInfo.isLowPowerModeEnabled { await RestoreOriginals.shared.wake() }   // before anything else, if one is on its way
+            // (with the backup off it only runs for the synced shared albums)
+            if enabled, !paused, !ProcessInfo.processInfo.isLowPowerModeEnabled {
                 // through `start`, so that `cancel` reaches it when iOS ends the time
                 start()
                 await task?.value
                 await OptimizeStorage.shared.prepare(limit: 3000)
                 if !Task.isCancelled { await PrivateHide.resume() }   // proven at night, removed when the app is opened
             }
-            if !Task.isCancelled { await OfflineSync.shared.runAndWait() }
+            if !Task.isCancelled, !ProcessInfo.processInfo.isLowPowerModeEnabled { await AlbumSync.shared.wake(seconds: 20 * 60) }
+            if enabled, !Task.isCancelled { await OfflineSync.shared.runAndWait() }
             BackgroundHistory.shared.add(.night, saved: awayTotal - before + handedOff, seconds: Int(Date().timeIntervalSince(began)))
             WorkStatus.publish()
             LongWork.night = false
-            end.now(phase == .done)
+            end.now(phase == .done || !enabled)
         }
         t.expirationHandler = { Task { @MainActor in
             LongWork.night = false
             if !LongWork.inFrontOrGranted {
-                BackupEngine.shared.cancel(); OfflineSync.shared.stop(); PrivateHide.stop(); work.cancel()
+                BackupEngine.shared.cancel(); OfflineSync.shared.stop(); PrivateHide.stop(); AlbumSync.shared.stop(); RestoreOriginals.shared.stop(); work.cancel()
             }
             end.now(false)
         } }
     }
 
     func schedule() {
-        guard enabled, connected else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID); return }
+        guard enabled || AlbumSync.shared.active || RestoreOriginals.shared.active, connected else { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.taskID); return }
         let r = BGProcessingTaskRequest(identifier: Self.taskID)
         r.requiresNetworkConnectivity = true
         r.requiresExternalPower = chargingOnly
@@ -213,7 +219,7 @@ final class BackupEngine {
     /// Every quarter of an hour at most, so new photos of the other device turn up (`now`: at once).
     func browse(now: Bool = false) {
         let net = Connectivity.shared
-        guard !enabled, Self.browses, connected, !needsConsent, task == nil, !running,
+        guard !enabled, !RestoreOriginals.shared.running, Self.browses, connected, !needsConsent, task == nil, !running,
               !net.checked || (!net.serverOffline && (!wifiOnly || net.previewNetworkOK)),
               now || relist || HiddenSync.due || Date().timeIntervalSince(lastListing ?? .distantPast) > 15 * 60 else { return }
         task = Task {
@@ -263,7 +269,7 @@ final class BackupEngine {
     }
 
     func start() {
-        guard !running, !paused, connected, task == nil, !blocked else { return }
+        guard !running, !paused, connected, task == nil, !blocked, !RestoreOriginals.shared.running else { return }
         task = Task {
             defer {
                 task = nil

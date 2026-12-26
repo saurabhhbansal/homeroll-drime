@@ -16,6 +16,7 @@ Building needs Xcode 27 (GitHub runner `xcode-27`).
 | `HighlightAnalysisRequest`: the good part of a video | Memories, `VideoHighlights` |
 | `PHAssetResource.dataSize` instead of an undocumented key | `ResourceSize` |
 | Not a feature but a rule: no Neural Engine in the background | `Processors` (night analysis on the processor) |
+| `photosSharedAlbumPostingSheet`: adds photos to an iCloud Shared Album (iOS 26: `postToPhotosSharedAlbumSheet`) | `AlbumPosts` |
 
 ## Next, in this order
 
@@ -33,6 +34,6 @@ There is no public interface to Apple's own Clean Up, Extend or Spatial Reframin
 
 - Private Cloud Compute: needs an entitlement Apple grants on request.
 - Core AI: only worth it for a new model; the present Core ML ones stay.
-- `PHSharedAlbumCreationViewController`: iCloud Shared Albums; the app shares through Drime.
+- `PHSharedAlbumCreationViewController`: makes iCloud Shared Albums; the app shares through Drime.
 - iPhone Duo's hinge and reserved regions: the system's own bars and containers adapt by themselves (see HANDOVER, iPad and iPhone Duo).
 - New bar controls (`toolbarMinimizationBehavior`, `visibilityPriority`, `ToolbarOverflowMenu`): only where Photos shows the same.

@@ -171,6 +171,7 @@ enum StandIn {
     static func migrate(limit: Int = 200, videos: Bool, only: Set<String>? = nil) async -> Bool {
         // one run at a time: two of them (a restarted offline sync, Unhide) each made a copy of the same items
         while migrating { try? await Task.sleep(for: .milliseconds(200)); if Task.isCancelled { return false } }
+        guard !RestoreOriginals.shared.active else { return false }   // the originals are on their way back
         migrating = true
         defer { migrating = false }
         guard !waiting(only).isEmpty else { return false }

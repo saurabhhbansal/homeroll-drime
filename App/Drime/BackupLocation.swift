@@ -11,6 +11,8 @@ struct BackupLocation: Codable, Equatable, Hashable, Sendable {
     var workspace: Int64?
     var workspaceName: String?
 
+    /// As the listing names it (`CloudItem.folder`)
+    var listed: String { LocationRules.shown(path.split(separator: "/").map(String.init), workspace: workspaceName) }
     /// For people: with the workspace in front
     var title: String { ([workspaceName].compactMap { $0 } + path.split(separator: "/").map(String.init)).joined(separator: " / ") }
 }

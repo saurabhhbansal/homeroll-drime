@@ -121,6 +121,9 @@ Swift 5 language mode. `simctl privacy grant` doesn't give full photo access on 
   so the timeline, counts, backup, analysis, Free Up and badges never see them; `MediaSource` keeps their PHAssets
   and allows the network for them. LocalServer: `albums?shared=true`, `albums/<id>`, `albumIds` search; every write
   to them throws `Failure.readOnly`. Viewer/menus: share, info, "Save to Library" (a copy becomes the owner's own).
+  **Adding photos** (`AlbumPosts`, 26 Dec 2026): PhotoKit has no way without a page of Apple's, so Apple's picker is followed by Apple's sheet
+  "Add to Shared Album" with the album chosen. iOS uploads, also with the app closed, and reports no progress: the line "Adding 3 of 8 …" compares
+  the album's count with the one before (`AlbumPostRules`) and goes after 15 minutes at the latest. Not tried with a real iCloud Shared Album yet.
 
 ## Open items (next steps)
 
@@ -702,6 +705,42 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Editor**: Done without a change takes back only what this app had set; an edit made in Apple's Photos stays.
 - Looked at and left: resuming multipart uploads after a wake-up, reading the ledger off the main thread at launch.
 
+## 26 Dec 2026: "Sync to Drime" for iCloud Shared Albums (`AlbumSync`, `AlbumSyncPage`, `AlbumSyncRules`)
+
+- **What it is**: in the menu of an album made in Apple's Photos. The review selects everything the first time; what is left out is remembered.
+  All in Drime → "Unsync" instead. Everything selected → new photos follow by themselves; otherwise a notification offers them once.
+- **Not without the iPhone**: PhotoKit gives apps no address of a shared photo, and Drime takes no address to fetch from. Each file
+  is a temporary one, removed after its upload; nothing is kept as a preview or added to the library.
+- **Where**: `Synced Albums/<album>` in the app's folder, outside "Camera uploads". `fotos-album-sync.json` in each folder carries the choices
+  (a reinstall and other devices read it). On the iPhone: `album-sync.json`.
+- **Never a backup**: `SharedAlbums.holds` also asks `AlbumSync.holds`, else Unsync could take a photo's only "backup" with it. Do not remove it.
+- **Nothing is removed because it is missing in iCloud** (deleted, left, Shared Albums switched off). Such photos show from Drime
+  (`catalog`), in their album or one of its name. Only the review and Unsync remove copies, to Drime's trash. A folder
+  deleted in Drime ends that album's sync.
+- **New identifiers** (another iPhone, Shared Albums off and on): photos are found again by name and capture time.
+- **When**: with the app open, for as long as iOS allows after that (`LongWork`), in the short refreshes and at night, by the rules of the backup
+  for Wi-Fi, charging and pause, also with the backup off.
+- **Checks**: `scripts/check-album-sync.swift` and a made-up album in the smoke test. **Not yet tried with a real Shared Album.**
+
+## 26 Dec 2026: "Restore Originals" (issue 82; `RestoreOriginals`, `RestoreRules`, `RestorePage`)
+
+- **What it is**: the way out of the app, or to a new phone. In the menu under the profile picture; a notice has to be accepted. Decided by the
+  owner: photos removed from this iPhone by default, other devices on request, Shared Albums only when they were synced and are gone from iCloud
+  (ticked by default), 10 GB stay free (5 at least), Wi-Fi and charger as in the backup, nothing is deleted in Drime.
+- **One photo's way back** is that of Save to Device (`PrivateHide.bring`). An original counts when the file from Drime had the right checksum and Photos
+  hands out the same bytes. Bursts and Apple's Hidden album can't be compared; there iOS' word counts.
+- **Small copies** can't leave one by one, because iOS asks each time. They are collected (`restore.json`) and the owner removes all that are ready with a button,
+  as often as they like, also while the restore runs (the owner's decision). They land in Apple's Recently Deleted, which no app can empty: the page says so, because only that frees the space.
+  A small copy edited in Photos stays.
+- **Hidden photos** are made hidden in the same step. A locked Hidden album is out of reach of apps, so `restore.json` remembers them: they would
+  come again with every restore, and Hide would take them out again.
+- **While it is active** (paused, too) nothing leaves Photos: Free Up Space, Optimize, Hide's removal and `StandIn.migrate` check `active`. Backup, album sync,
+  previews and analysis rest only while it `running`. Optimize Storage is turned off at the start.
+- **What is left** is read from the library each time. Too large for the space: skipped, and the restore stays open. Failed: shown as such, never as finished.
+- **Remade albums** get no ledger record: the copy in `Synced Albums` is never a backup. Their photos are backed up like new ones.
+- **Checks**: `scripts/check-restore.swift`, two steps in `HiddenSelfTest`, the page in the smoke test. **Not yet tried on a real iPhone**, nor with a
+  locked Hidden album or iCloud Photos. Try it with a few photos first.
+
 ## Backup folder (26 Dec 2026, `App/Backup/BackupPlace.swift`, `FolderPicker.swift`, `App/Drime/BackupLocation.swift`)
 
 - **Where**: `Camera uploads/<device>` as before, or any folder chosen in Backup or before the first backup (level by level, or a typed path).
@@ -716,4 +755,5 @@ review at most 25 people can sign in; the access token has no such limit.
   every sign-in; it has to be ticked for the app at Drime (Developers → Permissions). Until then Drime answers `invalid_scope` and the sign-in goes on without it (`DrimeOAuth.attempts`).
   Who signed in before gets a button in the picker to sign in once more. Access tokens can
   read it already. Other members see what is in a workspace; the picker asks. In Recently Deleted, only files from backup folders show from there. The hidden list, analysis and shared albums stay personal.
+- **Restore Originals** counts the folder chosen now as this iPhone's; other chosen folders are listed under their path like other devices (`RestoreRules.device`).
 - Tests: `scripts/check-location.swift`, `HiddenSelfTest.otherFolder`.

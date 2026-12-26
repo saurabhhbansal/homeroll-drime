@@ -37,6 +37,7 @@ import Foundation
         let team = L(id: 9, path: "Camera uploads/iPhone", workspace: 5, workspaceName: "Family")
         check(R.choice(id: 9, names: ["Camera uploads", "iPhone"], workspace: (5, "Family")) == .folder(team), "a device folder in another workspace")
         check(R.choice(id: 1, names: ["Camera uploads"], workspace: (5, "Family")) == .nowhere, "not all devices of a workspace")
+        check(team.listed == "Family/Camera uploads/iPhone" && L(id: 7, path: "Camera uploads/Pixel/x").listed == "Pixel/x", "as in the listing")
         check(team.title == "Family / Camera uploads / iPhone" && a[0].title == "A", "title")
         check(R.shown(["Camera uploads", "iPhone"], workspace: "Family") == "Family/Camera uploads/iPhone", "told apart from the personal one")
         check(R.workspaces(chosen: team, known: [team, a[0]]) == [5, 0] && R.workspaces(chosen: nil, known: [team]) == [0, 5]

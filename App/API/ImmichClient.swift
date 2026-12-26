@@ -36,7 +36,7 @@ final class ImmichClient: @unchecked Sendable {
         Task { @MainActor in
             BackupEngine.shared.cancel()
             AgentCenter.signedOut()
-            Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); PhotoIndex.shared.rebuild()
+            Ledger.shared.reset(); BackupIssues.shared.reset(); SharedAlbums.shared.forget(); RestoreOriginals.shared.forget(); AlbumSync.shared.forget(); PhotoIndex.shared.rebuild()
         }
     }
 

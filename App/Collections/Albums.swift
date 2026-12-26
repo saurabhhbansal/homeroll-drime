@@ -89,6 +89,8 @@ struct AlbumScreen: View {
     @State private var picker = false
     /// sheets and questions of an album shared through Drime
     @State private var sharing: SharedAlbumStep?
+    /// picking photos for an iCloud Shared Album
+    @State private var posting = false
     @State private var renaming = false
     @State private var newName = ""
     @State private var confirmDelete = false
@@ -96,7 +98,7 @@ struct AlbumScreen: View {
     @State private var markers: [MapMarkerDTO] = []
 
     private var name: String { info?.albumName ?? ref.name }
-    /// iCloud Shared Album: view only (PhotoKit can't change it) – no adding, removing, renaming or deleting
+    /// iCloud Shared Album: PhotoKit can't change it – no removing, renaming or deleting; adding through Apple's sheet (`AlbumPosts`)
     private var readOnly: Bool { info?.shared == true || PhotoIndex.shared.sharedAlbum(ref.id) != nil }
     private var ascending: Bool { (info?.order ?? "asc") == "asc" }
     private var sorted: [Asset] { CollectionOrder.sorted(assets ?? [], newestFirst: !ascending) }
@@ -109,11 +111,13 @@ struct AlbumScreen: View {
             a.remove = { remove($0) }
             a.add = { picker = true }
         } else {
-            // shared through Drime: what this person may take out or add (an iCloud Shared Album allows neither)
+            // shared through Drime: what this person may take out or add (an iCloud Shared Album: only add)
             let id = ref.id
             a.remove = { sharing = .remove($0) }
             a.canRemove = { ids in !ids.isEmpty && SharedAlbums.shared.removable(ids, from: id).count == ids.count }
             if SharedAlbums.shared.canAdd(id) { a.add = { sharing = .add } }
+            else if AlbumPosts.icloud(id) != nil { a.add = { posting = true } }
+            a.status = AlbumPosts.shared.status(id)
         }
         return a
     }
@@ -127,7 +131,7 @@ struct AlbumScreen: View {
     }
 
     var body: some View {
-        AssetGridScreen(title: name, assets: assets ?? [], loading: assets == nil, total: loadingRest ? info?.assetCount : nil,
+        AssetGridScreen(title: name, subtitle: AlbumSync.shared.status(ref.id) ?? "", assets: assets ?? [], loading: assets == nil, total: loadingRest ? info?.assetCount : nil,
                         cover: cover,
                         menu: AnyView(Menu { albumMenu } label: { Image(systemName: "ellipsis") }
                             .accessibilityLabel(String(localized: "More")).accessibilityIdentifier("album.more")),
@@ -154,6 +158,7 @@ struct AlbumScreen: View {
             }
         } message: { Text(String(localized: "Die Fotos und Videos bleiben in deiner Mediathek.")) }
         .navigationDestination(isPresented: $showMap) { MapScreen(markers: markers) }
+        .addsToSharedAlbum(ref.id, isPresented: $posting) { Task { await load() } }
         .sharedAlbumSteps(ref.id, step: $sharing) { dismiss() }
     }
 
@@ -217,6 +222,10 @@ struct AlbumScreen: View {
         }
         Section {
             if readOnly {
+                if AlbumPosts.icloud(ref.id) != nil {
+                    Button("Add Photos", systemImage: "plus") { posting = true }
+                        .accessibilityIdentifier("album.post")
+                }
                 Button("Save All to Library", systemImage: "square.and.arrow.down") {
                     let ids = sorted.map(\.id)
                     Task { await SharedItems.save(ids, app: app) }

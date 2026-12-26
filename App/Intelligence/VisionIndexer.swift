@@ -100,7 +100,7 @@ final class VisionIndexer {
             }
         }
         refreshCounts()
-        guard enabled, !regrouping, task == nil, UIApplication.shared.applicationState == .active, PhotoIndex.shared.ready else { return }
+        guard enabled, !RestoreOriginals.shared.running, !regrouping, task == nil, UIApplication.shared.applicationState == .active, PhotoIndex.shared.ready else { return }
         task = Task {
             await VisionSync.importIfDue()
             if !clusteredOnce, !FaceStore.usesApple, FaceStore.shared.faceCount > 0 { await cluster() }

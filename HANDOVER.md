@@ -33,7 +33,7 @@ Requirements that were stated explicitly:
   simple list of changes in `Resources/whats-new.json`: **every version gets an entry before its release** (up to four things, only what people notice, no fixes; `check-whats-new.py` fails
   without it). The full list goes into the release's notes.
 - **Versions** (from 1.0): `MARKETING_VERSION` and, for a beta, its number in `FOTOS_BETA` (project.yml; empty = finished version). The build number
-  only ever goes up (1.0 is build 9; before it the names went up to 2.1.0 beta 8). Tags: `v1.0`, `v1.1-beta.2`. Finished versions are normal
+  only ever goes up (1.0 is build 9, 1.1 build 10; before it the names went up to 2.1.0 beta 8). Tags: `v1.0`, `v1.1-beta.2`. Finished versions are normal
   releases, betas pre-releases. What's New has both: entries of betas carry `"beta": true` and are only shown in betas; the finished version
   sums them up in an entry of its own.
 - **Update notice** (`UpdateCheck`, rules in `AppVersion.swift`, `scripts/check-version.swift`): asks GitHub's list of releases at the start and after

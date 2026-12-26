@@ -1,5 +1,16 @@
 [
   {
+    "build": 10, "name": "Fotos 1.1",
+    "items": [
+      { "icon": "arrow.down.circle", "title": "Restore Originals", "text": "Leaving Fotos, or a new phone? Bring every original from Drime back into Photos." },
+      { "icon": "person.2.crop.square.stack", "title": "iCloud Shared Albums", "text": "Keep their photos in Drime, too, and add new ones right from Fotos." },
+      { "icon": "folder", "title": "Your Backup Folder", "text": "Choose any folder or workspace in Drime, sorted by album or by month." },
+      { "icon": "rectangle.stack.badge.minus", "title": "Exclude from All Photos", "text": "Keep an album with receipts out of your library and memories. It’s in the album’s menu." },
+      { "icon": "suitcase", "title": "Trips and Duplicates", "text": "See where your trips took you, and merge copies of the same photo." },
+      { "icon": "wand.and.stars", "title": "Your Own AI Service", "text": "Edit photos with OpenRouter or your own AI server." }
+    ]
+  },
+  {
     "build": 9, "name": "Fotos 1.0",
     "items": [
       { "icon": "photo.on.rectangle.angled", "title": "Your Whole Library", "text": "Photos on your iPhone and in Drime in one place, each shown once." },

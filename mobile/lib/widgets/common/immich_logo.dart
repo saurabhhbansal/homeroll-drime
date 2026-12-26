@@ -8,7 +8,7 @@ class ImmichLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Image(
-      image: const AssetImage('assets/immich-logo.png'),
+      image: const AssetImage('assets/fotos-logo.png'),
       width: size,
       filterQuality: FilterQuality.high,
       isAntiAlias: true,

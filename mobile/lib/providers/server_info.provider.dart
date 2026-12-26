@@ -8,9 +8,7 @@ import 'package:immich_mobile/models/server_info/server_features.model.dart';
 import 'package:immich_mobile/models/server_info/server_info.model.dart';
 import 'package:immich_mobile/models/server_info/server_version.model.dart';
 import 'package:immich_mobile/services/server_info.service.dart';
-import 'package:immich_mobile/utils/semver.dart';
 import 'package:logging/logging.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 
 class ServerInfoNotifier extends StateNotifier<ServerInfo> {
   ServerInfoNotifier(this._serverInfoService)
@@ -22,8 +20,8 @@ class ServerInfoNotifier extends StateNotifier<ServerInfo> {
             trashDays: 30,
             oauthButtonText: '',
             externalDomain: '',
-            mapLightStyleUrl: 'https://tiles.immich.cloud/v1/style/light.json',
-            mapDarkStyleUrl: 'https://tiles.immich.cloud/v1/style/dark.json',
+            mapLightStyleUrl: 'https://tiles.openfreemap.org/styles/liberty',
+            mapDarkStyleUrl: 'https://tiles.openfreemap.org/styles/dark',
           ),
           serverDiskInfo: ServerDiskInfo(diskAvailable: "0", diskSize: "0", diskUse: "0", diskUsagePercentage: 0),
           versionStatus: VersionStatus.upToDate,
@@ -51,7 +49,7 @@ class ServerInfoNotifier extends StateNotifier<ServerInfo> {
         return;
       }
 
-      await _checkServerVersionMismatch(serverVersion);
+      _setVersion(serverVersion);
     } catch (e, stackTrace) {
       _log.severe("Failed to get server version", e, stackTrace);
       state = state.copyWith(versionStatus: VersionStatus.error);
@@ -59,28 +57,16 @@ class ServerInfoNotifier extends StateNotifier<ServerInfo> {
     }
   }
 
-  Future<void> _checkServerVersionMismatch(ServerVersion serverVersion, {ServerVersion? latestVersion}) async {
+  void _setVersion(ServerVersion serverVersion, {ServerVersion? latestVersion}) {
     state = state.copyWith(serverVersion: serverVersion, latestVersion: latestVersion ?? state.latestVersion);
 
-    final packageInfo = await PackageInfo.fromPlatform();
-    final SemVer clientVersion = SemVer.fromString(packageInfo.version);
-
-    if (serverVersion < clientVersion || (latestVersion != null && serverVersion < latestVersion)) {
-      state = state.copyWith(versionStatus: VersionStatus.serverOutOfDate);
-      return;
-    }
-
-    if (clientVersion < serverVersion && clientVersion.differenceType(serverVersion) != SemVerType.patch) {
-      state = state.copyWith(versionStatus: VersionStatus.clientOutOfDate);
-      return;
-    }
-
+    // the server is part of this app, so the two always fit
     state = state.copyWith(versionStatus: VersionStatus.upToDate);
   }
 
   void handleReleaseInfo(ServerVersion serverVersion, ServerVersion? latestVersion) {
     // Update local server version
-    unawaited(_checkServerVersionMismatch(serverVersion, latestVersion: latestVersion));
+    _setVersion(serverVersion, latestVersion: latestVersion);
   }
 
   Future<void> getServerFeatures() async {

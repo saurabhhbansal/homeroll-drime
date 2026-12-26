@@ -23,7 +23,7 @@ import 'package:immich_mobile/repositories/upload.repository.dart';
 import 'package:logging/logging.dart';
 import 'package:openapi/api.dart';
 import 'package:path/path.dart' as p;
-import 'package:photo_manager/photo_manager.dart' show PMProgressHandler;
+import 'package:photo_manager/photo_manager.dart' show AssetEntity, LatLng, PMProgressHandler;
 
 /// Callbacks for upload progress and status updates
 class UploadCallbacks {
@@ -326,11 +326,18 @@ class ForegroundUploadService {
         return;
       }
 
+      final place = await _placeOf(entity);
       final fields = {
         'fileCreatedAt': asset.createdAt.toUtc().toIso8601String(),
         'fileModifiedAt': asset.updatedAt.toUtc().toIso8601String(),
         'isFavorite': asset.isFavorite.toString(),
         'duration': (asset.durationMs ?? 0).toString(),
+        'album': ?await _backupRepository.getAlbumFolder(asset.id),
+        'latitude': ?place?.latitude.toString(),
+        'longitude': ?place?.longitude.toString(),
+        'width': ?asset.width?.toString(),
+        'height': ?asset.height?.toString(),
+        'checksum': ?asset.checksum,
       };
 
       // Upload live photo video first if available
@@ -401,7 +408,8 @@ class ForegroundUploadService {
 
         callbacks.onError?.call(asset.localId!, result.errorMessage!);
 
-        if (result.errorMessage == "Quota has been exceeded!") {
+        // Drime is full, or it no longer knows this sign-in: the next file would fail as well
+        if (const [507, 401].contains(result.statusCode)) {
           shouldAbortUpload = true;
         }
       }
@@ -417,6 +425,17 @@ class ForegroundUploadService {
           _logger.severe(() => "ERROR deleting file: $error", stackTrace);
         }
       }
+    }
+  }
+
+  /// Android keeps the place in the file only. (0, 0) stands for none.
+  static Future<LatLng?> _placeOf(AssetEntity entity) async {
+    try {
+      final place = await entity.latlngAsync();
+      return place == null || (place.latitude == 0 && place.longitude == 0) ? null : place;
+    } catch (_) {
+      // not worth failing a backup for: the place is still in the file
+      return null;
     }
   }
 

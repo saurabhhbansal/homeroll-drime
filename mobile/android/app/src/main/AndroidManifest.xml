@@ -17,13 +17,11 @@
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
   <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
   <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-  <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
   <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
   <!-- Foreground service permission -->
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
   <application android:label="@string/app_name" android:name=".ImmichApp" android:usesCleartextTraffic="true"
     android:icon="@mipmap/ic_launcher" android:requestLegacyExternalStorage="true"
@@ -64,13 +62,13 @@
 
       <!--TODO:
       Add this filter if you want to handle shared images-->
-      <intent-filter android:label="Upload to Immich">
+      <intent-filter android:label="Save to Drime">
         <action android:name="android.intent.action.SEND" />
         <category android:name="android.intent.category.DEFAULT" />
         <data android:mimeType="image/*" />
       </intent-filter>
 
-      <intent-filter android:label="Upload to Immich">
+      <intent-filter android:label="Save to Drime">
         <action android:name="android.intent.action.SEND_MULTIPLE" />
         <category android:name="android.intent.category.DEFAULT" />
         <data android:mimeType="image/*" />
@@ -78,62 +76,40 @@
 
       <!--TODO:
       Add this filter if you want to handle shared videos-->
-      <intent-filter android:label="Upload to Immich">
+      <intent-filter android:label="Save to Drime">
         <action android:name="android.intent.action.SEND" />
         <category android:name="android.intent.category.DEFAULT" />
         <data android:mimeType="video/*" />
       </intent-filter>
-      <intent-filter android:label="Upload to Immich">
+      <intent-filter android:label="Save to Drime">
         <action android:name="android.intent.action.SEND_MULTIPLE" />
         <category android:name="android.intent.category.DEFAULT" />
         <data android:mimeType="video/*" />
       </intent-filter>
 
-      <!-- Allow Immich to act as an image viewer -->
-      <intent-filter android:label="View in Immich">
+      <!-- Allow Fotos to act as an image viewer -->
+      <intent-filter android:label="View in Fotos">
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <data android:scheme="content" android:mimeType="image/*" />
       </intent-filter>
 
-      <!-- Allow Immich to act as a video viewer -->
-      <intent-filter android:label="View in Immich">
+      <!-- Allow Fotos to act as a video viewer -->
+      <intent-filter android:label="View in Fotos">
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <data android:scheme="content" android:mimeType="video/*" />
       </intent-filter>
 
-      <!-- immich:// URL scheme handling -->
+      <!-- fotos:// links of the widgets -->
       <intent-filter>
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
-        <category android:name="android.intent.category.BROWSABLE" />
-        <data android:scheme="immich" />
-      </intent-filter>
-
-      <!-- my.immich.app deep link -->
-      <intent-filter android:autoVerify="true">
-        <action android:name="android.intent.action.VIEW" />
-        <category android:name="android.intent.category.DEFAULT" />
-        <category android:name="android.intent.category.BROWSABLE" />
-
-        <data android:scheme="https" />
-
-        <data
-          android:host="my.immich.app"
-          android:path="/" />
-        <data
-          android:host="my.immich.app"
-          android:pathPrefix="/albums/" />
-        <data
-          android:host="my.immich.app"
-          android:pathPrefix="/people/" />
-        <data
-          android:host="my.immich.app"
-          android:path="/memory" />
-        <data
-          android:host="my.immich.app"
-          android:pathPrefix="/photos/" />
+        <data android:scheme="fotos" android:host="home" />
+        <data android:scheme="fotos" android:host="asset" />
+        <data android:scheme="fotos" android:host="memory" />
+        <data android:scheme="fotos" android:host="album" />
+        <data android:scheme="fotos" android:host="people" />
       </intent-filter>
     </activity>
 
@@ -145,7 +121,7 @@
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
-        <data android:scheme="app.immich" android:pathPrefix="/oauth-callback" />
+        <data android:scheme="fotos" android:host="drime-connected" />
       </intent-filter>
     </activity>
     <!-- Don't delete the meta-data below.

@@ -39,15 +39,15 @@ final Map<String, Map<String, Object?>> openApiPatches = {
   'PublicConfigDto': {
     'map': PublicConfigMapDto(
       enabled: true,
-      lightStyle: 'https://tiles.immich.cloud/v1/style/light.json',
-      darkStyle: 'https://tiles.immich.cloud/v1/style/dark.json',
+      lightStyle: 'https://tiles.openfreemap.org/styles/liberty',
+      darkStyle: 'https://tiles.openfreemap.org/styles/dark',
     ).toJson(),
     'ffmpeg': PublicConfigFFmpegDto(realtime: PublicConfigFFmpegRealtimeDto(enabled: false)).toJson(),
     'passkey': {'enabled': false},
   },
   'ServerConfigDto': {
-    'mapLightStyleUrl': 'https://tiles.immich.cloud/v1/style/light.json',
-    'mapDarkStyleUrl': 'https://tiles.immich.cloud/v1/style/dark.json',
+    'mapLightStyleUrl': 'https://tiles.openfreemap.org/styles/liberty',
+    'mapDarkStyleUrl': 'https://tiles.openfreemap.org/styles/dark',
     'minFaces': 3,
   },
   'UserResponseDto': {'profileChangedAt': _now},

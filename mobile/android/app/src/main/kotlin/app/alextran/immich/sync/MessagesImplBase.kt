@@ -450,7 +450,7 @@ open class NativeSyncApiImplBase(context: Context) : ImmichPlugin(), ActivityAwa
 
   private suspend fun hashAsset(assetId: String): HashResult {
     return try {
-      val digest = MessageDigest.getInstance("SHA-1")
+      val digest = MessageDigest.getInstance("SHA-256")
       openOriginalStream(assetId).use { inputStream ->
         val buffer = ByteArray(HASH_BUFFER_SIZE)
         while (true) {

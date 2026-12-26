@@ -3,22 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
-import 'package:drift/drift.dart';
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:immich_mobile/data/db/main/database.dart';
-import 'package:immich_mobile/domain/models/store.model.dart';
-import 'package:immich_mobile/domain/services/store.service.dart';
-import 'package:immich_mobile/entities/store.entity.dart';
-import 'package:immich_mobile/infrastructure/repositories/store.repository.dart';
+import 'package:immich_mobile/drime/drime_service.dart';
 import 'package:immich_mobile/repositories/upload.repository.dart';
-import 'package:logging/logging.dart';
-import 'package:mocktail/mocktail.dart';
-
-class _MockHttpClient extends Mock implements http.Client {}
-
-class _FakeBaseRequest extends Fake implements http.BaseRequest {}
 
 // keeps the FileDownloader singleton off the disk and off the platform channels
 class _NoStorage extends Fake implements PersistentStorage {
@@ -27,119 +14,114 @@ class _NoStorage extends Fake implements PersistentStorage {
 }
 
 void main() {
-  late _MockHttpClient client;
+  late HttpServer server;
   late UploadRepository sut;
-  late File file;
+  late List<(String, Map<String, dynamic>)> asked;
+  late Future<void> Function(HttpResponse response) answer;
 
-  setUpAll(() async {
+  setUpAll(() {
     TestWidgetsFlutterBinding.ensureInitialized();
     FileDownloader(persistentStorage: _NoStorage());
-    final db = Drift(DatabaseConnection(NativeDatabase.memory(), closeStreamsSynchronously: true));
-    await StoreService.init(storeRepository: StoreRepository(db));
-    await Store.put(StoreKey.serverEndpoint, 'http://demo.immich.app/api');
-    registerFallbackValue(_FakeBaseRequest());
-    file = File('${Directory.systemTemp.createTempSync().path}/photo.jpg')..writeAsStringSync('bytes');
   });
 
-  setUp(() {
-    client = _MockHttpClient();
+  setUp(() async {
+    HttpOverrides.global = null;
+    asked = [];
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final body = jsonDecode(await utf8.decodeStream(request)) as Map<String, dynamic>;
+      asked.add((request.uri.path, body));
+      expect(request.headers.value('authorization'), 'Bearer secret');
+      if (request.uri.path.endsWith('/cancel')) {
+        request.response.write('{}');
+      } else {
+        await answer(request.response);
+      }
+      await request.response.close();
+    });
+    DrimeService.instance = DrimeService(Uri.parse('http://127.0.0.1:${server.port}'), 'secret');
     sut = UploadRepository();
   });
 
-  // consumes the body like a real client would, so a reused request would blow up on the second send
-  void stubSend(FutureOr<http.StreamedResponse> Function(int attempt) answer) {
-    var attempt = 0;
-    when(() => client.send(any())).thenAnswer((invocation) async {
-      final request = invocation.positionalArguments.single as http.BaseRequest;
-      await request.finalize().drain<void>();
-      return answer(++attempt);
-    });
-  }
+  tearDown(() => server.close(force: true));
 
-  http.StreamedResponse response(int status, String body) =>
-      http.StreamedResponse(Stream.value(utf8.encode(body)), status);
-
-  Future<UploadResult> upload() => sut.uploadFile(
-    file: file,
-    originalFileName: 'photo.jpg',
-    fields: const {'isFavorite': 'false'},
-    cancelToken: null,
+  Future<UploadResult> upload({Completer<void>? cancelToken, void Function(int, int)? onProgress}) => sut.uploadFile(
+    file: File('/photos/IMG_1.jpg'),
+    originalFileName: 'IMG_1.jpg',
+    fields: const {
+      'fileCreatedAt': '2026-07-04T09:30:00.000Z',
+      'album': 'Screenshots',
+      'latitude': '30.7',
+      'width': '4000',
+      'checksum': 'abc',
+    },
+    cancelToken: cancelToken,
+    onProgress: onProgress,
     logContext: 'a1',
-    httpClient: client,
   );
 
-  test('resends once when the first send dies before a response', () async {
-    stubSend((attempt) {
-      if (attempt == 1) {
-        throw http.ClientException('Broken pipe');
-      }
-      return response(201, '{"id":"remote-1"}');
-    });
+  test('hands over what Drime should know, and returns the ID', () async {
+    answer = (response) async => response.write('{}\n{"sent":5,"total":10}\n{"id":"remote-1"}\n');
+    final progress = <(int, int)>[];
 
-    final result = await upload();
+    final result = await upload(onProgress: (sent, total) => progress.add((sent, total)));
 
     expect(result.isSuccess, isTrue);
     expect(result.remoteAssetId, 'remote-1');
-    verify(() => client.send(any())).called(2);
+    expect(progress, [(5, 10)]);
+    final (path, body) = asked.single;
+    expect(path, '/api/drime/backup');
+    expect(body..remove('job'), {
+      'path': '/photos/IMG_1.jpg',
+      'name': 'IMG_1.jpg',
+      'album': 'Screenshots',
+      'taken': DateTime.utc(2026, 7, 4, 9, 30).millisecondsSinceEpoch,
+      'latitude': 30.7,
+      'longitude': null,
+      'width': 4000,
+      'height': null,
+      'checksum': 'abc',
+    });
   });
 
-  test('a second transport failure is an error, no third send', () async {
-    stubSend((_) => throw http.ClientException('Connection reset'));
+  test('says why Drime did not take it', () async {
+    answer = (response) async => response.write('{"error":"Your Drime storage is full.","status":507}\n');
+
+    final result = await upload();
+
+    expect(result.isSuccess, isFalse);
+    expect(result.statusCode, 507);
+    expect(result.errorMessage, 'Your Drime storage is full.');
+  });
+
+  test('an answer that breaks off is no success', () async {
+    answer = (response) async => response.write('{"sent":5,"total":10}\n');
 
     final result = await upload();
 
     expect(result.isSuccess, isFalse);
     expect(result.isCancelled, isFalse);
-    verify(() => client.send(any())).called(2);
   });
 
-  test('a cancelled upload is not resent', () async {
-    stubSend((_) => throw http.RequestAbortedException());
-
-    final result = await upload();
-
-    expect(result.isCancelled, isTrue);
-    verify(() => client.send(any())).called(1);
-  });
-
-  test('a cancel during the resend still counts as cancelled', () async {
-    stubSend((attempt) {
-      if (attempt == 1) {
-        throw http.ClientException('Broken pipe');
+  test('a cancel reaches the server', () async {
+    final cancel = Completer<void>();
+    answer = (response) async {
+      cancel.complete();
+      while (asked.length < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
       }
-      throw http.RequestAbortedException();
-    });
+      response.write('{"error":"Cancelled.","status":499}\n');
+    };
 
-    final result = await upload();
+    final result = await upload(cancelToken: cancel);
 
     expect(result.isCancelled, isTrue);
-    verify(() => client.send(any())).called(2);
+    expect(asked.last.$1, '/api/drime/backup/cancel');
+    expect(asked.last.$2['job'], asked.first.$2['job']);
   });
 
-  test('a server error response is not resent', () async {
-    stubSend((_) => response(500, '{"message":"boom"}'));
-
-    final result = await upload();
-
-    expect(result.statusCode, 500);
-    expect(result.errorMessage, 'boom');
-    verify(() => client.send(any())).called(1);
-  });
-
-  test('a transport failure is logged as the error, not in the message', () async {
-    final error = http.ClientException('Failed to connect to /203.0.113.9:2283');
-    stubSend((_) => throw error);
-    final level = Logger.root.level;
-    addTearDown(() => Logger.root.level = level);
-    Logger.root.level = Level.ALL;
-    final records = <LogRecord>[];
-    final subscription = sut.logger.onRecord.listen(records.add);
-
-    final result = await upload();
-    await subscription.cancel();
-
-    expect(records.map((r) => r.error), [error, error]);
-    expect(records.map((r) => r.message), everyElement(isNot(contains('203.0.113.9'))));
-    expect(result.error, error);
+  test('nothing is sent once cancelled', () async {
+    expect((await upload(cancelToken: Completer()..complete())).isCancelled, isTrue);
+    expect(asked, isEmpty);
   });
 }

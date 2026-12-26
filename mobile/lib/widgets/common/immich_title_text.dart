@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:immich_mobile/extensions/build_context_extensions.dart';
 
 class ImmichTitleText extends StatelessWidget {
   final double fontSize;
@@ -7,12 +6,15 @@ class ImmichTitleText extends StatelessWidget {
   const ImmichTitleText({super.key, this.fontSize = 48});
 
   @override
-  Widget build(BuildContext context) {
-    return Image(
-      image: AssetImage(context.isDarkTheme ? 'assets/immich-text-dark.png' : 'assets/immich-text-light.png'),
-      width: fontSize * 4,
-      filterQuality: FilterQuality.high,
-      color: context.primaryColor,
-    );
-  }
+  Widget build(BuildContext context) => Text(
+    'Fotos',
+    textAlign: TextAlign.center,
+    style: TextStyle(
+      fontSize: fontSize,
+      height: 1.2,
+      fontWeight: FontWeight.w500,
+      letterSpacing: -0.02 * fontSize,
+      color: Theme.of(context).colorScheme.onSurface,
+    ),
+  );
 }

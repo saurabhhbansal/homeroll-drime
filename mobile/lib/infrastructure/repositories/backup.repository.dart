@@ -118,6 +118,24 @@ class BackupRepository extends DatabaseAccessor<Drift> with $BackupRepositoryMix
     return query.map((localAsset) => localAsset.toDto()).get();
   }
 
+  /// The folder an item is filed under in Drime: that of its album. Photos of the camera lie directly in the phone's
+  /// folder, as the iPhone app does it with photos in no album. null: directly in the phone's folder.
+  Future<String?> getAlbumFolder(String assetId) async {
+    final query = _db.localAlbumEntity.select().join([
+      innerJoin(
+        _db.localAlbumAssetEntity,
+        _db.localAlbumAssetEntity.albumId.equalsExp(_db.localAlbumEntity.id),
+        useColumns: false,
+      ),
+    ])..where(_db.localAlbumAssetEntity.assetId.equals(assetId));
+    final names = await query.map((row) => row.readTable(_db.localAlbumEntity).name).get();
+    names.sort();
+    return names.where((name) => !cameraFolders.contains(name.toLowerCase())).firstOrNull;
+  }
+
+  /// "Recent" is no folder but everything (`isAll`)
+  static const cameraFolders = {'camera', '100andro', '100media', 'recent', 'recents'};
+
   Future<bool> markIfUnsupported(String assetId, String extension) async {
     // TODO: Move to a base backup service once the upload services are refactored
     final supported = SettingsRepository.instance.appConfig.supportedFileExtensions;

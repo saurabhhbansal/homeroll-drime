@@ -49,7 +49,7 @@ class BootstrapErrorWidget extends StatelessWidget {
       assetLoader: const CodegenLoader(),
       child: Builder(
         builder: (lCtx) => MaterialApp(
-          title: 'Immich',
+          title: 'Fotos',
           debugShowCheckedModeBanner: true,
           localizationsDelegates: [...lCtx.localizationDelegates, ...fallbackLocalizationDelegates],
           supportedLocales: lCtx.supportedLocales,
@@ -166,15 +166,10 @@ class _BottomPanelState extends State<_BottomPanel> {
           alignment: WrapAlignment.center,
           children: [
             _ActionLink(
-              icon: Icons.chat_bubble_outline,
-              label: context.t.discord,
-              onTap: () => launchUrl(Uri.parse('https://discord.immich.app/'), mode: LaunchMode.externalApplication),
-            ),
-            _ActionLink(
               icon: Icons.bug_report_outlined,
               label: context.t.profile_drawer_github,
               onTap: () => launchUrl(
-                Uri.parse('https://github.com/immich-app/immich/issues'),
+                Uri.parse('https://github.com/saurabhhbansal/fotos/issues'),
                 mode: LaunchMode.externalApplication,
               ),
             ),
@@ -413,7 +408,7 @@ class SplashScreenPageState extends ConsumerState<SplashScreenPage> {
   Widget build(BuildContext context) {
     return const Scaffold(
       body: Center(
-        child: Image(image: AssetImage('assets/immich-logo.png'), width: 80, filterQuality: FilterQuality.high),
+        child: Image(image: AssetImage('assets/fotos-logo.png'), width: 80, filterQuality: FilterQuality.high),
       ),
     );
   }

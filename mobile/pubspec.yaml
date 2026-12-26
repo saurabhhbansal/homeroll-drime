@@ -2,7 +2,7 @@ name: immich_mobile
 description: Immich - selfhosted backup media file on mobile phone
 
 publish_to: 'none'
-version: 4.0.0-rc.0+4000000
+version: 0.1.0-beta.1+1
 
 environment:
   sdk: '>=3.12.0 <4.0.0'
@@ -149,13 +149,11 @@ flutter:
         - asset: fonts/GoogleSansCode/GoogleSansCode-SemiBold.ttf
           weight: 600
 flutter_launcher_icons:
-  image_path_android: 'assets/immich-logo.png'
+  image_path_android: 'assets/fotos-logo.png'
   adaptive_icon_background: '#ffffff'
-  adaptive_icon_foreground: 'assets/immich-logo-android-adaptive-icon.png'
-  image_path_ios: 'assets/immich-logo-w-bg.png'
+  adaptive_icon_foreground: 'assets/fotos-logo-adaptive.png'
   android: 'ic_launcher'
   ios: false
-  remove_alpha_ios: true
 
 analyzer:
   exclude:

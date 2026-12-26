@@ -1,14 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:http/http.dart';
 import 'package:immich_mobile/constants/constants.dart';
-import 'package:immich_mobile/domain/models/store.model.dart';
-import 'package:immich_mobile/entities/store.entity.dart';
-import 'package:immich_mobile/infrastructure/repositories/network.repository.dart';
+import 'package:immich_mobile/drime/drime_api.dart';
+import 'package:immich_mobile/drime/drime_service.dart';
 import 'package:logging/logging.dart';
 
 final uploadRepositoryProvider = Provider((ref) => UploadRepository());
@@ -57,6 +54,8 @@ class UploadRepository {
     return FileDownloader().start();
   }
 
+  /// Hands a file of this phone to the backup in Drime (`DrimeLibrary.backUp`), which reads it itself. [fields] may also
+  /// say its album, place, size and SHA-256.
   Future<UploadResult> uploadFile({
     required File file,
     required String originalFileName,
@@ -64,99 +63,40 @@ class UploadRepository {
     required Completer<void>? cancelToken,
     void Function(int bytes, int totalBytes)? onProgress,
     required String logContext,
-    Client? httpClient,
   }) async {
-    final String savedEndpoint = Store.get(StoreKey.serverEndpoint);
-
-    ProgressMultipartRequest buildRequest() {
-      final request = ProgressMultipartRequest(
-        'POST',
-        Uri.parse('$savedEndpoint/assets'),
-        abortTrigger: cancelToken?.future,
-        onProgress: onProgress,
-      );
-      request.fields.addAll(fields);
-      request.files.add(MultipartFile("assetData", file.openRead(), file.lengthSync(), filename: originalFileName));
-      return request;
-    }
-
-    try {
-      final client = httpClient ?? NetworkRepository.client;
-      StreamedResponse response;
-      try {
-        response = await client.send(buildRequest());
-      } on RequestAbortedException {
-        rethrow;
-      } on ClientException catch (error) {
-        logger.warning("Upload $logContext failed before a response, resending once", error);
-        response = await client.send(buildRequest());
-      }
-
-      final responseBodyString = await response.stream.bytesToString();
-
-      if (![200, 201].contains(response.statusCode)) {
-        String? errorMessage;
-
-        if (response.statusCode == 413) {
-          errorMessage = 'Error(413) File is too large to upload';
-          return UploadResult.error(statusCode: response.statusCode, errorMessage: errorMessage);
-        }
-
-        try {
-          final error = jsonDecode(responseBodyString);
-          errorMessage = error['message'] ?? error['error'];
-        } catch (_) {
-          errorMessage = responseBodyString.isNotEmpty
-              ? responseBodyString
-              : 'Upload failed with status ${response.statusCode}';
-        }
-
-        return UploadResult.error(statusCode: response.statusCode, errorMessage: errorMessage);
-      }
-
-      try {
-        final responseBody = jsonDecode(responseBodyString);
-        return UploadResult.success(remoteAssetId: responseBody['id'] as String);
-      } catch (e) {
-        return UploadResult.error(errorMessage: 'Failed to parse server response');
-      }
-    } on RequestAbortedException {
-      logger.warning("Upload $logContext was cancelled");
+    if (cancelToken?.isCompleted ?? false) {
       return UploadResult.cancelled();
+    }
+    try {
+      final id = await DrimeService.instance.backUp(
+        {
+          'path': file.path,
+          'name': originalFileName,
+          'album': fields['album'],
+          'taken': DateTime.parse(fields['fileCreatedAt']!).millisecondsSinceEpoch,
+          for (final key in const ['latitude', 'longitude']) key: double.tryParse(fields[key] ?? ''),
+          for (final key in const ['width', 'height']) key: int.tryParse(fields[key] ?? ''),
+          'checksum': fields['checksum'],
+        },
+        progress: onProgress,
+        cancel: cancelToken?.future,
+      );
+      return UploadResult.success(remoteAssetId: id);
+    } on DrimeException catch (error) {
+      if (error.status == DrimeService.cancelled) {
+        logger.warning("Upload $logContext was cancelled");
+        return UploadResult.cancelled();
+      }
+      return UploadResult.error(statusCode: error.status, errorMessage: error.message);
     } catch (error, stackTrace) {
       logger.warning("Error uploading $logContext", error, stackTrace);
-      return UploadResult(isSuccess: false, isCancelled: false, errorMessage: error.toString(), error: error);
+      return UploadResult(
+        isSuccess: false,
+        isCancelled: false,
+        errorMessage: 'The backup was interrupted.',
+        error: error,
+      );
     }
-  }
-}
-
-class ProgressMultipartRequest extends MultipartRequest with Abortable {
-  ProgressMultipartRequest(super.method, super.url, {this.abortTrigger, this.onProgress});
-
-  @override
-  final Future<void>? abortTrigger;
-
-  final void Function(int bytes, int totalBytes)? onProgress;
-
-  @override
-  ByteStream finalize() {
-    final byteStream = super.finalize();
-    if (onProgress == null) {
-      return byteStream;
-    }
-
-    final total = contentLength;
-    var bytes = 0;
-    final stream = byteStream.transform(
-      StreamTransformer.fromHandlers(
-        handleData: (List<int> data, EventSink<List<int>> sink) {
-          bytes += data.length;
-          onProgress!(bytes, total);
-          sink.add(data);
-        },
-      ),
-    );
-    return ByteStream(stream);
   }
 }
 

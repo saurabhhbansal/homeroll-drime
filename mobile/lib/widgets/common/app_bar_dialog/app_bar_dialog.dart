@@ -20,6 +20,7 @@ import 'package:immich_mobile/widgets/common/app_bar_dialog/app_bar_profile_info
 import 'package:immich_mobile/widgets/common/app_bar_dialog/app_bar_server_info.dart';
 import 'package:immich_mobile/widgets/common/confirm_dialog.dart';
 import 'package:immich_mobile/widgets/common/immich_logo.dart';
+import 'package:immich_mobile/widgets/common/immich_title_text.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -53,15 +54,9 @@ class ImmichAppBarDialog extends HookConsumerWidget {
               onPressed: () => ContextHelper(context).pop(),
               icon: Icon(Icons.close, size: 20, color: context.colorScheme.onSurfaceVariant),
             ),
-            Align(
+            const Align(
               alignment: Alignment.center,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Image.asset(
-                  context.isDarkTheme ? 'assets/immich-text-dark.png' : 'assets/immich-text-light.png',
-                  height: 16,
-                ),
-              ),
+              child: Padding(padding: EdgeInsets.only(bottom: 4), child: ImmichTitleText(fontSize: 18)),
             ),
           ],
         ),
@@ -213,16 +208,18 @@ class ImmichAppBarDialog extends HookConsumerWidget {
             InkWell(
               onTap: () {
                 ContextHelper(context).pop();
-                unawaited(launchUrl(Uri.parse('https://docs.immich.app'), mode: LaunchMode.externalApplication));
+                unawaited(
+                  launchUrl(Uri.parse('https://fotos.saurabhbansal.dev/'), mode: LaunchMode.externalApplication),
+                );
               },
-              child: Text(context.t.documentation, style: context.textTheme.bodySmall),
+              child: Text('Website', style: context.textTheme.bodySmall),
             ),
             const SizedBox(width: 20, child: Text("•", textAlign: TextAlign.center)),
             InkWell(
               onTap: () {
                 ContextHelper(context).pop();
                 unawaited(
-                  launchUrl(Uri.parse('https://github.com/immich-app/immich'), mode: LaunchMode.externalApplication),
+                  launchUrl(Uri.parse('https://github.com/saurabhhbansal/fotos'), mode: LaunchMode.externalApplication),
                 );
               },
               child: Text(context.t.profile_drawer_github, style: context.textTheme.bodySmall),
@@ -242,7 +239,11 @@ class ImmichAppBarDialog extends HookConsumerWidget {
                     padding: EdgeInsetsGeometry.symmetric(vertical: 10),
                     child: ImmichLogo(size: 40),
                   ),
+                  applicationName: 'Fotos',
                   applicationVersion: packageInfo.version,
+                  applicationLegalese:
+                      'Made from Immich’s app (© Immich contributors), changed for Drime. '
+                      'Free software under the GNU Affero General Public License 3.0, without any warranty.',
                 );
               },
               child: Text(context.t.licenses, style: context.textTheme.bodySmall),

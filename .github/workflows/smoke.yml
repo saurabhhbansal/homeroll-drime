@@ -67,6 +67,7 @@ jobs:
           swiftc -parse-as-library App/Core/LogText.swift scripts/check-log.swift -o /tmp/check-log && /tmp/check-log
           swiftc -parse-as-library App/Core/AppVersion.swift scripts/check-version.swift -o /tmp/check-version && /tmp/check-version
           swiftc App/Drime/CatalogRules.swift scripts/check-catalog.swift -o /tmp/check-catalog && /tmp/check-catalog
+          swiftc -parse-as-library App/Drime/FileMarkRules.swift scripts/check-file-marks.swift -o /tmp/check-file-marks && /tmp/check-file-marks
           swiftc App/Drime/OAuthCore.swift App/Login/OAuthLoopback.swift Shared/ShareInbox.swift scripts/check-oauth.swift -o /tmp/check-oauth && /tmp/check-oauth
           swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/DialScale.swift scripts/check-editor.swift -o /tmp/check-editor && /tmp/check-editor
           swiftc App/Editor/EditState.swift App/Editor/CropMath.swift App/Editor/AIEdit.swift App/Editor/MagicBrush.swift scripts/check-ai.swift -o /tmp/check-ai && /tmp/check-ai

@@ -5,7 +5,7 @@ import Foundation
 enum CheckCatalog {
     typealias R = CatalogRules
     static func main() {
-        names(); moments(); copies(); motion(); clips(); counts(); duplicates()
+        names(); moments(); copies(); motion(); clips(); screenRecordings(); counts(); duplicates()
         print("Passed catalog checks")
     }
 
@@ -160,6 +160,13 @@ enum CheckCatalog {
         expect(!R.isLiveClip(head: none, tail: movie(2.9, [id]).prefix(30)), "cut off")
         let slice = (Data(count: 77) + movie(2.9, [id])).dropFirst(50)
         expect(R.isLiveClip(head: none, tail: slice), "part of a larger piece")
+    }
+
+    static func screenRecordings() {
+        for n in ["ScreenRecording_12-26-2026 10-15-30_1.MP4", "RPReplay_Final1700000000.mp4", "Screen Recording 2026-12-26 at 10.15.30.mov", "Bildschirmaufnahme 2026-12-26.mov"] {
+            expect(R.isScreenRecording(n), n)
+        }
+        for n in ["IMG_1234.MOV", "Screenshot 2026-12-26.png", "Bildschirmfoto.png", "my screen recording.mov", ""] { expect(!R.isScreenRecording(n), "not one: \(n)") }
     }
 
     static func counts() {

@@ -31,7 +31,7 @@ struct CatalogItem: Sendable {
     let entryID: Int64?
     let entryHash: String?
     let liveHash: String?
-    let tags: [String]
+    var tags: [String]
     /// Freed items: localIdentifier of their compressed copy in the Photos library (previews come from there)
     var standIn: String? = nil
     /// Further compressed copies of this photo in the Photos library (localIdentifiers): not items of their own
@@ -161,7 +161,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let ratios = ledger.extras.compactMapValues(\.ratio)
         let favorites = ledger.extras.compactMapValues(\.favorite)
         let hidden = Set(ledger.extras.compactMap { $0.value.hidden == true ? $0.key : nil })
-        let motion = ledger.extras.compactMapValues(\.motion)
+        let motion = ledger.extras.compactMapValues(\.motion), marks = FileMarks.shared.all
         let revision = ledger.revision, taken = ledger.takenAway
         let excluded = ExcludedAlbums.shared.ids
         let canRead = authorized
@@ -178,7 +178,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             let begun = Date()
             var built = await Task.detached(priority: .userInitiated) {
                 Self.build(canRead: canRead, full: full, records: records, cloud: cloud, names: names,
-                           ratios: ratios, favorites: favorites, hidden: hidden, motion: motion, excluded: excluded)
+                           ratios: ratios, favorites: favorites, hidden: hidden, motion: motion, excluded: excluded, marks: marks)
             }.value
             #if DEBUG && targetEnvironment(simulator)
             if AlbumSync.shared.isSample {
@@ -227,6 +227,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             self.version += 1
             self.readNames(built.unread)
             ClipCheck.shared.kick()
+            FileMarks.shared.kick()
         }
     }
 
@@ -437,6 +438,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         if s.contains(.videoTimelapse) { t.append("Zeitraffer") }
         if s.contains(.videoHighFrameRate) { t.append("Slo-Mo") }
         if s.contains(.videoCinematic) { t.append("Kino") }
+        if s.contains(.videoScreenRecording) { t.append("Bildschirmaufnahmen") }
         if a.burstIdentifier != nil { t.append("Serien") }
         let lid = a.localIdentifier
         if selfies.contains(lid) { t.append("Selfies") }
@@ -778,12 +780,13 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     // MARK: Build
 
     nonisolated static func build(canRead: Bool, full: Bool, records: [String: BackupRecord], cloud: [Int64: CloudItem], names: [String: String],
-                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>, motion: [String: Bool] = [:], excluded: Set<String> = []) -> Built {
+                                  ratios: [String: Double], favorites: [String: Bool], hidden: Set<String>, motion: [String: Bool] = [:], excluded: Set<String> = [], marks: [String: String] = [:]) -> Built {
         var b = Built()
         var links = CopyLinks(records)
         links.flagged = hidden
         func add(_ item: CatalogItem, _ ref: CatalogRules.Ref) {
             var it = item
+            it.tags += FileMarks.tags(marks[it.asset.id])
             it.copies = links.extra[ref] ?? []; it.twins = links.twins[ref] ?? []; it.copyEntries = links.copyEntries[ref] ?? []
             // freed items with a copy in Photos take its hidden flag (set below); other Drime items the app's own
             if !it.isLocal, it.standIn == nil { it.asset.isHidden = hidden.contains(it.asset.id) }
@@ -883,6 +886,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
                               durationMs: s.durationMs, livePhotoVideoId: s.live && r.liveEntryHash != nil ? "live-\(r.assetID)" : nil,
                               city: place?.city, country: place?.country, isHidden: (flags?.hidden ?? false) || hidden.contains(r.assetID))
             var t: [String] = s.screenshot ? [tagPrefix + "Bildschirmfotos"] : []
+            if s.isVideo, s.screenRecording == true || CatalogRules.isScreenRecording(s.filename) { t.append(tagPrefix + "Bildschirmaufnahmen") }
             if s.live && r.liveEntryHash != nil { t.append(tagPrefix + "Live Photos") }
             add(CatalogItem(asset: asset, source: .freed(r.localID), token: token(modified: r.modified), taken: s.date,
                             offset: s.offset, width: s.width, height: s.height, latitude: s.latitude, longitude: s.longitude,
@@ -937,6 +941,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             var t: [String] = []
             if liveVideo != nil { t.append(tagPrefix + "Live Photos") }
             if c.name.lowercased().hasPrefix("screenshot") || c.name.hasPrefix("Bildschirmfoto") { t.append(tagPrefix + "Bildschirmfotos") }
+            if c.isVideo, CatalogRules.isScreenRecording(c.name) { t.append(tagPrefix + "Bildschirmaufnahmen") }
             let item = CatalogItem(asset: asset, source: .cloud(c.entryID), token: "~c\(c.entryID)", taken: taken, offset: offset,
                             width: 0, height: 0, latitude: nil, longitude: nil, filename: c.name, size: c.size, mime: c.mime,
                             entryID: c.entryID, entryHash: c.hash, liveHash: liveVideo?.hash, tags: t)

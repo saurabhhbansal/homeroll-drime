@@ -16,6 +16,8 @@ struct ItemSnapshot: Codable, Sendable, Hashable {
     var filename: String
     var live: Bool
     var screenshot: Bool = false
+    /// nil: saved before this was noted; the name tells then (`CatalogRules.isScreenRecording`)
+    var screenRecording: Bool? = nil
     var albums: [String] = []
 }
 

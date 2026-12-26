@@ -410,7 +410,7 @@ Sections below that say "Backup & Offline" mean these pages.
 - **OpenRouter and Custom** (26 Dec 2026): `AIService.graded` = the app knows the models (Fast / High Quality); the other two have one model the owner picks (`AIOwn`, `AIModel`,
   UserDefaults `ai.openRouter.model`, `ai.custom.address`, `ai.custom.model`, Keychain `ai.key.openRouter`, `ai.key.custom`). OpenRouter has its own format (`/api/v1/images`), the marks go along as a second
   picture; `AIModel.openRouter` offers only models that take two pictures and know `AIRegion.common`. Custom is OpenAI's `/images/edits`. Servers disagree about the mask: OpenAI changes what is
-  see-through, LocalAI and stable-diffusion.cpp what is white, vLLM-Omni wants it as `mask_image`. `AIMask.both` is right for all of them, so its colours must never be multiplied with alpha. A server that refuses the
+  see-through, LocalAI and stable-diffusion.cpp what is white, vLLM-Omni wants it as `mask_image`. `AIMask.both` is right for all of them, so its colours must never be multiplied with alpha. Tried on a real stable-diffusion.cpp server (SD 1.5): with it the marks change, with OpenAI's mask everything but the marks. A server that refuses the
   extra fields is asked once more with only what OpenAI knows (`AIJob.plain`). An answer in another shape is refused (`AIJob.strict`).
 - The owner's server: `AIAddress` allows http only in their own network; a key belongs to the address it was saved with, both go together (`setServer`), and `AIEdit.mayGo` keeps requests on that host and port.
 - Model names are in `AIService.models` (newest first, an older one behind it); they get old. `HR_TEST_AI=sample` (DEBUG): the app answers itself, nothing is sent.

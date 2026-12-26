@@ -152,7 +152,7 @@ Future<void> main() async {
     check(
       'the library is listed',
       true,
-      '${items.length} items, ${items.where((i) => i.isVideo).length} videos, '
+      '${items.length} items, ${items.where((i) => i.isTrashed).length} of them in the trash, ${items.where((i) => i.isHidden).length} hidden, ${items.where((i) => i.isVideo).length} videos, '
           '${items.where((i) => i.motionId != null).length} with motion, '
           '${items.where((i) => i.entry.fileHash == null).length} without a hash, '
           '${items.where((i) => i.entry.thumbnail == null).length} without a small picture, '
@@ -211,6 +211,79 @@ Future<void> main() async {
       await thumbnail.drain<void>();
     }
     check('a small picture is served', status == 200, 'status $status');
+    // what the person changes: into the lists in Drime, and back as another phone reads them
+    final (one, two) = (first['id'], second['id']);
+    Future<int> change(String method, String path, [Object? body]) async {
+      final response = await call(method, path, body: body);
+      await response.drain<void>();
+      return response.statusCode;
+    }
+
+    await change('PATCH', '/assets', {
+      'ids': [one],
+      'isFavorite': true,
+      'description': 'Check',
+    });
+    await change('PATCH', '/assets', {
+      'ids': [two],
+      'visibility': 'locked',
+    });
+    await library.share();
+    final other = DrimeLibrary(
+      api,
+      device: 'Other phone',
+      directory: Directory('${directory.path}/other')..createSync(),
+      root: root,
+    );
+    await other.refresh();
+    DrimeItem? there(Object? id) => other.item(entryId(id));
+    check('a hidden photo is hidden on another phone', there(two)?.isHidden == true && there(one)?.isHidden == false);
+    check('a favourite and its caption arrive there', switch (there(one)) {
+      final item? =>
+        other.notes.photo(item.entry, 'favorite') == true && other.notes.photo(item.entry, 'description') == 'Check',
+      null => false,
+    });
+    check('a second change replaces the lists', await () async {
+      await change('PATCH', '/assets', {
+        'ids': [one],
+        'isFavorite': false,
+      });
+      await library.share();
+      final top = await api.findFolder(root, null);
+      final names = [
+        for (final entry in await api.children(top))
+          if (!entry.isFolder) entry.name,
+      ];
+      return names.where((name) => name.endsWith('.json')).length == 2;
+    }());
+
+    check(
+      'a photo goes to the trash',
+      await change('DELETE', '/assets', {
+            'ids': [one],
+          }) ==
+          204,
+    );
+    await other.refresh(force: true);
+    check('and is there for another phone', there(one)?.isTrashed == true);
+    check(
+      'it comes back',
+      await change('POST', '/trash/restore/assets', {
+            'ids': [one],
+          }) ==
+          200,
+    );
+    await other.refresh(force: true);
+    check('into its folder', there(one)?.isTrashed == false && there(one)?.folder == 'Check phone');
+    check('what is not in the trash is not deleted for good', await () async {
+      try {
+        await api.erase([library.entry(entryId(one))!]);
+        return false;
+      } on DrimeException catch (error) {
+        return error.status == 409;
+      }
+    }());
+    await other.close();
   } catch (error) {
     check('the run', false, _plain(error));
   } finally {

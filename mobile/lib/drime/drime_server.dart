@@ -1,17 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:immich_mobile/drime/drime_api.dart';
 import 'package:immich_mobile/drime/drime_library.dart';
 import 'package:immich_mobile/drime/drime_oauth.dart';
+import 'package:immich_mobile/drime/drime_records.dart';
+
+part 'drime_server_library.dart';
 
 /// Answers the calls the app makes to an Immich server from Drime, on 127.0.0.1 inside the app. The iPhone app does the
 /// same in `LocalServer.swift`.
 ///
 /// Every app on the phone can reach 127.0.0.1, so all calls but the first few in `_answer` need the [secret] that only
-/// this app knows. Nothing here deletes: such a call is refused, whoever makes it.
+/// this app knows. Photos leave Drime only through its trash.
 class DrimeServer {
   static const _json = 'application/json; charset=utf-8';
 
@@ -37,6 +41,15 @@ class DrimeServer {
   final Set<String> _cancelled = {};
   Timer? _telling;
 
+  /// Memories the person has looked at
+  final Map<String, String> _seen = {};
+
+  /// The PIN of the locked folder, salted and hashed, on this phone only
+  String? _pin;
+  bool _isUnlocked = false;
+  int _wrongPins = 0;
+  DateTime? _pinAgain;
+
   DrimeServer({
     required this.api,
     required this.library,
@@ -58,7 +71,9 @@ class DrimeServer {
     await _load();
     await library.load();
     _server = server;
-    library.changed = _tellChange;
+    library
+      ..changed = _tellChange
+      ..isReadOnly = _viewOnly;
     server.listen((request) => unawaited(_serve(request)));
   }
 
@@ -77,6 +92,8 @@ class DrimeServer {
       final json = jsonDecode(await _stateFile.readAsString()) as Map<String, dynamic>;
       _synced = (json['synced'] as Map?)?.cast<String, String>();
       _viewOnly = json['viewOnly'] == true;
+      _pin = json['pin'] as String?;
+      _seen.addAll((json['seen'] as Map? ?? const {}).cast<String, String>());
       if (json['account'] case final Map account) {
         _account = (id: account['id'] as int, email: account['email'] as String, name: account['name'] as String);
       }
@@ -92,6 +109,8 @@ class DrimeServer {
       jsonEncode({
         'synced': _synced,
         'viewOnly': _viewOnly,
+        'pin': _pin,
+        'seen': _seen,
         'account': account == null ? null : {'id': account.id, 'email': account.email, 'name': account.name},
       }),
       flush: true,
@@ -190,8 +209,19 @@ class DrimeServer {
     if (!_isAllowed(request)) {
       return _fail(request, HttpStatus.unauthorized, 'Not signed in.');
     }
-    if (request.method == 'DELETE' && path != '/api/sync/ack' || path.startsWith('/api/trash')) {
-      return _fail(request, HttpStatus.methodNotAllowed, 'This version of the app deletes nothing.');
+    final parts = path.split('/').skip(2).toList();
+    final isPhotoCall = const {
+      'assets',
+      'albums',
+      'stacks',
+      'trash',
+      'memories',
+      'view',
+      'search',
+    }.contains(parts.first);
+    final isReading = request.method == 'GET' || const {'memories', 'search'}.contains(parts.first);
+    if (_viewOnly && isPhotoCall && !isReading) {
+      return _fail(request, HttpStatus.forbidden, 'This phone only shows your Drime photos. It changes nothing.');
     }
     switch (call) {
       case 'GET /api/socket.io/':
@@ -209,6 +239,7 @@ class DrimeServer {
         return _reply(request, const <String, Object?>{});
       case 'POST /api/drime/mode':
         _viewOnly = (await _body(request))['viewOnly'] == true;
+        library.isReadOnly = _viewOnly;
         await _save();
         return _reply(request, {'viewOnly': _viewOnly});
       case 'POST /api/drime/state':
@@ -217,11 +248,18 @@ class DrimeServer {
         return _fail(request, HttpStatus.forbidden, 'This phone only shows your Drime photos. It backs nothing up.');
       case 'POST /api/drime/backup':
         return _backup(request);
+      case 'POST /api/drime/prove':
+        return _prove(request);
       case 'POST /api/drime/backup/cancel':
         _cancelled.add('${(await _body(request))['job']}');
         return _reply(request, const <String, Object?>{});
       case 'GET /api/server/features':
-        return _reply(request, {for (final feature in _features) feature: false});
+        return _reply(request, {
+          for (final feature in _features) feature: false,
+          'trash': true,
+          'search': true,
+          'map': true,
+        });
       case 'GET /api/server/config':
         return _reply(request, _config);
       case 'GET /api/server/storage':
@@ -236,9 +274,19 @@ class DrimeServer {
         return _reply(request, _userJson(await _me()));
       case 'GET /api/users':
       case 'GET /api/partners':
-      case 'GET /api/albums':
       case 'GET /api/memories':
         return _reply(request, const <Object>[]);
+      case 'GET /api/auth/status':
+        return _reply(request, {'isElevated': _isUnlocked, 'password': false, 'pinCode': _pin != null});
+      case 'POST /api/auth/pin-code':
+      case 'PUT /api/auth/pin-code':
+        return _setPin(request);
+      case 'POST /api/auth/session/unlock':
+        await _checkPin('${(await _body(request))['pinCode'] ?? ''}');
+        return _noContent(request);
+      case 'POST /api/auth/session/lock':
+        _isUnlocked = false;
+        return _noContent(request);
       case 'POST /api/sync/stream':
         return _sync(request);
       case 'POST /api/sync/ack':
@@ -248,15 +296,17 @@ class DrimeServer {
         await _save();
         return _noContent(request);
     }
-    final parts = path.split('/').skip(1).toList();
-    if (request.method == 'GET' && parts.length >= 4 && parts[1] == 'assets') {
-      final id = _entryId(parts[2]);
-      switch (parts.skip(3).join('/')) {
+    if (request.method == 'GET' && parts.length >= 3 && parts.first == 'assets') {
+      final id = _entryId(parts[1]);
+      switch (parts.skip(2).join('/')) {
         case 'thumbnail' when id != null:
           return _thumbnail(request, id);
         case 'original' || 'video/playback' when id != null:
           return _original(request, id);
       }
+    }
+    if (isPhotoCall && await _photoCall(request, request.method, parts)) {
+      return;
     }
     return _fail(request, HttpStatus.notImplemented, 'This is not part of the first version yet.');
   }
@@ -264,6 +314,47 @@ class DrimeServer {
   static Future<void> _noContent(HttpRequest request) {
     request.response.statusCode = HttpStatus.noContent;
     return request.response.close();
+  }
+
+  // The locked folder
+
+  static String _hashPin(String pin, String salt) {
+    var hash = utf8.encode('$salt$pin');
+    for (var i = 0; i < 20000; i++) {
+      hash = Uint8List.fromList(sha256.convert(hash).bytes);
+    }
+    return '$salt:${base64Encode(hash)}';
+  }
+
+  Future<void> _setPin(HttpRequest request) async {
+    final body = await _body(request);
+    if (_pin != null) {
+      await _checkPin('${body['pinCode'] ?? ''}');
+    }
+    final pin = '${body[_pin == null ? 'pinCode' : 'newPinCode'] ?? ''}';
+    if (!RegExp(r'^\d{6}$').hasMatch(pin)) {
+      return _fail(request, HttpStatus.badRequest, 'The PIN has six digits.');
+    }
+    _pin = _hashPin(pin, DrimeOAuth.random(12));
+    await _save();
+    return _noContent(request);
+  }
+
+  /// Opens the locked folder. After five wrong PINs each further try has to wait.
+  Future<void> _checkPin(String pin) async {
+    final again = _pinAgain;
+    if (again != null && DateTime.now().isBefore(again)) {
+      throw const DrimeException(429, 'Too many wrong PINs. Please wait a moment.');
+    }
+    final right = _pin;
+    if (right == null || !DrimeOAuth.same(_hashPin(pin, right.split(':').first), right)) {
+      _wrongPins++;
+      _pinAgain = _wrongPins < 5 ? null : DateTime.now().add(const Duration(seconds: 30));
+      throw const DrimeException(400, 'Wrong PIN.');
+    }
+    _wrongPins = 0;
+    _pinAgain = null;
+    _isUnlocked = true;
   }
 
   // News
@@ -434,11 +525,17 @@ class DrimeServer {
 
   /// Signs this phone out. The authorization stays at Drime: ending it there would end it on every device of the account.
   Future<void> _forget() async {
+    // what was changed here a moment ago
+    await library.share().timeout(const Duration(seconds: 5), onTimeout: () {}).catchError((_) {});
     await api.tokens.replace(null);
     _synced = null;
     _offered.clear();
     _account = null;
     _viewOnly = false;
+    library.isReadOnly = false;
+    _pin = null;
+    _isUnlocked = false;
+    _seen.clear();
     await library.clear();
     await _save();
   }
@@ -507,17 +604,14 @@ class DrimeServer {
     'email',
     'facialRecognition',
     'importFaces',
-    'map',
     'oauth',
     'oauthAutoLaunch',
     'ocr',
     'passwordLogin',
     'realtimeTranscoding',
     'reverseGeocoding',
-    'search',
     'sidecar',
     'smartSearch',
-    'trash',
   ];
 
   static const _config = {
@@ -584,7 +678,7 @@ class DrimeServer {
     line('SyncAckV1', const {}, 'SyncAckV1|');
     final waiting = Timer.periodic(heartbeat, (_) => line('SyncAckV1', const {}, 'SyncAckV1|'));
     try {
-      await library.refresh();
+      await library.ready();
     } finally {
       waiting.cancel();
     }
@@ -604,22 +698,86 @@ class DrimeServer {
     line('UserV1', person, 'UserV1|');
 
     final now = <String, String>{};
-    final changed = <DrimeItem>[];
+    final changed = <(DrimeItem, Map<String, Object?>, Map<String, Object?>)>[];
+    final stackOf = _stackOf();
+    final present = <String>{};
     for (final item in library.items) {
-      final id = assetId(item.entry.id);
-      now[id] = _fingerprint(item);
+      // a hidden photo in the trash is not shown anywhere: the trash is open to everybody who holds the phone
+      if (item.isTrashed && item.isHidden) {
+        continue;
+      }
+      final asset = _asset(item, owner, stackOf);
+      final exif = _exif(item);
+      final id = asset['id']! as String;
+      present.add(id);
+      now[id] = _fingerprint([asset, exif]);
       if (synced[id] != now[id]) {
-        changed.add(item);
+        changed.add((item, asset, exif));
+      }
+    }
+
+    // everything else hangs on the photos: sent after them, and taken away before them
+    final rest = <(String, Map<String, Object?>)>[];
+    void add(String key, String type, Map<String, Object?> data) {
+      now[key] = _fingerprint(data);
+      if (synced[key] != now[key]) {
+        rest.add((type, data));
+      }
+    }
+
+    for (final stack in _notes.sets(DrimeNotes.stacks)) {
+      final photos = _in(stack);
+      if (photos.isNotEmpty) {
+        add('stack ${stack.id}', 'StackV1', {
+          'id': stack.id,
+          'ownerId': owner,
+          'createdAt': stack.created.toIso8601String(),
+          'updatedAt': stack.changed.toIso8601String(),
+          'primaryAssetId': assetId(_cover(stack, photos)!.entry.id),
+        });
+      }
+    }
+    for (final album in _notes.sets(DrimeNotes.albums)) {
+      final photos = _in(album);
+      final id = album.id;
+      add('album $id', 'AlbumV3', _album(album, photos));
+      add('owner $id', 'AlbumUserV1', {'albumId': id, 'userId': owner, 'role': 'owner'});
+      for (final item in photos) {
+        final asset = assetId(item.entry.id);
+        add('in $id $asset', 'AlbumToAssetV1', {'albumId': id, 'assetId': asset});
+      }
+    }
+    for (final MapEntry(key: id, value: memory) in _memories(owner).entries) {
+      add('memory $id', 'MemoryV2', memory.json);
+      for (final asset in memory.photos) {
+        add('of $id $asset', 'MemoryToAssetV2', {'memoryId': id, 'assetId': asset});
+      }
+    }
+
+    final gone = synced.keys.where((key) => !now.containsKey(key)).map((key) => key.split(' ')).toList();
+    for (final parts in gone.where((parts) => parts.length > 1)) {
+      switch (parts) {
+        case ['in', final album, final asset] when now.containsKey('album $album'):
+          line('AlbumToAssetDeleteV1', {'albumId': album, 'assetId': asset}, 'AlbumToAssetDeleteV1|');
+        case ['of', final memory, final asset] when now.containsKey('memory $memory'):
+          line('MemoryToAssetDeleteV1', {'memoryId': memory, 'assetId': asset}, 'MemoryToAssetDeleteV1|');
+        case ['album', final album]:
+          line('AlbumDeleteV1', {'albumId': album}, 'AlbumDeleteV1|');
+        case ['memory', final memory]:
+          line('MemoryDeleteV1', {'memoryId': memory}, 'MemoryDeleteV1|');
+        case ['stack', final stack]:
+          line('StackDeleteV1', {'stackId': stack}, 'StackDeleteV1|');
       }
     }
     // first what is gone: a new file may have the content, and so the checksum, of one that went
-    for (final id in synced.keys) {
-      if (!now.containsKey(id)) {
-        line('AssetDeleteV1', {'assetId': id}, 'AssetDeleteV1|');
-      }
+    for (final [id] in gone.where((parts) => parts.length == 1)) {
+      line('AssetDeleteV1', {'assetId': id}, 'AssetDeleteV1|');
     }
-    await _inPortions(response, changed, (item) => line('AssetV2', _asset(item, owner), 'AssetV2|'));
-    await _inPortions(response, changed, (item) => line('AssetExifV1', _exif(item), 'AssetExifV1|'));
+    // in the same way one that went to the trash gives its checksum back before another file takes it
+    changed.sort((a, b) => (a.$1.isTrashed ? 0 : 1).compareTo(b.$1.isTrashed ? 0 : 1));
+    await _inPortions(response, changed, (item) => line('AssetV2', item.$2, 'AssetV2|'));
+    await _inPortions(response, changed, (item) => line('AssetExifV1', item.$3, 'AssetExifV1|'));
+    await _inPortions(response, rest, (item) => line(item.$1, item.$2, '${item.$1}|'));
 
     final stream = '${DateTime.now().microsecondsSinceEpoch}-${_streams++}';
     _offered[stream] = now;
@@ -627,7 +785,7 @@ class DrimeServer {
     await response.close();
   }
 
-  static Future<void> _inPortions(HttpResponse response, List<DrimeItem> items, void Function(DrimeItem) write) async {
+  static Future<void> _inPortions<T>(HttpResponse response, List<T> items, void Function(T) write) async {
     for (final (index, item) in items.indexed) {
       write(item);
       if (index % 500 == 499) {
@@ -653,91 +811,25 @@ class DrimeServer {
     return _noContent(request);
   }
 
-  static String _fingerprint(DrimeItem item) => [
-    item.checksum,
-    item.taken.millisecondsSinceEpoch,
-    item.entry.size,
-    item.motionId,
-    item.isMotion,
-    item.entry.name,
-  ].join('|');
-
-  static Map<String, Object?> _asset(DrimeItem item, String owner) {
-    final taken = item.taken.toUtc();
-    final local = taken.toLocal();
-    return {
-      'id': assetId(item.entry.id),
-      'ownerId': owner,
-      'checksum': item.checksum,
-      'originalFileName': item.entry.name,
-      'type': item.isVideo ? 'VIDEO' : 'IMAGE',
-      'createdAt': (item.entry.createdAt ?? taken).toIso8601String(),
-      'fileCreatedAt': taken.toIso8601String(),
-      'fileModifiedAt': (item.entry.lastModified ?? taken).toIso8601String(),
-      // the time on the clock where the phone is, written as if it were UTC
-      'localDateTime': DateTime.utc(
-        local.year,
-        local.month,
-        local.day,
-        local.hour,
-        local.minute,
-        local.second,
-        local.millisecond,
-      ).toIso8601String(),
-      'deletedAt': null,
-      'duration': null,
-      'height': null,
-      'width': null,
-      'isEdited': false,
-      'isFavorite': false,
-      'libraryId': null,
-      'livePhotoVideoId': item.motionId == null ? null : assetId(item.motionId!),
-      'stackId': null,
-      'thumbhash': null,
-      'visibility': item.isMotion ? 'hidden' : 'timeline',
-    };
-  }
-
-  static Map<String, Object?> _exif(DrimeItem item) => {
-    for (final key in _exifFields) key: null,
-    'assetId': assetId(item.entry.id),
-    'dateTimeOriginal': item.taken.toUtc().toIso8601String(),
-    'modifyDate': item.entry.lastModified?.toIso8601String(),
-    'fileSizeInByte': item.entry.size,
-  };
-
-  static const _exifFields = [
-    'city',
-    'country',
-    'description',
-    'exifImageHeight',
-    'exifImageWidth',
-    'exposureTime',
-    'fNumber',
-    'focalLength',
-    'fps',
-    'iso',
-    'latitude',
-    'lensModel',
-    'longitude',
-    'make',
-    'model',
-    'orientation',
-    'profileDescription',
-    'projectionType',
-    'rating',
-    'state',
-    'timeZone',
-  ];
+  static String _fingerprint(Object data) =>
+      base64Encode(sha256.convert(utf8.encode(jsonEncode(data))).bytes.sublist(0, 12));
 
   // Pictures
 
+  DrimeEntry _visible(int id) {
+    final item = library.item(id);
+    if (item == null) {
+      throw const DrimeException(404, 'Not in the library.');
+    }
+    if (item.isHidden && !_isUnlocked) {
+      throw const DrimeException(401, 'The locked folder is locked.');
+    }
+    return item.entry;
+  }
+
   /// Drime's own small picture; for a large view, or where Drime made none, the original (pictures only).
   Future<void> _thumbnail(HttpRequest request, int id) async {
-    final entry = library.entry(id);
-    if (entry == null) {
-      return _fail(request, HttpStatus.notFound, 'Not in the library.');
-    }
+    final entry = _visible(id);
     final large = request.uri.queryParameters['size'] != 'thumbnail';
     if (large && !DrimeMedia.isVideo(entry)) {
       return _original(request, id);
@@ -763,10 +855,7 @@ class DrimeServer {
   }
 
   Future<void> _original(HttpRequest request, int id) async {
-    final entry = library.entry(id);
-    if (entry == null) {
-      return _fail(request, HttpStatus.notFound, 'Not in the library.');
-    }
+    final entry = _visible(id);
     final reply = await api.download(entry.hash, range: request.headers.value(HttpHeaders.rangeHeader));
     // Drime calls everything application/octet-stream
     return _pass(request, reply, cache: true, type: entry.mime ?? DrimeMedia.mime(entry.name));
@@ -794,6 +883,38 @@ class DrimeServer {
   }
 
   // Backup
+
+  /// Which files on this phone Drime holds byte for byte: `files` maps the app's photos to paths. The answer is a line per
+  /// file, `id` and `proven`. Whatever fails counts as not proven.
+  Future<void> _prove(HttpRequest request) async {
+    final files = ((await _body(request))['files'] as Map? ?? const {}).cast<String, String>().entries.toList();
+    final response = request.response
+      ..statusCode = HttpStatus.ok
+      ..bufferOutput = false
+      ..headers.set(HttpHeaders.contentTypeHeader, 'application/jsonlines+json');
+    final waiting = Timer.periodic(heartbeat, (_) => response.write('{}\n'));
+    var next = 0;
+    Future<void> worker() async {
+      while (next < files.length) {
+        final MapEntry(key: id, value: path) = files[next++];
+        var proven = false;
+        try {
+          final entry = _entryId(id);
+          proven = entry != null && await library.proves(entry, File(path));
+        } on Exception {
+          proven = false;
+        }
+        response.write('${jsonEncode({'id': id, 'proven': proven})}\n');
+      }
+    }
+
+    try {
+      await Future.wait([for (var i = 0; i < 4; i++) worker()]);
+    } finally {
+      waiting.cancel();
+    }
+    await response.close();
+  }
 
   /// One file of this phone, by its path. The answer is a line per step: `sent` and `total`, at the end `id` or `error`.
   Future<void> _backup(HttpRequest request) async {

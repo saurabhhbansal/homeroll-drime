@@ -16,7 +16,7 @@ The app is [Immich's](https://github.com/immich-app/immich) mobile app (at `18a4
 
 ## Build it
 
-Flutter 3.47.9, Java 21, Android SDK 36 with NDK 28.2.13676358, Rust and Node (see `mise.toml`).
+Flutter 3.47.9, Java 21, Android SDK 36 with NDK 28.2.13676358, Rust, NASM and Node (see `mise.toml`).
 
 ```sh
 scripts/codegen.sh

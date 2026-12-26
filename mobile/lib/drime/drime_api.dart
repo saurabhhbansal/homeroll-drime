@@ -23,6 +23,9 @@ class DrimeEntry {
   final DateTime? capturedAt;
   final DateTime? lastModified;
   final DateTime? createdAt;
+
+  /// When it went to the trash, as far as known
+  final DateTime? deletedAt;
   final String? thumbnail;
 
   const DrimeEntry({
@@ -37,6 +40,7 @@ class DrimeEntry {
     this.capturedAt,
     this.lastModified,
     this.createdAt,
+    this.deletedAt,
     this.thumbnail,
   });
 
@@ -73,9 +77,13 @@ class DrimeEntry {
       capturedAt: _date(json['captured_at']),
       lastModified: _millis(json['client_last_modified']),
       createdAt: _date(json['created_at']),
+      deletedAt: _date(json['deleted_at']),
       thumbnail: _string(json['thumbnail_url']),
     );
   }
+
+  /// The same file with something else known about it
+  DrimeEntry copyWith(Map<String, Object?> json) => DrimeEntry.fromJson({...toJson(), ...json});
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -89,6 +97,7 @@ class DrimeEntry {
     'captured_at': capturedAt?.toIso8601String(),
     'client_last_modified': lastModified?.millisecondsSinceEpoch,
     'created_at': createdAt?.toIso8601String(),
+    'deleted_at': deletedAt?.toIso8601String(),
     'thumbnail_url': thumbnail,
   };
 }
@@ -149,7 +158,7 @@ typedef DrimeUpload = ({
 });
 
 /// Drime Cloud REST API (https://docs.drime.cloud), personal workspace 0 only. The same calls as the iPhone app
-/// (`App/Drime/DrimeAPI.swift`), without a single one that deletes.
+/// (`App/Drime/DrimeAPI.swift`).
 class DrimeApi {
   /// Files from 5 MB use multipart uploads, smaller ones a single request.
   static const multipartCutoff = 5 * 1024 * 1024;
@@ -374,10 +383,36 @@ class DrimeApi {
     return found.values.toList()..sort((a, b) => a.id.compareTo(b.id));
   }
 
-  Future<Set<int>> trashed() async {
-    final ids = <int>{};
-    await _pages({'perPage': '250', 'deletedOnly': 'true'}, (entry) => ids.add(entry.id));
-    return ids;
+  /// Everything in the trash of the personal workspace, also what never was in "Camera uploads"
+  Future<Map<int, DrimeEntry>> trashed() async {
+    final found = <int, DrimeEntry>{};
+    await _pages({'perPage': '250', 'deletedOnly': 'true'}, (entry) => found[entry.id] = entry);
+    return found;
+  }
+
+  /// To Drime's trash, from where they can be restored
+  Future<void> trash(Iterable<int> ids) => _change('file-entries/delete', ids, const {'deleteForever': false});
+
+  Future<void> restore(Iterable<int> ids) => _change('file-entries/restore', ids, const {});
+
+  /// For good. Only exactly these [files], and only while they lie in the trash. Never sent twice: after an unclear answer
+  /// the person decides again.
+  Future<void> erase(List<DrimeEntry> files) async {
+    final trash = await trashed();
+    if (files.any((file) => file.isFolder || file.hash.isEmpty || trash[file.id]?.hash != file.hash)) {
+      throw const DrimeException(409, 'Drime’s trash has changed. Please look again.');
+    }
+    await _change('file-entries/delete', files.map((file) => file.id), const {'deleteForever': true}, retries: 0);
+  }
+
+  Future<void> _change(String path, Iterable<int> ids, Map<String, Object?> how, {int retries = 4}) async {
+    if (ids.isEmpty) {
+      return;
+    }
+    final reply = await json('POST', path, body: {'entryIds': ids.toList(), ...how}, retries: retries);
+    if (reply['status'] != 'success') {
+      throw const DrimeException.unexpected();
+    }
   }
 
   Future<void> _pages(Map<String, String> query, void Function(DrimeEntry entry) each) async {

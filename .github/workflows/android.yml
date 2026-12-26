@@ -29,6 +29,7 @@ jobs:
           persist-credentials: false
       - name: Tools
         run: |
+          sudo apt-get install -y -qq nasm >/dev/null
           git clone -q --depth 1 -b "$FLUTTER_VERSION" https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"

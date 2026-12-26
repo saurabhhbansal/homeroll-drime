@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:immich_mobile/drime/drime_api.dart';
+import 'package:immich_mobile/drime/drime_records.dart';
 
 /// Which kind of file a name stands for, and its type for Drime
 abstract final class DrimeMedia {
@@ -50,57 +51,6 @@ abstract final class DrimeMedia {
       (entry.mime?.startsWith('video/') ?? false);
 }
 
-/// The list of photos hidden in the iPhone app, as it lies in "Camera uploads" (`HiddenSync.swift`). It is only read
-/// here. For each file the later change counts; at the same time, or in doubt, the photo stays hidden.
-class DrimeHiddenList {
-  static const name = 'drime-photos-hidden.json';
-
-  final Map<int, ({bool hidden, double at})> _entries = {};
-  final Map<String, ({bool hidden, double at})> _hashes = {};
-
-  DrimeHiddenList(List<({Map<String, dynamic> json, double written})> copies) {
-    var newest = 0.0;
-    for (final copy in copies) {
-      final marks = copy.json['marks'];
-      if (marks is! List) {
-        continue;
-      }
-      newest = max(newest, copy.written);
-      for (final mark in marks.whereType<Map>()) {
-        final flag = (hidden: mark['h'] != false, at: (mark['t'] as num?)?.toDouble() ?? 0);
-        _later(_entries, (mark['e'] as num).toInt(), flag);
-        if (mark['s'] case final String hash when hash.isNotEmpty) {
-          _later(_hashes, hash.toLowerCase(), flag);
-        }
-      }
-    }
-    // a list of version 1 is whole by itself: only the newest counts, and only when it is newer than those of version 2
-    final old = copies.where((copy) => copy.json['marks'] is! List).toList()
-      ..sort((a, b) => b.written.compareTo(a.written));
-    if (old.isEmpty || old.first.written <= newest) {
-      return;
-    }
-    final flag = (hidden: true, at: old.first.written);
-    for (final id in (old.first.json['entries'] as List? ?? const []).whereType<num>()) {
-      _later(_entries, id.toInt(), flag);
-    }
-    for (final hash in (old.first.json['hashes'] as List? ?? const []).whereType<String>()) {
-      _later(_hashes, hash.toLowerCase(), flag);
-    }
-  }
-
-  static bool isList(String file) => file == name || file == '.$name';
-
-  static void _later<K>(Map<K, ({bool hidden, double at})> map, K key, ({bool hidden, double at}) flag) {
-    final known = map[key];
-    if (known == null || flag.at > known.at || (flag.at == known.at && flag.hidden)) {
-      map[key] = flag;
-    }
-  }
-
-  bool hides(DrimeEntry entry) => (_entries[entry.id] ?? _hashes[entry.fileHash])?.hidden ?? false;
-}
-
 class DrimeItem {
   final DrimeEntry entry;
 
@@ -112,6 +62,9 @@ class DrimeItem {
   final bool isMotion;
   final int? motionId;
 
+  final bool isHidden;
+  final bool isTrashed;
+
   /// Base64 of the SHA-256, the form in which the app compares it with the files on this phone. Unique in the library.
   final String checksum;
 
@@ -121,37 +74,45 @@ class DrimeItem {
     required this.isVideo,
     required this.isMotion,
     required this.motionId,
+    required this.isHidden,
+    required this.isTrashed,
     required this.checksum,
   });
 
   DateTime get taken =>
       entry.capturedAt ?? entry.lastModified ?? entry.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
-  static List<DrimeItem> build(Iterable<(DrimeEntry, String?)> files, DrimeHiddenList hidden) {
-    String key(DrimeEntry entry) {
+  /// [files] and [trash]: what is in the library and what of it is in Drime's trash, each with its folder
+  static List<DrimeItem> build(
+    Iterable<(DrimeEntry, String?)> files,
+    Iterable<(DrimeEntry, String?)> trash,
+    DrimeHidden hidden,
+  ) {
+    final all = [
+      for (final (entry, folder) in files) (entry, folder, false),
+      for (final (entry, folder) in trash) (entry, folder, true),
+    ]..sort((a, b) => a.$1.id.compareTo(b.$1.id));
+    String key((DrimeEntry, String?, bool) file) {
+      final (entry, _, trashed) = file;
       final dot = entry.name.lastIndexOf('.');
-      return '${entry.parentId}|${(dot <= 0 ? entry.name : entry.name.substring(0, dot)).toLowerCase()}';
+      return '$trashed|${entry.parentId}|${(dot <= 0 ? entry.name : entry.name.substring(0, dot)).toLowerCase()}';
     }
 
-    final sorted = files.toList()..sort((a, b) => a.$1.id.compareTo(b.$1.id));
     final hiddenKeys = {
-      for (final (entry, _) in sorted)
-        if (hidden.hides(entry)) key(entry),
+      for (final file in all)
+        if (hidden.hides(file.$1)) key(file),
     };
-    final shown = sorted
-        .where((file) => !hidden.hides(file.$1) && !(DrimeMedia.isVideo(file.$1) && hiddenKeys.contains(key(file.$1))))
-        .toList();
-
     final motions = <String, DrimeEntry>{};
-    for (final (entry, _) in shown) {
-      if (DrimeApi.extension(entry.name) == 'mov') {
-        motions.putIfAbsent(key(entry), () => entry);
+    for (final file in all) {
+      if (DrimeApi.extension(file.$1.name) == 'mov') {
+        motions.putIfAbsent(key(file), () => file.$1);
       }
     }
     final motionOf = <int, int>{};
     final used = <int>{};
-    for (final (entry, _) in shown) {
-      final motion = DrimeMedia.isVideo(entry) ? null : motions[key(entry)];
+    for (final file in all) {
+      final entry = file.$1;
+      final motion = DrimeMedia.isVideo(entry) ? null : motions[key(file)];
       if (motion != null && _sameMoment(entry, motion) && used.add(motion.id)) {
         motionOf[entry.id] = motion.id;
       }
@@ -159,17 +120,23 @@ class DrimeItem {
 
     final checksums = <String>{};
     return [
-      for (final (entry, folder) in shown)
-        DrimeItem(
-          entry: entry,
-          folder: folder,
-          isVideo: DrimeMedia.isVideo(entry),
-          isMotion: used.contains(entry.id),
-          motionId: motionOf[entry.id],
-          checksum: _checksum(entry, checksums),
-        ),
+      for (final file in all)
+        if (file.$1 case final entry)
+          DrimeItem(
+            entry: entry,
+            folder: file.$2,
+            isVideo: DrimeMedia.isVideo(entry),
+            isMotion: used.contains(entry.id),
+            motionId: motionOf[entry.id],
+            isHidden: hidden.hides(entry) || DrimeMedia.isVideo(entry) && hiddenKeys.contains(key(file)),
+            isTrashed: file.$3,
+            // a file in the trash is no backup: the same photo on this phone is shown, and backed up again
+            checksum: file.$3 ? _own(entry) : _checksum(entry, checksums),
+          ),
     ];
   }
+
+  static String _own(DrimeEntry entry) => 'drime:${entry.id}';
 
   static bool _sameMoment(DrimeEntry a, DrimeEntry b) {
     final x = a.capturedAt ?? a.lastModified;
@@ -186,7 +153,7 @@ class DrimeItem {
         return checksum;
       }
     }
-    return 'drime:${entry.id}';
+    return _own(entry);
   }
 
   static String toBase64(String hex) =>
@@ -218,21 +185,36 @@ class DrimeLibrary {
   final DrimeApi api;
   final String device;
   final File _cache;
+  final File _kept;
   final DateTime Function() _now;
 
   /// Told when photos came, went or changed
   void Function()? changed;
 
+  /// Called when what the app keeps in Drime can't be sent there now; it is tried again with the next listing.
+  void Function(Object error)? unsent;
+
+  /// This phone only looks: nothing the app keeps is written to Drime.
+  bool isReadOnly = false;
+
   final Map<int, (DrimeEntry, String?)> _files = {};
+  final Map<int, (DrimeEntry, String?)> _trash = {};
+
+  /// Moved to the trash (true) or out of it (false) while a listing was on its way, which may not know that yet
+  final Map<int, (DrimeEntry, String?, bool?)> _moved = {};
   List<DrimeItem>? _items;
-  DrimeHiddenList _hidden = DrimeHiddenList(const []);
-  List<Object?> _hiddenCopies = const [];
+  Map<int, DrimeItem>? _byId;
+  DrimeHidden hidden = DrimeHidden();
+  DrimeNotes notes = DrimeNotes();
   DateTime? _listed;
   Future<void>? _listing;
+  Completer<void>? _readable;
   Timer? _saving;
+  Timer? _sharing;
+  Future<void> _keeping = Future.value();
   final Map<String, Future<({DrimeEntry entry, Set<String> names})>> _folders = {};
   final Map<String, Future<DrimeEntry>> _sending = {};
-  ({DateTime at, Set<int> ids})? _trash;
+  ({DateTime at, Set<int> ids})? _trashed;
 
   DrimeLibrary(
     this.api, {
@@ -241,57 +223,70 @@ class DrimeLibrary {
     this.root = 'Camera uploads',
     DateTime Function()? now,
   }) : _cache = File('${directory.path}/library.json'),
+       _kept = File('${directory.path}/kept.json'),
        _now = now ?? DateTime.now;
 
-  List<DrimeItem> get items => _items ??= DrimeItem.build(_files.values, _hidden);
+  List<DrimeItem> get items => _items ??= DrimeItem.build(_files.values, _trash.values, hidden);
 
-  DrimeEntry? entry(int id) => _files[id]?.$1;
+  DrimeItem? item(int id) => (_byId ??= {for (final item in items) item.entry.id: item})[id];
+
+  DrimeEntry? entry(int id) => (_files[id] ?? _trash[id])?.$1;
+
+  void _stale() {
+    _items = null;
+    _byId = null;
+  }
 
   Future<void> load() async {
     try {
+      final json = jsonDecode(await _kept.readAsString()) as Map<String, dynamic>;
+      hidden = DrimeHidden.read([(id: 0, json: json['hidden'] as Map<String, dynamic>, written: 0)]);
+      notes = DrimeNotes(json['notes'] as Map<String, dynamic>);
+    } on FileSystemException {
+      // nothing kept yet
+    }
+    try {
       final json = jsonDecode(await _cache.readAsString()) as Map<String, dynamic>;
-      if (json['version'] != 1) {
+      if (json['version'] != 2) {
         return;
       }
-      for (final file in json['files'] as List) {
-        final entry = DrimeEntry.fromJson((file as List).first as Map<String, dynamic>);
-        _files[entry.id] = (entry, file.last as String?);
+      for (final (map, name) in [(_files, 'files'), (_trash, 'trash')]) {
+        for (final file in json[name] as List) {
+          final entry = DrimeEntry.fromJson((file as List).first as Map<String, dynamic>);
+          map[entry.id] = (entry, file.last as String?);
+        }
       }
-      _hiddenCopies = json['hidden'] as List;
-      _hidden = _readHidden(_hiddenCopies);
       _listed = DateTime.fromMillisecondsSinceEpoch(json['listed'] as int);
-      _items = null;
+      _stale();
     } on FileSystemException {
       return;
     } catch (_) {
       _files.clear();
+      _trash.clear();
       _listed = null;
     }
   }
 
-  static DrimeHiddenList _readHidden(List<Object?> copies) => DrimeHiddenList([
-    for (final copy in copies.cast<List>())
-      (json: copy.first as Map<String, dynamic>, written: (copy.last as num).toDouble()),
-  ]);
+  static Future<void> _write(File file, Object json) async {
+    final partial = File('${file.path}.new');
+    await partial.writeAsString(jsonEncode(json), flush: true);
+    await partial.rename(file.path);
+  }
 
   Future<void> _save() async {
     final listed = _listed;
     if (listed == null) {
       return;
     }
-    final partial = File('${_cache.path}.new');
-    await partial.writeAsString(
-      jsonEncode({
-        'version': 1,
-        'listed': listed.millisecondsSinceEpoch,
-        'files': [
-          for (final (entry, folder) in _files.values) [entry.toJson(), folder],
-        ],
-        'hidden': _hiddenCopies,
-      }),
-      flush: true,
-    );
-    await partial.rename(_cache.path);
+    List<Object?> list(Map<int, (DrimeEntry, String?)> files) => [
+      for (final (entry, folder) in files.values) [entry.toJson(), folder],
+    ];
+    await _write(_cache, {
+      'version': 2,
+      'listed': listed.millisecondsSinceEpoch,
+      'files': list(_files),
+      'trash': list(_trash),
+    });
   }
 
   /// During a backup a file is added every moment, and a big library is several megabytes: written at most every ten
@@ -302,26 +297,99 @@ class DrimeLibrary {
   });
 
   Future<void> close() async {
+    _sharing?.cancel();
     if (_saving case final timer?) {
       timer.cancel();
       _saving = null;
       await _save();
     }
+    await _keeping;
   }
 
   Future<void> clear() async {
     _saving?.cancel();
-    _saving = null;
+    _sharing?.cancel();
+    _saving = _sharing = null;
+    await _keeping;
     _files.clear();
+    _trash.clear();
+    _moved.clear();
     _folders.clear();
-    _items = null;
+    _stale();
     _listed = null;
-    _trash = null;
-    _hiddenCopies = const [];
-    _hidden = DrimeHiddenList(const []);
-    if (_cache.existsSync()) {
-      await _cache.delete();
+    _trashed = null;
+    hidden = DrimeHidden();
+    notes = DrimeNotes();
+    for (final file in [_cache, _kept]) {
+      if (file.existsSync()) {
+        await file.delete();
+      }
     }
+  }
+
+  // What the app keeps in Drime
+
+  DrimeKeptFile get _hiddenFile => DrimeKeptFile(api, DrimeHidden.file, DrimeHidden.isFile);
+  DrimeKeptFile get _notesFile => DrimeKeptFile(api, DrimeNotes.file, DrimeNotes.isFile);
+
+  /// On this phone at once, one after the other
+  Future<void> _keep() => _keeping = _keeping
+      .catchError((_) {}, test: (error) => error is FileSystemException)
+      .then((_) => _write(_kept, {'hidden': hidden.toJson(), 'notes': notes.toJson()}));
+
+  /// [change]s what the person says about photos: on this phone now, in Drime a moment later.
+  Future<void> edit(void Function(DateTime now) change) async {
+    change(_now());
+    _stale();
+    await _keep();
+    changed?.call();
+    _sharing?.cancel();
+    _sharing = Timer(const Duration(seconds: 2), () => unawaited(share()));
+  }
+
+  /// Reads what other phones wrote and writes what they don't know yet.
+  Future<void> share() async {
+    if (isReadOnly || hidden.isEmpty && notes.isEmpty) {
+      return;
+    }
+    try {
+      final top = await api.folder(root, null);
+      if (await _exchange(top, await api.children(top))) {
+        changed?.call();
+      }
+    } on DrimeException catch (error) {
+      unsent?.call(error);
+    }
+  }
+
+  /// true: another phone had news
+  Future<bool> _exchange(DrimeEntry top, List<DrimeEntry> children) async {
+    final lists = await _hiddenFile.read(children);
+    if (lists.broken) {
+      // so that no hidden photo is shown by mistake
+      throw const DrimeException(0, 'The list of hidden photos in Drime could not be read.');
+    }
+    final notesRead = await _notesFile.read(children);
+    final theirs = DrimeHidden.read(lists.copies);
+    var news = hidden.merge(theirs);
+    for (final copy in notesRead.copies) {
+      news = notes.merge(copy.json) || news;
+    }
+    if (news) {
+      _stale();
+      await _keep();
+    }
+    if (isReadOnly) {
+      return news;
+    }
+    if (!hidden.isEmpty && (lists.copies.length != 1 || theirs.merge(hidden))) {
+      await _hiddenFile.write(hidden.toJson(), top, lists.copies);
+    }
+    final copies = notesRead.copies;
+    if (!notes.isEmpty && (copies.length != 1 || DrimeNotes(copies.single.json).merge(notes.toJson()))) {
+      await _notesFile.write(notes.toJson(), top, copies);
+    }
+    return news;
   }
 
   /// The folders of other phones and tablets in "Camera uploads"
@@ -349,77 +417,227 @@ class DrimeLibrary {
     return _listing ??= _list().whenComplete(() => _listing = null);
   }
 
-  /// Every photo and video below "Camera uploads", folder by folder. Nothing changes here until all of it is known.
-  Future<void> _list() async {
-    final found = <int, (DrimeEntry, String?)>{};
-    final copies = <Object?>[];
-    final before = _files.keys.toSet();
-    final top = await api.findFolder(root, null);
-    final queue = [if (top != null) (top, '')];
-    while (queue.isNotEmpty) {
-      final batch = queue.take(4).toList();
-      queue.removeRange(0, batch.length);
-      final lists = await Future.wait(batch.map((folder) => api.children(folder.$1)));
-      for (final (index, list) in lists.indexed) {
-        final path = batch[index].$2;
-        for (final entry in list) {
-          if (entry.isFolder) {
-            queue.add((entry, path.isEmpty ? entry.name : '$path/${entry.name}'));
-          } else if (DrimeHiddenList.isList(entry.name)) {
-            if (path.isEmpty) {
-              copies.addAll([?await _hiddenCopy(entry)]);
-            }
-          } else if (DrimeMedia.isMedia(entry)) {
-            found[entry.id] = (entry, path);
+  /// For showing the library. The very first listing of a big one takes minutes: what is known so far is enough then,
+  /// and [changed] tells of the rest as it comes. Not before the hidden photos are known.
+  Future<void> ready() {
+    if (_listed != null || _listing == null && isFresh) {
+      return refresh();
+    }
+    final readable = _readable ??= Completer<void>();
+    unawaited(
+      refresh().then(
+        (_) => readable.isCompleted ? null : readable.complete(),
+        onError: (Object error, StackTrace stack) {
+          _readable = null;
+          if (!readable.isCompleted) {
+            readable.completeError(error, stack);
           }
+        },
+      ),
+    );
+    return readable.future;
+  }
+
+  /// Every photo and video below "Camera uploads", folder by folder. Except for the very first time, nothing changes here
+  /// until all of it is known.
+  Future<void> _list() async {
+    final isFirst = _listed == null;
+    final found = <int, (DrimeEntry, String?)>{};
+    final before = _files.keys.toSet();
+    _moved.clear();
+    final inTrash = api.trashed();
+    unawaited(inTrash.then((_) {}, onError: (_) {}));
+    final top = await api.findFolder(root, null);
+    final seen = <int>{?top?.id};
+    final queue = <(DrimeEntry, String)>[];
+    void sort(List<DrimeEntry> children, String path) {
+      for (final entry in children) {
+        if (entry.isFolder) {
+          if (seen.add(entry.id)) {
+            queue.add((entry, path.isEmpty ? entry.name : '$path/${entry.name}'));
+          }
+        } else if (DrimeMedia.isMedia(entry)) {
+          found[entry.id] = (entry, path);
         }
       }
     }
-    final elsewhere = _files.values.where((file) => file.$2 == null && !found.containsKey(file.$1.id)).toList();
-    final trashed = elsewhere.isEmpty ? const <int>{} : await api.trashed();
-    for (final file in elsewhere) {
-      if (!trashed.contains(file.$1.id)) {
-        found[file.$1.id] = file;
+
+    if (top != null) {
+      final children = await api.children(top);
+      if (await _exchange(top, children)) {
+        changed?.call();
+      }
+      sort(children, '');
+      for (final folder in await _otherPlaces(children)) {
+        if (seen.add(folder.$1.id)) {
+          queue.add(folder);
+        }
       }
     }
-    // sent while the folders were being read
+    void show() {
+      if (isFirst) {
+        _files.addAll(found);
+        _stale();
+        final readable = _readable;
+        if (readable != null && !readable.isCompleted) {
+          readable.complete();
+        }
+        changed?.call();
+      }
+    }
+
+    show();
+    while (queue.isNotEmpty) {
+      final batch = queue.take(8).toList();
+      queue.removeRange(0, batch.length);
+      final lists = await Future.wait(batch.map((folder) => api.children(folder.$1)));
+      for (final (index, list) in lists.indexed) {
+        sort(list, batch[index].$2);
+      }
+      show();
+    }
+    final trashed = await inTrash;
+    // known to hold a photo of this phone, or sent while the folders were being read
     for (final file in _files.values) {
-      if (!before.contains(file.$1.id)) {
-        found.putIfAbsent(file.$1.id, () => file);
+      final id = file.$1.id;
+      if ((file.$2 == null || !before.contains(id)) && !trashed.containsKey(id)) {
+        found.putIfAbsent(id, () => file);
       }
     }
+    final folders = {
+      for (final (entry, folder) in _files.values) entry.id: folder,
+      for (final (entry, folder) in _trash.values) entry.id: folder,
+    };
+    final trash = <int, (DrimeEntry, String?)>{
+      for (final entry in trashed.values)
+        if (!entry.isFolder && DrimeMedia.isMedia(entry))
+          entry.id: (
+            entry.deletedAt == null
+                ? entry.copyWith({'deleted_at': (_trash[entry.id]?.$1.deletedAt ?? _now().toUtc()).toIso8601String()})
+                : entry,
+            folders[entry.id],
+          ),
+    };
+    _moved.forEach((id, file) {
+      found.remove(id);
+      trash.remove(id);
+      if (file.$3 case final toTrash?) {
+        (toTrash ? trash : found)[id] = (file.$1, file.$2);
+      }
+    });
     _files
       ..clear()
       ..addAll(found);
-    _hiddenCopies = copies;
-    _hidden = _readHidden(copies);
-    _items = null;
+    _trash
+      ..clear()
+      ..addAll(trash);
+    _stale();
     _listed = _now();
     await _save();
+    if (isFirst) {
+      changed?.call();
+    }
   }
 
-  /// Not readable: the whole listing fails, so that no hidden photo is shown by mistake. null: its content is gone.
-  Future<List<Object?>?> _hiddenCopy(DrimeEntry entry) async {
-    final Object? json;
-    try {
-      json = jsonDecode(await utf8.decodeStream(await api.download(entry.hash)));
-    } on DrimeException catch (error) {
-      if (error.status == 404) {
-        return null;
+  /// Folders outside "Camera uploads" that some device of the account chose for its backups (`BackupPlace.swift`)
+  static const _placesFile = 'drime-photos-folders.json';
+
+  Future<List<(DrimeEntry, String)>> _otherPlaces(List<DrimeEntry> children) async {
+    final file = DrimeKeptFile(api, _placesFile, (name) => name == _placesFile || name == '.$_placesFile');
+    final places = <int, String>{};
+    for (final copy in (await file.read(children)).copies.reversed) {
+      for (final place in (copy.json['folders'] as List? ?? const []).whereType<Map>()) {
+        // other workspaces belong to several people
+        if (place['id'] case final num id when (place['workspace'] ?? 0) == 0) {
+          places[id.toInt()] = '${place['path'] ?? ''}';
+        }
       }
-      rethrow;
-    } on FormatException {
-      throw const DrimeException(0, 'The list of hidden photos in Drime could not be read.');
     }
-    if (json is! Map<String, dynamic>) {
-      throw const DrimeException(0, 'The list of hidden photos in Drime could not be read.');
+    final found = <(DrimeEntry, String)>[];
+    for (final MapEntry(key: id, value: path) in places.entries) {
+      try {
+        final folder = await api.entry(id);
+        if (folder.isFolder) {
+          found.add((folder, path.startsWith('$root/') ? path.substring(root.length + 1) : path));
+        }
+      } on DrimeException catch (error) {
+        // deleted there
+        if (error.status != 404 && error.status != 403) {
+          rethrow;
+        }
+      }
     }
-    return [json, (entry.lastModified?.millisecondsSinceEpoch ?? 0) / 1000];
+    return found;
+  }
+
+  // Trash
+
+  /// A Live Photo goes and comes as a whole.
+  List<(DrimeEntry, String?)> _whole(Iterable<int> ids, Map<int, (DrimeEntry, String?)> from) => [
+    for (final id in {
+      for (final id in ids) ...[id, ?item(id)?.motionId],
+    })
+      ?from[id],
+  ];
+
+  /// To Drime's trash. Nothing else is ever done to a photo that is not there yet.
+  Future<void> trash(Iterable<int> ids) async {
+    final files = _whole(ids, _files);
+    await api.trash(files.map((file) => file.$1.id));
+    final time = _now().toUtc().toIso8601String();
+    for (final (entry, folder) in files) {
+      final gone = entry.copyWith({'deleted_at': time});
+      _files.remove(entry.id);
+      _trash[entry.id] = (gone, folder);
+      _moved[entry.id] = (gone, folder, true);
+      unawaited(_folders.remove([root, ?folder].join('/')));
+    }
+    _trashed = null;
+    _stale();
+    changed?.call();
+    _saveSoon();
+  }
+
+  Future<void> restore(Iterable<int> ids) async {
+    final files = _whole(ids, _trash);
+    await api.restore(files.map((file) => file.$1.id));
+    for (final (entry, folder) in files) {
+      final back = entry.copyWith(const {'deleted_at': null});
+      _trash.remove(entry.id);
+      // one whose folder is not known comes with the next listing, if it belongs to the library
+      if (folder != null) {
+        _files[entry.id] = (back, folder);
+        _moved[entry.id] = (back, folder, false);
+      } else {
+        _moved[entry.id] = (back, null, null);
+        _listed = _listed == null ? null : DateTime.fromMillisecondsSinceEpoch(0);
+      }
+    }
+    _trashed = null;
+    _stale();
+    changed?.call();
+    _saveSoon();
+  }
+
+  /// For good, and only what lies in the trash.
+  Future<void> erase(Iterable<int> ids) async {
+    final files = _whole(ids, _trash);
+    if (files.isEmpty) {
+      return;
+    }
+    await api.erase([for (final (entry, _) in files) entry]);
+    for (final (entry, folder) in files) {
+      _trash.remove(entry.id);
+      _moved[entry.id] = (entry, folder, null);
+    }
+    _stale();
+    changed?.call();
+    _saveSoon();
   }
 
   void _add(DrimeEntry entry, String? folder) {
     _files[entry.id] = (entry, folder);
-    _items = null;
+    _stale();
     changed?.call();
   }
 
@@ -563,7 +781,7 @@ class DrimeLibrary {
     if (await _isTrashed(entry.id) || await _isAppFile(entry)) {
       return null;
     }
-    final stored = DrimeEntry.fromJson({...entry.toJson(), 'file_hash': hash});
+    final stored = entry.copyWith({'file_hash': hash});
     _add(stored, null);
     _saveSoon();
     return stored;
@@ -577,7 +795,7 @@ class DrimeLibrary {
         .toList();
     for (final (entry, folder) in candidates) {
       if (await api.verify(entry.id, hash)) {
-        final stored = DrimeEntry.fromJson({...entry.toJson(), 'file_hash': hash});
+        final stored = entry.copyWith({'file_hash': hash});
         _add(stored, folder);
         _saveSoon();
         return stored;
@@ -587,9 +805,9 @@ class DrimeLibrary {
   }
 
   Future<bool> _isTrashed(int id) async {
-    var trash = _trash;
+    var trash = _trashed;
     if (trash == null || _now().difference(trash.at) > const Duration(minutes: 2)) {
-      _trash = trash = (at: _now(), ids: await api.trashed());
+      _trashed = trash = (at: _now(), ids: (await api.trashed()).keys.toSet());
     }
     return trash.ids.contains(id);
   }
@@ -606,15 +824,43 @@ class DrimeLibrary {
     return true;
   }
 
+  // Proof
+
+  /// Which of these files on this phone Drime holds, byte for byte: Drime reads its own copy for this and compares. Only
+  /// then may one be removed from the phone.
+  Future<bool> proves(int id, File file) async {
+    final entry = _files[id]?.$1;
+    if (entry == null || await _isTrashed(id) || !file.existsSync()) {
+      return false;
+    }
+    final size = await file.length();
+    if (size != entry.size) {
+      return false;
+    }
+    final hash = (await sha256.bind(file.openRead()).first).toString();
+    try {
+      return await api.verify(id, hash);
+    } on DrimeException catch (error) {
+      if (!const {408, 502, 504, 524}.contains(error.status)) {
+        rethrow;
+      }
+    }
+    // Drime can't read a very large file in time: read it from there instead
+    final stored = await sha256.bind(await api.download(entry.hash)).first;
+    return stored.toString() == hash;
+  }
+
   /// The address of a small picture can run out: asks Drime for the file's present one.
   Future<DrimeEntry> renewed(int id) async {
     final fresh = await api.entry(id);
-    final known = _files[id];
-    if (known == null) {
-      return fresh;
+    for (final map in [_files, _trash]) {
+      if (map[id] case (final known, final folder)) {
+        final entry = known.copyWith({'thumbnail_url': fresh.thumbnail});
+        map[id] = (entry, folder);
+        _stale();
+        return entry;
+      }
     }
-    final entry = DrimeEntry.fromJson({...known.$1.toJson(), 'thumbnail_url': fresh.thumbnail});
-    _files[id] = (entry, known.$2);
-    return entry;
+    return fresh;
   }
 }

@@ -68,6 +68,9 @@ class FakeDrime {
   final calls = <String>[];
   final refused = <String>[];
 
+  /// Deleted for good
+  final erased = <int>[];
+
   /// path → statuses to answer before the real answer
   final failures = <String, List<int>>{};
 
@@ -227,6 +230,24 @@ class FakeDrime {
           'data': all.skip((page - 1) * size).take(size).map((file) => file.json).toList(),
           'last_page': max(1, (all.length / size).ceil()),
         });
+      case 'POST file-entries/delete':
+        for (final id in (json['entryIds'] as List).cast<int>()) {
+          if (json['deleteForever'] == true) {
+            if (!files[id]!.trashed) {
+              refused.add('deleted for good what was not in the trash');
+            }
+            files.remove(id);
+            erased.add(id);
+          } else {
+            files[id]!.trashed = true;
+          }
+        }
+        return _ok({'status': 'success'});
+      case 'POST file-entries/restore':
+        for (final id in (json['entryIds'] as List).cast<int>()) {
+          files[id]!.trashed = false;
+        }
+        return _ok({'status': 'success'});
       case 'POST folders':
         final parent = json['parentId'];
         return _ok({'folder': folder(json['name'] as String, parent == null ? null : files[parent]).json});

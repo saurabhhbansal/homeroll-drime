@@ -286,14 +286,21 @@ final class StressTests: XCTestCase {
         func leave() {
             // The grid's buttons exist behind an open photo as well, but cannot be tapped there. Without its buttons a photo
             // is still open: a tap brings them back, a double tap makes a zoomed one small.
+            // In the middle of a receipt these select its text instead (Live Text), again and again: then beside it.
             func grid() -> Bool { select.exists && select.isHittable }
             let ends = Date().addingTimeInterval(40)
-            var tries = 0
+            var tries = 0, pulls = 0
             while Date() < ends {
                 usleep(700_000)
                 if grid() { usleep(500_000); if grid() { return } }
-                if edit.exists { drag((0.5, 0.45), (0.5, 0.95)) }
-                else if !grid() { tries += 1; if tries % 3 == 0 { at(0.5, 0.45).doubleTap() } else { at(0.5, 0.45).tap() } }
+                if edit.exists {
+                    pulls += 1       // a pull only moves a zoomed photo
+                    if pulls % 3 == 0 { at(0.9, 0.8).doubleTap() } else { drag((0.5, 0.45), (0.5, 0.95)) }
+                } else if !grid() {
+                    tries += 1
+                    let spot = tries > 3 ? at(0.9, 0.8) : at(0.5, 0.45)
+                    if tries % 3 == 0 { spot.doubleTap() } else { spot.tap() }
+                }
             }
             shot("viewer-stuck")
             XCTFail("not back in the grid")

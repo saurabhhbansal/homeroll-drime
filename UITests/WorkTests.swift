@@ -187,7 +187,12 @@ final class WorkTests: XCTestCase {
         let later = app.buttons.matching(NSPredicate(format: "label ==[c] 'Not Now'")).firstMatch
         if later.waitForExistence(timeout: 6) { later.tap() }
         XCTAssertTrue(app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)); sleep(3)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)).tap()
+        // The test of hiding leaves photos that are only in its made-up Drime: they have no picture and can't be edited here
+        let target = CGPoint(x: app.frame.width * 0.5, y: app.frame.height * 0.32)
+        func away(_ e: XCUIElement) -> CGFloat { hypot(e.frame.midX - target.x, e.frame.midY - target.y) }
+        let photos = app.images.matching(NSPredicate(format: "identifier == 'tile.sharp' AND NOT label BEGINSWITH 'Video'")).allElementsBoundByIndex
+        guard let photo = photos.filter { $0.isHittable }.min(by: { away($0) < away($1) }) else { return XCTFail("a photo with its picture") }
+        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let edit = app.buttons["viewer.edit"], ready = app.images["editor.ready"], done = app.buttons["editor.done"]
         XCTAssertTrue(edit.waitForExistence(timeout: 12)); sleep(1); edit.tap()
         XCTAssertTrue(ready.waitForExistence(timeout: 30))

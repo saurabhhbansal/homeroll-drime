@@ -312,6 +312,8 @@ struct BackupFolderSection: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityIdentifier("backup.folder")
+            // on the button, never on the Section: in a List that runs once per row, and nothing opens
+            .sheet(isPresented: $choosing) { FolderPicker() }
             Picker(selection: Binding(get: { place.folders }, set: { place.sort($0) })) {
                 Text("By Album").tag(BackupFolders.album)
                 Text("By Month").tag(BackupFolders.month)
@@ -319,6 +321,5 @@ struct BackupFolderSection: View {
             } label: { InfoLabel(title: "Sort into Folders", topic: .backupFolder) }
             .accessibilityIdentifier("backup.sort")
         }
-        .sheet(isPresented: $choosing) { FolderPicker() }
     }
 }

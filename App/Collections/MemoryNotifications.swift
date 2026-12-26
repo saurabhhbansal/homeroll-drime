@@ -29,7 +29,7 @@ enum MemoryNotifications {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: (0..<14).map { "memory-\($0)" })
         let cal = Calendar.wall, local = Calendar.current
-        let photos = timeline.allLoaded.filter(\.isImage)
+        let photos = timeline.shownLoaded.filter(\.isImage)
         // Fotos je Monat-Tag und Jahr (Wanduhr-Datum der Aufnahme)
         var byDay: [String: [Int: [Asset]]] = [:]
         for a in photos {

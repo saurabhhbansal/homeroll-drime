@@ -29,10 +29,11 @@ struct PhotoAlbum {
 /// and items removed by "Free Up Space" keep their album membership.
 @MainActor
 enum Albums {
-    static func id(_ c: PHAssetCollection) -> String { "album-" + PhotoIndex.assetID(forLocal: c.localIdentifier) }
+    nonisolated static func id(_ c: PHAssetCollection) -> String { id(forLocal: c.localIdentifier) }
+    nonisolated static func id(forLocal lid: String) -> String { "album-" + PhotoIndex.assetID(forLocal: lid) }
 
     /// The own albums' kinds (iCloud Shared Albums are listed apart, view-only: `sharedJSON`).
-    static let subtypes: [PHAssetCollectionSubtype] = [.albumRegular, .albumSyncedAlbum, .albumImported]
+    nonisolated static let subtypes: [PHAssetCollectionSubtype] = [.albumRegular, .albumSyncedAlbum, .albumImported]
 
     static func collections() -> [PHAssetCollection] {
         var out: [PHAssetCollection] = []

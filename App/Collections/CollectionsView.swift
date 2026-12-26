@@ -58,7 +58,13 @@ final class CollectionsModel {
               let d = UserDefaults.standard.data(forKey: "featured.cache.\(account)"),
               let saved = try? JSONDecoder().decode([Asset].self, from: d) else { return }
         let removed = Set(UserDefaults.standard.stringArray(forKey: "featured.removed") ?? [])
-        featured = saved.filter { !removed.contains($0.id) && PhotoIndex.shared.item($0.id)?.asset.isHidden == false }
+        featured = saved.filter { !removed.contains($0.id) && Self.offers($0.id) }
+    }
+
+    /// Neither hidden nor in an album excluded from All Photos
+    static func offers(_ id: String) -> Bool {
+        let index = PhotoIndex.shared
+        return index.item(id)?.asset.isHidden == false && !index.leftOut.ids.contains(id)
     }
 
     func reloadAlbums() async {
@@ -92,7 +98,7 @@ final class CollectionsModel {
         for a in random where a.isImage && !sensitive.contains(a.id) && !removed.contains(a.id) {
             if await !TextHeavy.check(a) { picks.append(a) }
         }
-        featured = picks.filter { PhotoIndex.shared.item($0.id)?.asset.isHidden == false }
+        featured = picks.filter { Self.offers($0.id) }
         markers = await mk ?? []
         await folders
         userName = (await me)?.name ?? ""
@@ -107,14 +113,14 @@ final class CollectionsModel {
 
     /// The last days and the trips
     func rebuildDerived(_ timeline: TimelineStore) async {
-        let all = timeline.allLoaded
+        let all = timeline.allLoaded, shown = timeline.shownLoaded
         // wie Apple auch Aufnahmen, die erst auf dem iPhone liegen (noch nicht gesichert) – GitHub #69
         let local = timeline.localAssets
         let worker = Task.detached(priority: .userInitiated) { () -> ([DayGroup], [Trip]) in
             // die neuesten Objekte nach Aufnahmedatum (nicht nach Ladereihenfolge der Monate – sonst zeigte „Letzte Tage“
             // Monate alte Tage, solange die neuesten Monate noch nicht geladen waren, GitHub #69); Zukunftsdaten raus
             let limit = Date().addingTimeInterval(2 * 86_400)
-            let tail = (all + local).filter { $0.date < limit && $0.trashedAt == nil }.sorted { $0.date > $1.date }.prefix(5000)
+            let tail = (shown + local).filter { $0.date < limit && $0.trashedAt == nil }.sorted { $0.date > $1.date }.prefix(5000)
             let g = Dictionary(grouping: tail) { Calendar.wall.startOfDay(for: $0.date) }
             let days = g.keys.sorted(by: >).prefix(60).map { DayGroup(day: $0, assets: g[$0]!) }
             return (days, CollectionsView.trips(from: all))

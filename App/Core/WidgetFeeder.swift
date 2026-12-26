@@ -54,7 +54,7 @@ enum WidgetFeeder {
             if let f { snap.memories.append(.init(id: m.id, title: m.title, subtitle: m.subtitle, file: f, memory: true)) }
         }
         // Ausgewählte Fotos: Favoriten mit Vorschau, sonst zufällige Server-Auswahl
-        let favs = timeline.allLoaded.filter { $0.isFavorite && $0.isImage && ImageCache.shared.hash($0.id) != nil }.shuffled()
+        let favs = timeline.shownLoaded.filter { $0.isFavorite && $0.isImage && ImageCache.shared.hash($0.id) != nil }.shuffled()
         var pool = Array(favs.prefix(12))
         if pool.count < 6, let r = try? await ImmichClient.shared.random(size: 12) { pool += r.map(\.asset).filter(\.isImage) }
         let photos = Array(pool.prefix(10))

@@ -206,6 +206,7 @@ struct RootView: View {
                 if let item, !item.asset.isHidden { app.open([item.asset], at: 0) }
             }
             // the pages of album sharing, with a made-up Drime behind them
+            if ProcessInfo.processInfo.environment["HR_TEST_EXCLUDED"] == "1" { await ExcludedSample.add() }
             if let page = ProcessInfo.processInfo.environment["HR_ALBUM_SHARE"] {
                 await index.settled()
                 if !page.hasPrefix("sync") { SharedAlbums.shared.sample(linked: page == "linked") }
@@ -269,6 +270,14 @@ struct RootView: View {
             Task {
                 await timeline.reload(); LocalPending.shared.refresh()
                 // what was deleted or hidden must not be in the first frame of the next start
+                await timeline.saveLaunchSnapshot(columns: app.columns)
+            }
+        }
+        // an album was excluded from All Photos or shown again, or an excluded one got other photos
+        .onChange(of: index.leftOut) { old, new in
+            WidgetFeeder.remove(new.ids.subtracting(old.ids))
+            Task {
+                await timeline.leftOutChanged()
                 await timeline.saveLaunchSnapshot(columns: app.columns)
             }
         }

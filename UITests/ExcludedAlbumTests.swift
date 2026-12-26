@@ -50,7 +50,8 @@ extension WorkTests {
             option.tap()
         }
         func start(sample: Bool) {
-            app.launchArguments = ["-backup.consented", "YES"]
+            // without the analysis: while it runs, its progress stands under "Library" in place of the number
+            app.launchArguments = ["-backup.consented", "YES", "-analysis.enabled", "<false/>"]
             app.launchEnvironment = sample ? ["HR_TEST_EXCLUDED": "1"] : [:]
             app.launch()
             _ = tap([app.buttons["Not now"], app.buttons["Not Now"]], 4)

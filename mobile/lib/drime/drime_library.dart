@@ -208,7 +208,8 @@ typedef DrimeBackupRequest = ({
 /// What of Drime this app shows, and where it puts new photos: "Camera uploads" of all phones, like the iPhone app
 /// (`DrimeLayout`, `BackupEngine.send`).
 class DrimeLibrary {
-  static const root = 'Camera uploads';
+  /// "Camera uploads"; only the check against the real Drime works in a folder of its own.
+  final String root;
 
   /// Folders of the iPhone app. Copies in them belong to shared albums and go away with those, so they are no backup.
   static const appFolders = {'Fotos', 'HomeRoll Drime', 'Fotos App'};
@@ -233,9 +234,14 @@ class DrimeLibrary {
   final Map<String, Future<DrimeEntry>> _sending = {};
   ({DateTime at, Set<int> ids})? _trash;
 
-  DrimeLibrary(this.api, {required this.device, required Directory directory, DateTime Function()? now})
-    : _cache = File('${directory.path}/library.json'),
-      _now = now ?? DateTime.now;
+  DrimeLibrary(
+    this.api, {
+    required this.device,
+    required Directory directory,
+    this.root = 'Camera uploads',
+    DateTime Function()? now,
+  }) : _cache = File('${directory.path}/library.json'),
+       _now = now ?? DateTime.now;
 
   List<DrimeItem> get items => _items ??= DrimeItem.build(_files.values, _hidden);
 

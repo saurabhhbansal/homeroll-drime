@@ -43,6 +43,13 @@ enum RestoreRules {
 
     /// The device a file in Drime came from: the first folder below "Camera uploads" ("" = none).
     static func device(_ folder: String) -> String { folder.split(separator: "/").first.map(String.init) ?? "" }
+    /// The same with backup folders that were chosen (`places`, as the listing names them): this iPhone's now (`mine`) counts like
+    /// its folder in "Camera uploads" (`own`), any other one under its whole path.
+    static func device(_ folder: String, own: String, mine: String?, places: [String]) -> String {
+        func lies(in p: String) -> Bool { !p.isEmpty && (folder == p || folder.hasPrefix(p + "/")) }
+        if let mine, lies(in: mine) { return own }
+        return places.filter(lies).max { $0.count < $1.count } ?? device(folder)
+    }
 
     enum Place: Equatable, Sendable {
         case here

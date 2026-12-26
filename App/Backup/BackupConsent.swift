@@ -6,6 +6,8 @@ struct BackupConsentView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var count: Int?
     @State private var connected = DrimeAPI.shared.isConnected
+    @State private var place = BackupPlace.shared
+    @State private var choosing = false
 
     var body: some View {
         ScrollView {
@@ -14,8 +16,11 @@ struct BackupConsentView: View {
                     .padding(.top, 24)
                 Text(String(localized: "Back up your photos to Drime?")).font(.title2.bold()).multilineTextAlignment(.center)
                 VStack(spacing: 8) {
-                    Text(String(localized: "Originals go to your Drime, one folder per album:")).foregroundStyle(.secondary)
-                    Text(verbatim: "\(BackupEngine.cameraUploads) / \(DrimeLayout.defaultDeviceName) / \(String(localized: "Album"))").font(.headline)
+                    Text("Originals go to this folder in your Drime:").foregroundStyle(.secondary)
+                    Text(verbatim: place.title).font(.headline)
+                    if connected {
+                        Button("Choose Another Folder…") { choosing = true }.font(.subheadline).accessibilityIdentifier("consent.folder")
+                    }
                     if let count { Text(String(localized: "\(count.formatted()) photos and videos on this iPhone")).font(.subheadline).foregroundStyle(.secondary) }
                     Text(String(localized: "Photos Drime’s app already uploaded are recognised and not uploaded again."))
                         .font(.footnote).foregroundStyle(.secondary)
@@ -43,6 +48,7 @@ struct BackupConsentView: View {
             .padding(.horizontal, 28)
         }
         .interactiveDismissDisabled()
+        .sheet(isPresented: $choosing) { FolderPicker() }
         .presentationDetents([.large])
         .task {
             let s = PHPhotoLibrary.authorizationStatus(for: .readWrite)

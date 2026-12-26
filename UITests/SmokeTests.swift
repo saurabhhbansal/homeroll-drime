@@ -1044,6 +1044,7 @@ final class SmokeTests: XCTestCase {
         // Backup and Storage: the header, the review of a sample batch (it used to take the page down) and back again.
         app.launchEnvironment["HR_VIEWER_SAMPLE"] = nil
         app.launchEnvironment["HR_REVIEW_SAMPLE"] = "1"
+        app.launchEnvironment["HR_FOLDERS_SAMPLE"] = "1"
         app.launchEnvironment["DRIME_OAUTH_CLIENT_ID"] = "smoke-test"   // shows "Sign in with Drime"; never tapped
         app.terminate()
         app.launch()
@@ -1055,6 +1056,15 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.buttons["drime.signin"].waitForExistence(timeout: 5), "Sign in with Drime must be offered")
         XCTAssertTrue(app.buttons["drime.token"].exists, "The access token stays as the second way")
         shot("17-backup")
+        XCTAssertTrue(tapFirst([app.buttons["backup.folder"]], timeout: 5), "The backup folder can be chosen")
+        XCTAssertTrue(app.descendants(matching: .any)["folders.workspace"].firstMatch.waitForExistence(timeout: 8), "The workspace comes first")
+        shot("17-workspace")
+        XCTAssertTrue(tapFirst([app.buttons["folder.Family Photos"]], timeout: 8))
+        XCTAssertTrue(app.buttons["folders.use"].waitForExistence(timeout: 5))
+        shot("17-folders")
+        XCTAssertTrue(tapFirst([app.buttons["folder.2026"]], timeout: 5), "Folders open one after the other")
+        XCTAssertTrue(app.buttons["folder.09"].waitForExistence(timeout: 5))
+        XCTAssertTrue(tapFirst([app.buttons["Cancel"]], timeout: 5))
         XCTAssertTrue(tapFirst([app.navigationBars["Backup"].buttons.firstMatch], timeout: 4))
         XCTAssertTrue(tapFirst([app.descendants(matching: .any)["account.storage"].firstMatch], timeout: 8))
         if !review.waitForExistence(timeout: 3) || !review.isHittable { app.swipeUp() }

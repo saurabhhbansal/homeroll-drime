@@ -179,6 +179,7 @@ enum HiddenSelfTest {
             try await twoPhones()
             try await afterReinstall()
             try await restoreOriginals()
+            try await otherFolder()
         } catch { expect(false, "stopped: \(error.localizedDescription)") }
         write(done: true)
     }
@@ -1019,6 +1020,67 @@ enum HiddenSelfTest {
         otherPhone(y.id, hidden: true, at: Date().timeIntervalSince1970 - 3600)
         await HiddenSync.sync(); await index.settled()
         expect(shown(yi), "an older change of the other iPhone does not count")
+    }
+
+    /// The backup goes to another folder, sorted by month: old and new files are in the library, also after a reinstall
+    static func otherFolder() async throws {
+        begin("Another backup folder")
+        let place = BackupPlace.shared
+        let a = await photo()
+        await backUp([a])
+        guard let old = ledger.record(local: a)?.entryID else { expect(false, "backed up"); return }
+        let top = drime.add("My Photos", Data(), mime: "", in: nil, folder: true), mine = drime.add("Phone", Data(), mime: "", in: top.id, folder: true)
+        let month = drime.add("07", Data(), mime: "", in: drime.add("2016", Data(), mime: "", in: mine.id, folder: true).id, folder: true)
+        let there = drime.add("ELSEWHERE.JPG", picture(301), mime: "image/jpeg", in: month.id)
+        place.choose(.folder(BackupLocation(id: mine.id, path: "My Photos/Phone")), sorted: true)
+        try await list()
+        expect(ledger.cloud[there.id]?.folder == "My Photos/Phone/2016/07", "photos in it belong to the library: \(ledger.cloud[there.id]?.folder ?? "-")")
+        expect(ledger.cloud[old] != nil, "those in the old folder still do")
+        let b = await photo()
+        await backUp([b])
+        let e = ledger.record(local: b).flatMap { drime.file($0.entryID) }
+        let m = e?.parent.flatMap { drime.file($0) }, y = m?.parent.flatMap { drime.file($0) }
+        expect(y?.parent == mine.id && [y?.name ?? "", m?.name ?? ""] == LocationRules.month(asset(b)?.creationDate ?? .distantPast), "a new one goes to its month")
+        expect(drime.files.filter { LocationFile.matches($0.name) && !$0.trashed }.count == 1, "one list of folders in Drime")
+
+        drime.change(mine.id) { $0.name = "Renamed" }
+        DrimeLayout.shared.placeChanged()
+        try await list()
+        expect(place.chosen?.path == "My Photos/Renamed", "renamed in Drime: the same folder")
+
+        place.forget()
+        await reinstall()
+        try await list()
+        expect(place.chosen == nil && [old, there.id, e?.id ?? 0].allSatisfy { ledger.cloud[$0] != nil }, "after a reinstall all of them are found")
+
+        place.choose(.folder(BackupLocation(id: mine.id, path: "My Photos/Renamed")))
+        drime.change(top.id) { $0.trashed = true }
+        DrimeLayout.shared.placeChanged()
+        try await list()
+        expect(DrimeLayout.shared.missing && ledger.cloud[old] != nil, "deleted in Drime: noticed, the rest stays")
+        let c = await photo(), n = drime.files.filter { $0.type == "image" }.count
+        _ = await BackupEngine.shared.backUpNow([c])
+        expect(ledger.record(local: c) == nil && drime.files.filter { $0.type == "image" }.count == n, "and nothing goes anywhere else")
+
+        begin("Backup folder in another workspace")
+        let team = drime.add("Team Photos", Data(), mime: "", in: nil, folder: true, workspace: 7)
+        let theirs = drime.add("THEIRS.JPG", picture(302), mime: "image/jpeg", in: team.id, workspace: 7)
+        place.sort(.month)
+        place.choose(.folder(BackupLocation(id: team.id, path: "Team Photos", workspace: 7, workspaceName: "Family")))
+        try await list()
+        expect(ledger.cloud[theirs.id]?.folder == "Family/Team Photos" && ledger.cloud[old] != nil, "both workspaces are in the library")
+        await backUp([c])
+        let f = ledger.record(local: c).flatMap { drime.file($0.entryID) }, dir = f?.parent.flatMap { drime.file($0) }
+        expect(f?.workspace == 7 && dir?.workspace == 7 && dir?.name.count == 2, "file and month folders are made in it")
+        if let f {
+            expect(try await DrimeAPI.shared.existing(sha256: f.sha)?.id == f.id, "found there by its content")
+            drime.change(f.id) { $0.trashed = true }
+            expect(try await DrimeAPI.shared.trashedMedia().contains { $0.id == f.id }, "and in its trash, so nothing is freed")
+            drime.change(f.id) { $0.trashed = false }
+        }
+        place.choose(.device("Test iPhone")); place.sort(.album)
+        try await list()
+        expect(f.map { ledger.cloud[$0.id] != nil } == true, "back to the first folder: still in the library")
     }
 
     static func afterReinstall() async throws {

@@ -92,6 +92,7 @@ final class RestoreOriginals {
     private func away() -> [Item] {
         let ledger = Ledger.shared, known = Set(state.hidden)
         let motion = Dictionary(ledger.cloud.values.filter(\.isVideo).map { ($0.hash, $0.size) }, uniquingKeysWith: { a, _ in a })
+        let own = own, mine = BackupPlace.shared.chosen?.listed, places = BackupPlace.shared.known.map(\.listed)
         var out: [Item] = []
         for it in PhotoIndex.shared.items.values where !it.isLocal && it.asset.trashedAt == nil {
             var size: Int64, place: Rules.Place, entry: Int64?
@@ -105,7 +106,7 @@ final class RestoreOriginals {
             case .cloud(let e):
                 guard let c = ledger.cloud[e] else { continue }
                 size = c.size + (it.liveHash.flatMap { motion[$0] } ?? 0)
-                place = .cloud(device: Rules.device(c.folder)); entry = e
+                place = .cloud(device: Rules.device(c.folder, own: own, mine: mine, places: places)); entry = e
             }
             if it.asset.isHidden, let entry, known.contains(entry) { continue }
             out.append(Item(id: it.asset.id, taken: it.taken, size: size, place: place, hidden: it.asset.isHidden))

@@ -751,3 +751,20 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Remade albums** get no ledger record: the copy in `Synced Albums` is never a backup. Their photos are backed up like new ones.
 - **Checks**: `scripts/check-restore.swift`, two steps in `HiddenSelfTest`, the page in the smoke test. **Not yet tried on a real iPhone**, nor with a
   locked Hidden album or iCloud Photos. Try it with a few photos first.
+
+## Backup folder (26 Dec 2026, `App/Backup/BackupPlace.swift`, `FolderPicker.swift`, `App/Drime/BackupLocation.swift`)
+
+- **Where**: `Camera uploads/<device>` as before, or any folder chosen in Backup or before the first backup (level by level, or a typed path).
+  A device folder in "Camera uploads" is still `backup.deviceFolder`; anything else is kept by Drime's ID (`backup.location`), so renaming or moving it is
+  harmless. Deleted: the backup stops and says so, nothing goes elsewhere. Not offered: the app's own folder, folders of other people, the top of the Drive.
+- **Sorting** (`backup.folders`): by album (as before), by month (`2026/09`, Drime's "Organize by month") or none, for new files only. A first
+  backup into a folder with year folders goes on by month.
+- **Listing**: "Camera uploads" and every folder ever used, any depth and layout. The list is also in Drime (`drime-photos-folders.json`) for other devices and
+  reinstalls. A device with an older version lists "Camera uploads" only. The hidden list stays in "Camera uploads". `CloudItem.folder` is a path from the top of the Drive for files elsewhere.
+- **Workspaces**: the folder can be in another workspace (`BackupLocation.workspace`). `DrimeAPI.workspaces` holds the personal one and all with a backup folder; the search by
+  content and the trash go through each (Free Up Space relies on that). Without a choice everything stays in the personal one. The list needs the scope `workspaces.read`, part of
+  every sign-in; it has to be ticked for the app at Drime (Developers → Permissions). Until then Drime answers `invalid_scope` and the sign-in goes on without it (`DrimeOAuth.attempts`).
+  Who signed in before gets a button in the picker to sign in once more. Access tokens can
+  read it already. Other members see what is in a workspace; the picker asks. In Recently Deleted, only files from backup folders show from there. The hidden list, analysis and shared albums stay personal.
+- **Restore Originals** counts the folder chosen now as this iPhone's; other chosen folders are listed under their path like other devices (`RestoreRules.device`).
+- Tests: `scripts/check-location.swift`, `HiddenSelfTest.otherFolder`.

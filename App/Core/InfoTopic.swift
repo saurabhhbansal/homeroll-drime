@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What a setting does, in a few short points. One case per ⓘ in the settings.
 enum InfoTopic: String, CaseIterable, Identifiable {
-    case backup, continueInBackground, notifications, activity
+    case backup, backupFolder, continueInBackground, notifications, activity
     case drimeStorage, clips, optimize, freeUp, previews, restore
     case search, people, startOver
     case assistants, onThisPhone, ownServer, allowChanges, sharePeople, shareLocations, shareOriginals, photoEditing
@@ -16,6 +16,7 @@ enum InfoTopic: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .backup: "Back Up Photos"
+        case .backupFolder: "Sort into Folders"
         case .continueInBackground: "Continue in Background"
         case .notifications: "Notifications"
         case .activity: "Recent Activity"
@@ -48,6 +49,10 @@ enum InfoTopic: String, CaseIterable, Identifiable {
             Point("icloud.and.arrow.up", "Copies every photo and video to your Drime in full quality."),
             Point("iphone", "Nothing is removed from this iPhone."),
             Point("moon.zzz", "Runs by itself while the app is open, and at night when iOS allows it.")]
+        case .backupFolder: [
+            Point("rectangle.stack", "By Album makes one folder per album. Photos in no album go next to them."),
+            Point("calendar", "By Month makes folders like 2026/09, as “Organize by month” in Drime’s app does."),
+            Point("folder", "This counts for new photos. What is in Drime already stays where it is and in your library.")]
         case .continueInBackground: [
             Point("lock.iphone", "The check for new photos and the backup go on after you leave the app. iOS shows the progress on the Lock Screen, where you can stop it."),
             Point("battery.25percent", "Low Power Mode pauses it."),

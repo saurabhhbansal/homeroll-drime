@@ -12,6 +12,11 @@ import Foundation
         // what comes back
         let own = "My iPhone"
         check(R.device("My iPhone/Trips") == own && R.device(own) == own && R.device("") == "", "the device is the first folder")
+        let places = ["My Photos/Phone", "Family/Trips", "My Photos"]
+        func device(_ f: String) -> String { R.device(f, own: own, mine: places[0], places: places) }
+        check(device("My Photos/Phone/2026/09") == own && device("My Photos/Phone") == own, "the folder this iPhone backs up to now")
+        check(device("Family/Trips/2026") == "Family/Trips" && device("My Photos/Phone 2/x") == "My Photos", "another chosen folder")
+        check(device("My iPhone/Trips") == own && device("Old/x") == "Old", "Camera uploads as before")
         check(R.wanted(.freed, hidden: false, own: own, devices: []) && R.wanted(.freed, hidden: true, own: own, devices: []), "always what was removed from this iPhone")
         check(!R.wanted(.here, hidden: false, own: own, devices: [own]), "never what is there")
         check(!R.wanted(.cloud(device: "Old"), hidden: false, own: own, devices: []), "another device only when chosen")

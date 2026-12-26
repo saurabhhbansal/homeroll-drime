@@ -129,10 +129,11 @@ final class SharedAlbums {
         _ = try await user()
         // after a reinstall nothing is known yet: list the own shared folders before trusting any match
         if !ownFoldersListed { _ = try await ownFolders() }
-        guard !folders.isEmpty else { return false }
         var parent = e.parentId
         if parent == nil { parent = try await api.entry(e.id).parentId }
-        return parent.map { folders.contains($0) } ?? false
+        guard let parent else { return false }
+        if folders.contains(parent) { return true }
+        return try await AlbumSync.shared.holds(parent)   // the same for copies of iCloud Shared Albums
     }
 
     /// The connected account; what belongs to another one is forgotten.
@@ -523,7 +524,7 @@ final class SharedAlbums {
     // MARK: Photos
 
     /// Every Drime file the backup knows or relies on.
-    private static var backupEntries: Set<Int64> { Ledger.shared.claimedEntries.union(Ledger.shared.cloud.keys) }
+    static var backupEntries: Set<Int64> { Ledger.shared.claimedEntries.union(Ledger.shared.cloud.keys) }
 
     struct Added { var done = 0, notBackedUp = 0, failed = 0; var reason: String? }
 
@@ -697,8 +698,11 @@ final class SharedAlbums {
         return try await send(o.url, name: o.name, mime: mime, modified: s.item.taken, into: folder).id
     }
 
-    private func send(_ file: URL, name: String, mime: String, modified: Date, into folder: DrimeEntry) async throws -> DrimeEntry {
-        let (sha, size) = try await Task.detached(priority: .userInitiated) { try BackupEngine.sha256(of: file) }.value
+    /// `known`: its SHA-256 and size, if they were read already
+    func send(_ file: URL, name: String, mime: String, modified: Date, into folder: DrimeEntry, known: (String, Int64)? = nil) async throws -> DrimeEntry {
+        let sha: String, size: Int64
+        if let known { (sha, size) = known }
+        else { (sha, size) = try await Task.detached(priority: .userInitiated) { try BackupEngine.sha256(of: file) }.value }
         let u = DrimeAPI.Upload(file: file, name: name, size: size, mime: mime, parentID: folder.id, sha256: sha,
                                 lastModified: Int64(modified.timeIntervalSince1970 * 1000))
         if size >= DrimeAPI.multipartCutoff { return try await api.multipartUpload(u) { _ in } }

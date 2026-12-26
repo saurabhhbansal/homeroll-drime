@@ -214,6 +214,8 @@ final class StressTests: XCTestCase {
         // a press on a preview that is still closing opens its photo (as in Apple's app): back to the library then
         at(0.5, 0.02).tap() // closes a menu that is still open
         if app.buttons["viewer.edit"].waitForExistence(timeout: 4) {
+            // the tap beside a tile's menu lies on "…" of a photo that opened: its menu covers the way back
+            if app.buttons["Start Slideshow"].exists { at(0.5, 0.78).tap(); sleep(1) }
             XCTAssertTrue(tapFirst(back), "out of the photo again")
             XCTAssertTrue(app.buttons["viewer.edit"].waitForNonExistence(timeout: 8), "the photo has closed")
         }

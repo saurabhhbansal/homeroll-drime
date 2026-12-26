@@ -168,7 +168,7 @@ final class LongWork {
         t.updateTitle(String(localized: "Paused"), subtitle: String(localized: "Goes on when you open the app"))
         if UIApplication.shared.applicationState != .active {
             note(.stopped)
-            BackupEngine.shared.cancel(); PrivateHide.stop()
+            BackupEngine.shared.cancel(); PrivateHide.stop(); AlbumSync.shared.stop()
             Notices.remind()
         } else if WorkStatus.current?.long == true {
             watch = Task { await follow() }   // on with the app's own Live Activity

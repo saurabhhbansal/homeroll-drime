@@ -178,6 +178,8 @@ final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         if response.notification.request.content.userInfo["optimize"] != nil {
             await MainActor.run { OptimizeStorage.shared.reviewing = true }
+        } else if let id = response.notification.request.content.userInfo["albumSync"] as? String {
+            await MainActor.run { AlbumSync.shared.reviewing = .init(id: id) }
         }
     }
 

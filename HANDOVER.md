@@ -712,3 +712,20 @@ review at most 25 people can sign in; the access token has no such limit.
 - **Free Up Space** asks iOS in parts (`FreeUp.part`), so that a nearly full iPhone and a "Don't Allow" cost only one part.
 - **Editor**: Done without a change takes back only what this app had set; an edit made in Apple's Photos stays.
 - Looked at and left: resuming multipart uploads after a wake-up, reading the ledger off the main thread at launch.
+
+## 26 Dec 2026: "Sync to Drime" for iCloud Shared Albums (`AlbumSync`, `AlbumSyncPage`, `AlbumSyncRules`)
+
+- **What it is**: in the menu of an album made in Apple's Photos. The review selects everything the first time; what is left out is remembered.
+  All in Drime → "Unsync" instead. Everything selected → new photos follow by themselves; otherwise a notification offers them once.
+- **Not without the iPhone**: PhotoKit gives apps no address of a shared photo, and Drime takes no address to fetch from. Each file
+  is a temporary one, removed after its upload; nothing is kept as a preview or added to the library.
+- **Where**: `Synced Albums/<album>` in the app's folder, outside "Camera uploads". `fotos-album-sync.json` in each folder carries the choices
+  (a reinstall and other devices read it). On the iPhone: `album-sync.json`.
+- **Never a backup**: `SharedAlbums.holds` also asks `AlbumSync.holds`, else Unsync could take a photo's only "backup" with it. Do not remove it.
+- **Nothing is removed because it is missing in iCloud** (deleted, left, Shared Albums switched off). Such photos show from Drime
+  (`catalog`), in their album or one of its name. Only the review and Unsync remove copies, to Drime's trash. A folder
+  deleted in Drime ends that album's sync.
+- **New identifiers** (another iPhone, Shared Albums off and on): photos are found again by name and capture time.
+- **When**: with the app open, for as long as iOS allows after that (`LongWork`), in the short refreshes and at night, by the rules of the backup
+  for Wi-Fi, charging and pause, also with the backup off.
+- **Checks**: `scripts/check-album-sync.swift` and a made-up album in the smoke test. **Not yet tried with a real Shared Album.**

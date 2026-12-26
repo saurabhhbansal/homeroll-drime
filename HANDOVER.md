@@ -77,6 +77,9 @@ Without the models the app still builds; People / sentence search stay off.
 ## CI (GitHub Actions, macOS 26 runners, Xcode 26.4.1)
 
 - **Build IPA** (`build.yml`): every push; artifact; attaches to `v*` releases.
+- **Does it compile** (`compile.yml`, `scripts/compile.sh`): only builds the app and its test code, once as the simulator tests do and once with
+  Xcode 27 for a real iPhone; minutes instead of a whole test run. By hand for any branch (`branch`), meant for code pushed with `[skip ci]`
+  before it joins a combined test. Runs no check and no test. `codemagic.yaml` is the same on Codemagic, by hand only (250 free minutes a month).
 - **Simulator tests** (`smoke.yml`): one build, then five Macs at the same time: `checks` (rules and pictures without a simulator), `walkthrough`
   (`UITests/SmokeTests.swift`: seeds photos incl. a receipt and face photos, walks the app, prints screenshots as base64 between `=====BEGIN name`
   / `=====END` and a `=====summary`) and `tests` in four parts (`WorkTests`, `SyncedHiddenTests`, `StressTests`: the app used fast, interrupted and at

@@ -577,6 +577,8 @@ final class SmokeTests: XCTestCase {
             sleep(1)
         } else { XCTFail("Memories' title opens its page") }
         XCTAssertTrue(app.buttons["section.albums"].exists, "Albums has a page even without an album")
+        XCTAssertTrue(app.buttons["section.trips"].waitForExistence(timeout: 10), "Trips shows the seeded day in Rome")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Italy'")).firstMatch.exists, "A trip has its country's name")
         for page in ["albums", "recentDays", "trips"] where tapFirst([app.buttons["section.\(page)"]], timeout: 2) {
             sleep(2); shot("10a-\(page)")
             if page == "albums" {

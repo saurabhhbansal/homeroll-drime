@@ -127,8 +127,21 @@ final class LocalServer {
             if p.last == "unique-paths" { return try json(folders()) }
             return try json(folderItems(q["path"] ?? "").map { dto($0) })
         case "memories": return try json(memories())
+        case "search":
+            // places of the library, the ones with the most photos first; hidden photos are not in `months`
+            let shown = index.months.values.flatMap { $0 }.compactMap { index.items[$0] }
+            func groups(_ name: (CatalogItem) -> String?) -> [(name: String, items: [CatalogItem])] {
+                Dictionary(grouping: shown.filter { name($0) != nil }) { name($0)! }.map { (name: $0.key, items: $0.value) }
+                    .sorted { ($1.items.count, $0.name) < ($0.items.count, $1.name) }
+            }
+            if p.last == "cities" {
+                // one photo stands for each: the newest
+                return try json(groups(\.asset.city).compactMap { $0.items.max { $0.taken < $1.taken } }.map { dto($0) })
+            }
+            if p.last == "suggestions", q["type"] == "country" { return try json(groups(\.asset.country).map { $0.name }) }
+            return try json([])
         default:
-            // search/suggestions, search/cities, duplicates, shared-links, partners, activities, faces …
+            // duplicates, shared-links, partners, activities, faces …
             return try json([])
         }
     }
@@ -300,8 +313,8 @@ final class LocalServer {
             "ratio": list.map(\.asset.ratio),
             "duration": list.map { $0.asset.durationMs as Any? ?? NSNull() },
             "livePhotoVideoId": list.map { $0.asset.livePhotoVideoId as Any? ?? NSNull() },
-            "city": list.map { _ in NSNull() },
-            "country": list.map { _ in NSNull() },
+            "city": list.map { $0.asset.city as Any? ?? NSNull() },
+            "country": list.map { $0.asset.country as Any? ?? NSNull() },
             "thumbhash": list.map(\.token),
             "createdAt": list.map { f.string(from: $0.taken) },
             "ownerId": list.map { _ in owner }
@@ -323,6 +336,8 @@ final class LocalServer {
         var exif: [String: Any] = [:]
         if it.width > 0 { exif["exifImageWidth"] = it.width; exif["exifImageHeight"] = it.height }
         if let la = it.latitude, let lo = it.longitude { exif["latitude"] = la; exif["longitude"] = lo }
+        if let c = it.asset.city { exif["city"] = c }
+        if let c = it.asset.country { exif["country"] = c }
         if let s = it.size { exif["fileSizeInByte"] = s }
         let extra = Ledger.shared.extra(it.asset.id)
         if let c = extra.caption { exif["description"] = c }
@@ -448,7 +463,10 @@ final class LocalServer {
     private func markers(_ ids: [String]) -> [[String: Any]] {
         ids.compactMap { id -> [String: Any]? in
             guard let it = index.anyItem(id), let la = it.latitude, let lo = it.longitude, la != 0 || lo != 0 else { return nil }
-            return ["id": id, "lat": la, "lon": lo]
+            var m: [String: Any] = ["id": id, "lat": la, "lon": lo]
+            if let c = it.asset.city { m["city"] = c }
+            if let c = it.asset.country { m["country"] = c }
+            return m
         }
     }
 
@@ -464,8 +482,8 @@ final class LocalServer {
     /// `also`: matched by the natural-language search, kept even when no label or text has the words.
     private func search(_ filter: [String: Any], text: String, also: Set<String> = []) -> [CatalogItem] {
         func eq(_ k: String) -> Any? { (filter[k] as? [String: Any])?["eq"] }
-        // Things Drime and Photos do not know (people, places by name, camera) find nothing rather than everything.
-        for k in ["city", "country", "state", "make", "model", "lensModel"] where filter[k] != nil { return [] }
+        // Things Drime and Photos do not know (state, camera) find nothing rather than everything.
+        for k in ["state", "make", "model", "lensModel"] where filter[k] != nil { return [] }
         if filter["trashedAt"] as? [String: Any] != nil, (filter["trashedAt"] as? [String: Any])?["ne"] != nil { return [] }
         let visibility = eq("visibility") as? String ?? "timeline"
         // Hidden is read directly from the catalog behind LockGate, never via search or smart albums.
@@ -499,6 +517,8 @@ final class LocalServer {
             }
         }
         var items = ids.compactMap { index.anyItem($0) }
+        if let c = eq("city") as? String { items = items.filter { $0.asset.city?.caseInsensitiveCompare(c) == .orderedSame } }
+        if let c = eq("country") as? String { items = items.filter { $0.asset.country?.caseInsensitiveCompare(c) == .orderedSame } }
         if let t = eq("type") as? String { items = items.filter { ($0.asset.isImage ? "IMAGE" : "VIDEO") == t } }
         if let fav = eq("isFavorite") as? Bool { items = items.filter { $0.asset.isFavorite == fav } }
         if let m = eq("isMotion") as? Bool { items = items.filter { ($0.asset.livePhotoVideoId != nil) == m } }

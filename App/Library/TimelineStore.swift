@@ -265,6 +265,10 @@ final class TimelineStore {
                     self.forget(k); Task { await self.load(k) }; continue
                 }
                 self.bucket(k).set(a, days: days); self.scheduleRebuild()
+                // stored by a version that did not know places yet
+                if a.contains(where: { $0.country == nil && PhotoIndex.shared.item($0.id)?.asset.country != nil }) {
+                    Task { await self.load(k, force: true) }; continue
+                }
                 if self.bucket(k).missing > 0, refresh > 0 { refresh -= 1; Task { await self.load(k, force: true) } }
             }
             self?.restoring = false

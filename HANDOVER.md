@@ -770,3 +770,15 @@ review at most 25 people can sign in; the access token has no such limit.
   read it already. Other members see what is in a workspace; the picker asks. In Recently Deleted, only files from backup folders show from there. The hidden list, analysis and shared albums stay personal.
 - **Restore Originals** counts the folder chosen now as this iPhone's; other chosen folders are listed under their path like other devices (`RestoreRules.device`).
 - Tests: `scripts/check-location.swift`, `HiddenSelfTest.otherFolder`.
+
+## 26 Dec 2026: Empty Library on the first start
+
+- **Seen**: in the saved logs of 117 first starts on test Macs, 25 waited 0.6 s to over a minute for their first photos after "Allow"; two were still
+  empty when the test ended. In the 23 that recovered, the first month was asked for only once a second "index built" had appeared.
+- **Why**: Photos reports a change about a second after access was given, which starts a second build of `PhotoIndex`. Every request waited for it
+  (`settled()`), although the first build was done and had the photos.
+- **Now**: a month nothing is shown of, and the month list while it is empty, are answered from the finished build (`answersNow`, `atOnce`). Not when
+  something was hidden, deleted or disconnected since that build (`Ledger.takenAway`): then it waits as before, so nothing taken away comes back.
+  The next build corrects the rest (`version`). Everything else still waits for fresh data.
+- **Open**: why the second build is slow at times (seen on overloaded Macs). The log line "index built" now ends with the seconds it took.
+- **Check**: `WorkTests.testPhotosWhileTheLibraryIsReadAgain` (`HR_SLOW_INDEX`: the second build takes two minutes).

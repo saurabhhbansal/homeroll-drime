@@ -100,6 +100,8 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var builtLedger = -1
+    /// `Ledger.takenAway` when the finished build was begun
+    @ObservationIgnored private var builtTaken = -1
 
     nonisolated static let tagPrefix = "Kategorie/"
 
@@ -158,7 +160,7 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let favorites = ledger.extras.compactMapValues(\.favorite)
         let hidden = Set(ledger.extras.compactMap { $0.value.hidden == true ? $0.key : nil })
         let motion = ledger.extras.compactMapValues(\.motion)
-        let revision = ledger.revision
+        let revision = ledger.revision, taken = ledger.takenAway
         let canRead = authorized
         // "Limited Access" shows some photos only: an original that is not visible may still be on the iPhone
         let full = PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized
@@ -166,6 +168,11 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         let previous = job
         job = Task {
             await previous?.value
+            #if DEBUG && targetEnvironment(simulator)
+            // as on a busy iPhone: Photos reports a change right after the first build, and the second one takes long
+            if Self.slowSecond, !self.items.isEmpty { Log.note("index: the second build waits (test)"); try? await Task.sleep(for: .seconds(120)) }
+            #endif
+            let begun = Date()
             var built = await Task.detached(priority: .userInitiated) {
                 Self.build(canRead: canRead, full: full, records: records, cloud: cloud, names: names,
                            ratios: ratios, favorites: favorites, hidden: hidden, motion: motion)
@@ -207,8 +214,12 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
             }
             if linked > 0 { Log.note("compressed copies: \(linked) records linked") }
             self.builtLedger = current ? ledger.revision : revision
+            self.builtTaken = taken
             self.ready = true
-            Log.note("index built: auth=\(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue) canRead=\(canRead) items=\(built.items.count) months=\(built.months.count) hidden=\(built.hidden.count) sharedAlbums=\(built.sharedAlbums.count) sharedItems=\(built.shared.count)")
+            Log.note("index built: auth=\(PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue) canRead=\(canRead) items=\(built.items.count) months=\(built.months.count) hidden=\(built.hidden.count) sharedAlbums=\(built.sharedAlbums.count) sharedItems=\(built.shared.count) seconds=\(String(format: "%.1f", Date().timeIntervalSince(begun)))")
+            #if DEBUG && targetEnvironment(simulator)
+            if Self.slowSecond, self.version == 0 { self.rebuild() }
+            #endif
             self.version += 1
             self.readNames(built.unread)
             ClipCheck.shared.kick()
@@ -241,6 +252,15 @@ final class PhotoIndex: NSObject, PHPhotoLibraryChangeObserver {
         await naming?.value
         await job?.value
     }
+
+    /// The finished build may answer while another one runs: it has photos, and nothing was hidden, deleted or disconnected since.
+    /// For screens that would show nothing otherwise; they load again when the next build is done (`version`).
+    var answersNow: Bool { ready && !months.isEmpty && builtTaken == Ledger.shared.takenAway }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// The first start on a busy iPhone, for the test: nothing stored to show, and a second build that takes two minutes
+    nonisolated static let slowSecond = ProcessInfo.processInfo.environment["HR_SLOW_INDEX"] == "1"
+    #endif
 
     /// Waits for a build in progress (callers that need fresh data).
     func settled() async {

@@ -83,6 +83,21 @@ final class WorkTests: XCTestCase {
         sleep(1); shot("23-background-activity")
     }
 
+    /// The first start: Photos reports a change right after the first look at the library, and the second look takes long
+    /// (two minutes here). The photos of the first one have to be there meanwhile, not an empty page.
+    @MainActor
+    func testPhotosWhileTheLibraryIsReadAgain() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-backup.consented", "YES"]
+        app.launchEnvironment = ["HR_SLOW_INDEX": "1"]
+        app.launch()
+        let there = app.images["tile.sharp"].firstMatch.waitForExistence(timeout: 60)
+        shot("45-library-read-again")
+        XCTAssertTrue(there, "the photos of the first look are shown while the second one runs")
+        app.terminate()
+    }
+
     /// The page "What's New in Fotos": after an update, once
     @MainActor
     func testWhatsNewAfterAnUpdate() throws {

@@ -24,8 +24,9 @@ final class LocalServer {
         }
     }
 
-    func handle(_ path: String, query: [String: String], method: String, body: Data?) async throws -> Data {
-        await index.settled()
+    /// `atOnce`: a screen that has nothing to show yet takes the last finished list instead of waiting for the next one.
+    func handle(_ path: String, query: [String: String], method: String, body: Data?, atOnce: Bool = false) async throws -> Data {
+        if !atOnce || !index.answersNow { await index.settled() }
         if path.hasPrefix("timeline") || path == "users/me" { Log.note("\(method) \(path) \(query) months=\(index.months.count)") }
         let f = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         let p = path.split(separator: "/").map(String.init)

@@ -58,9 +58,9 @@ final class ImmichClient: @unchecked Sendable {
 
     @discardableResult
     func raw(_ path: String, query: [String: String] = [:], method: String = "GET",
-             body: Data? = nil, auth: Bool = true) async throws -> Data {
+             body: Data? = nil, auth: Bool = true, atOnce: Bool = false) async throws -> Data {
         do {
-            return try await LocalServer.shared.handle(path, query: query, method: method, body: body)
+            return try await LocalServer.shared.handle(path, query: query, method: method, body: body, atOnce: atOnce)
         } catch let e as LocalServer.Failure {
             throw APIError.http(0, e.localizedDescription)
         }
@@ -70,8 +70,11 @@ final class ImmichClient: @unchecked Sendable {
 
     // MARK: Timeline
 
-    func bucketsData() async throws -> Data { try await raw("timeline/buckets") }
-    func bucketData(_ b: String) async throws -> Data { try await raw("timeline/bucket", query: ["timeBucket": b]) }
+    /// `atOnce`: nothing is shown yet, see `LocalServer.handle`
+    func bucketsData(atOnce: Bool = false) async throws -> Data { try await raw("timeline/buckets", atOnce: atOnce) }
+    func bucketData(_ b: String, atOnce: Bool = false) async throws -> Data {
+        try await raw("timeline/bucket", query: ["timeBucket": b], atOnce: atOnce)
+    }
     /// Decode off the main thread (2 000 items ≈ 20 ms).
     nonisolated static func decodeBucket(_ d: Data) -> [Asset]? {
         (try? JSONDecoder().decode(BucketColumns.self, from: d))?.assets().sorted { $0.date < $1.date }

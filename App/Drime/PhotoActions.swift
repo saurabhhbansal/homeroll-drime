@@ -318,6 +318,7 @@ enum Actions {
                 if assets.count > 0 { PHAssetChangeRequest.deleteAssets(assets) }
                 if copies.count > 0 { PHAssetChangeRequest.deleteAssets(copies) }
             }
+            Ledger.shared.tookAway()
         }
         guard !entries.isEmpty || !records.isEmpty else { return }
         // Recovered in Drime, a hidden photo comes back as a file of its own there, and its other forms stay behind as

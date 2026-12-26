@@ -155,6 +155,10 @@ final class Ledger {
     private(set) var markedCopies: Set<String> = []
     /// Changes whenever records or the cloud index change (catalog rebuilds compare it).
     private(set) var revision = 0
+    /// Counts what must not be shown any more: something was hidden, deleted or left with its account. A list of the library made
+    /// before that is no answer (`PhotoIndex.answersNow`), while one that only lacks something new is.
+    private(set) var takenAway = 0
+    func tookAway() { takenAway += 1 }
 
     private init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -232,7 +236,7 @@ final class Ledger {
         byAsset[r.assetID] = nil
         if let s = r.standIn { standIns[s] = nil }
         delete("DELETE FROM backup WHERE local_id = ?", text: id)
-        revision += 1
+        revision += 1; tookAway()
     }
 
     /// All Drime entry IDs that belong to a known iPhone asset (they are not shown a second time as cloud items).
@@ -248,6 +252,7 @@ final class Ledger {
     func replaceCloud(_ items: [CloudItem]) {
         let new = Dictionary(items.map { ($0.entryID, $0) }, uniquingKeysWith: { a, _ in a })
         guard new != cloud else { return }
+        if cloud.keys.contains(where: { new[$0] == nil }) { tookAway() }
         exec("BEGIN")
         for id in cloud.keys where new[id] == nil { delete("DELETE FROM cloud WHERE entry_id = ?", int: id) }
         for (id, c) in new where cloud[id] != c { write("INSERT OR REPLACE INTO cloud VALUES (?, ?)", id, c) }
@@ -277,7 +282,7 @@ final class Ledger {
     func removeCloud(_ ids: [Int64]) {
         folderNames = [:]
         for id in ids where cloud.removeValue(forKey: id) != nil { delete("DELETE FROM cloud WHERE entry_id = ?", int: id) }
-        revision += 1
+        revision += 1; tookAway()
     }
 
     // MARK: Extras
@@ -316,6 +321,7 @@ final class Ledger {
             return false
         }
         updateExtra(id) { $0.hidden = on; $0.hiddenAt = at ?? HiddenRules.time(after: old.hiddenAt, now: Date().timeIntervalSince1970) }
+        if on { tookAway() }
         return true
     }
 
@@ -330,7 +336,7 @@ final class Ledger {
         exec("DELETE FROM backup; DELETE FROM cloud;")
         records = [:]; byAsset = [:]; cloud = [:]; standIns = [:]; folderNames = [:]
         HiddenSync.reset()   // read Drime's hidden list again
-        revision += 1
+        revision += 1; tookAway()
     }
 
     // MARK: SQLite
